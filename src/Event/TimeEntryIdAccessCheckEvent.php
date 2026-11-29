@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Nowo\TimeTrackBundle\Event;
 
+use InvalidArgumentException;
+use Nowo\TimeTrackBundle\Entry\EntryMetadataRules;
+use Nowo\TimeTrackBundle\Enum\TimeEntryChangeKind;
 use Nowo\TimeTrackBundle\Service\TeamAccessGuard;
 use Symfony\Contracts\EventDispatcher\Event;
 
@@ -16,6 +19,9 @@ use Symfony\Contracts\EventDispatcher\Event;
  * right after {@see TimeEntryAccessCheckEvent}, starting from that event's decision. Whatever a listener says, an entry
  * without a task outside the actor's tenant scopes stays refused (checked again after the listeners), and an edit of an
  * entry in a locked or submitted period stays refused (the period lock is checked last).
+ *
+ * Since 2.6.0 it carries the change an `edit` / `edit_billable` check guards ({@see self::getChange()}) and the
+ * correction window ({@see self::setMaxAgeDays()}), starting from what the entity-based event's listeners set.
  */
 final class TimeEntryIdAccessCheckEvent extends Event
 {
@@ -27,6 +33,10 @@ final class TimeEntryIdAccessCheckEvent extends Event
      * @param string|null $scopeKey tenant scope of the entry (null: none)
      * @param string $action `view`, `edit`, `edit_billable` or `delete_imported`
      * @param bool $granted the decision so far
+     * @param TimeEntryChangeKind|null $change Since 2.6.0: the change an `edit` / `edit_billable` check guards (null = generic)
+     * @param int|null $maxAgeDays Since 2.6.0: the correction window set so far (null = none)
+     *
+     * @throws InvalidArgumentException When `$maxAgeDays` is negative or above the cap
      */
     public function __construct(
         private readonly string $userId,
@@ -36,7 +46,40 @@ final class TimeEntryIdAccessCheckEvent extends Event
         private readonly ?string $scopeKey,
         private readonly string $action,
         private bool $granted,
+        private readonly ?TimeEntryChangeKind $change = null,
+        private ?int $maxAgeDays = null,
     ) {
+        EntryMetadataRules::assertMaxAgeDays($maxAgeDays, 'a correction');
+    }
+
+    /**
+     * Since 2.6.0: the change this `edit` / `edit_billable` check guards ({@see TimeEntryChangeKind}), or null for a
+     * generic check.
+     */
+    public function getChange(): ?TimeEntryChangeKind
+    {
+        return $this->change;
+    }
+
+    /**
+     * Since 2.6.0: for a correction, the oldest new start allowed in days (0 to {@see EntryMetadataRules::MAX_AGE_DAYS_CAP});
+     * it replaces `manual_entries.max_age_days` for this correction (the last value set wins). Ignored for other changes.
+     *
+     * @throws InvalidArgumentException When the value is negative or above the cap
+     */
+    public function setMaxAgeDays(int $days): void
+    {
+        EntryMetadataRules::assertMaxAgeDays($days, 'a correction');
+        // @igor-ignore - Request-scoped Event DTO; not a shared worker service.
+        $this->maxAgeDays = $days;
+    }
+
+    /**
+     * Since 2.6.0: the correction window set so far (by this event's listeners or the entity-based one's), null when none.
+     */
+    public function getMaxAgeDays(): ?int
+    {
+        return $this->maxAgeDays;
     }
 
     /**
