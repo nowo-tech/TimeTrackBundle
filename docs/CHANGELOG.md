@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+  - [Added (2.5.1)](#added-251)
+  - [Security (2.5.1)](#security-251)
+  - [Tests (2.5.1)](#tests-251)
 - [[2.5.0] - 2026-11-29](#250---2026-11-29)
   - [Added](#added)
   - [Security (pre-tag audit ZEL)](#security-pre-tag-audit-zel)
@@ -284,6 +287,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Documentation](#documentation-12)
 
 ## [Unreleased]
+
+### Added (2.5.1)
+
+- **Notification preview maximums in `GET me/capabilities`** (Beacon spec 267 C-1). New host port
+  `ClientNotificationCapabilitiesProviderInterface` (`client_api.capabilities.notifications_provider`): the response adds
+  `notifications: {chatPreviewMax, tasksPreviewMax}` (`none` | `sender` | `text`) for the request's context, asked on
+  every request (nothing cached; FrankenPHP worker safe). A key is absent while its module is not usable; `null` from the
+  host = no maximum = `text`; a missing module, an unknown value or a provider failure = `none` (fail closed, logged).
+  Without a provider the response is unchanged (no `notifications` key). JSON Schema and
+  [CLIENT-API](CLIENT-API.md#changes-in-251-notification-preview-maximums) updated.
+
+### Security (2.5.1)
+
+- **Audit ZEL-v-I1 (Info):** erasing a person who corrected, voided or restored someone else's entry cleared the actor
+  of those revisions but kept the `reason` they wrote. The reason is now cleared too (NULL), in both erasure modes, and
+  when a person's entries are anonymised (`anonymiseOwner()`, and `anonymisePerson()` for a deleted user's `user:<id>`
+  reference: `FormerPersonTimeEntries::anonymiseUser()`, `anonymiseDeleted()`, `anonymisePerson()`). The revision and
+  its change set stay. `TimeTrackErasureResult::$revisionReasonsErased` counts them (also in the erasure log). Nothing
+  released is exposed beyond the documented contract (reasons are short and documented as free of personal data).
+
+### Tests (2.5.1)
+
+- `ClientApiV1RateLimitTest` runs the limiter on a frozen clock: on the real clock a slow run crossing the fixed 60 s
+  window between the 3rd and the 4th request started a new window (expected limiter behaviour, flaky test). The limiter
+  is unchanged.
 
 ## [2.5.0] - 2026-11-29
 
