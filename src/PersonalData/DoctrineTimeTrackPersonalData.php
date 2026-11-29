@@ -247,45 +247,10 @@ final readonly class DoctrineTimeTrackPersonalData implements TimeTrackPersonalD
             // Alternative: revoke the calendar connections here too.
             count(OwnedRows::ids($this->entityManager, CalendarConnection::class, $userId)),
             // Since 2.5.0 (owner decision 2026-11-29): the revisions of entries are kept; only who made them is cleared.
-            $this->eraseActor($userId),
+            RevisionTexts::eraseActor($this->entityManager, $userId),
             $revisionTexts,
             $revisionReasons,
         );
-    }
-
-    /**
-     * Since 2.5.0: clears the user as the actor of entry revisions (`actor_ref` null, `actor_erased` true) and as who
-     * voided or last corrected an entry (`voided_by`, `corrected_by` null). The rows are read by the id, compared again
-     * byte for byte in PHP (a folding collation never clears a look-alike's), and changed by primary key. Returns the
-     * number of revisions changed.
-     */
-    private function eraseActor(string $userId): int
-    {
-        $erased = 0;
-        foreach ($this->matchingIds(TimeEntryRevision::class, 'actorRef', $userId) as $id) {
-            $erased += (int) TimeTrackSavepoint::execute($this->entityManager->createQueryBuilder()
-                ->update(TimeEntryRevision::class, 'r')
-                ->set('r.actorRef', 'NULL')
-                ->set('r.actorErased', ':erased')
-                ->where('r.id = :id')
-                ->setParameter('erased', true, Types::BOOLEAN)
-                ->setParameter('id', $id)
-                ->getQuery(), $this->entityManager);
-        }
-        foreach (['voidedBy', 'correctedBy'] as $field) {
-            $ids = $this->matchingIds(TimeEntry::class, $field, $userId);
-            foreach ($ids as $id) {
-                TimeTrackSavepoint::execute($this->entityManager->createQueryBuilder()
-                    ->update(TimeEntry::class, 'e')
-                    ->set('e.' . $field, 'NULL')
-                    ->where('e.id = :id')
-                    ->setParameter('id', $id)
-                    ->getQuery(), $this->entityManager);
-            }
-            $this->detachEntries($ids);
-        }
-
-        return $erased;
     }
 
     /**

@@ -159,8 +159,10 @@ use Nowo\TimeTrackBundle\Repository\TimesheetEventRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\TimesheetRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\TimesheetRetentionRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\UserClientTokenRepositoryInterface;
+use Nowo\TimeTrackBundle\Retention\DoctrineTimeEntryRevisionTextsEraser;
 use Nowo\TimeTrackBundle\Retention\FormerPersonTimeEntries;
 use Nowo\TimeTrackBundle\Retention\TimeEntryRetentionPolicy;
+use Nowo\TimeTrackBundle\Retention\TimeEntryRevisionTextsEraserInterface;
 use Nowo\TimeTrackBundle\Routing\TimeTrackRouteLoader;
 use Nowo\TimeTrackBundle\Security\AllowAllTimeTrackAccessChecker;
 use Nowo\TimeTrackBundle\Security\ConfigurableTimeTrackAccessChecker;
@@ -411,6 +413,13 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
             ])
             ->addTag('monolog.logger', ['channel' => 'time_track']));
         $container->setAlias(TimeTrackPersonalDataInterface::class, DoctrineTimeTrackPersonalData::class)->setPublic(true);
+        // Since 2.6.0: the public port that erases what entry revisions copied, for hosts with their own retention.
+        $container->setDefinition(DoctrineTimeEntryRevisionTextsEraser::class, (new Definition(DoctrineTimeEntryRevisionTextsEraser::class))
+            ->setArguments([
+                '$entityManager' => $emRef,
+                '$runner'        => new Reference(TimeTrackTransactionRunner::class),
+            ]));
+        $container->setAlias(TimeEntryRevisionTextsEraserInterface::class, DoctrineTimeEntryRevisionTextsEraser::class)->setPublic(true);
 
         // REQ-SEC-006: the bundle's own declaration of its identity / access-key columns, built from the same
         // configuration the schema is. Autoconfigured, so MigrationsKit tags it

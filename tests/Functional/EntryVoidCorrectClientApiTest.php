@@ -7,6 +7,7 @@ namespace Nowo\TimeTrackBundle\Tests\Functional;
 use DateTimeImmutable;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Exception;
+use InvalidArgumentException;
 use Nowo\TimeTrackBundle\Controller\TimeTrackCalendarApiController;
 use Nowo\TimeTrackBundle\Entity\TimeEntry;
 use Nowo\TimeTrackBundle\Entry\TimeEntryCorrection;
@@ -15,10 +16,12 @@ use Nowo\TimeTrackBundle\Entry\TimeEntryOperationsInterface;
 use Nowo\TimeTrackBundle\Enum\ClientScope;
 use Nowo\TimeTrackBundle\Enum\ClientType;
 use Nowo\TimeTrackBundle\Enum\EntryChangeChannel;
+use Nowo\TimeTrackBundle\Enum\TimeEntryChangeKind;
 use Nowo\TimeTrackBundle\Enum\TimeEntrySource;
 use Nowo\TimeTrackBundle\Enum\TimesheetLockReason;
 use Nowo\TimeTrackBundle\Event\TimeEntryAccessCheckEvent;
 use Nowo\TimeTrackBundle\Event\TimeEntryCorrectedEvent;
+use Nowo\TimeTrackBundle\Event\TimeEntryIdAccessCheckEvent;
 use Nowo\TimeTrackBundle\Event\TimeEntryUnvoidedEvent;
 use Nowo\TimeTrackBundle\Event\TimeEntryVoidedEvent;
 use Nowo\TimeTrackBundle\Event\TimeTrackEvents;
@@ -36,6 +39,7 @@ use Nowo\TimeTrackBundle\Repository\LockingFindableTimeEntryRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\TaskEffortRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\TimeEntryRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\UserSerialisedTimeEntryRepositoryInterface;
+use Nowo\TimeTrackBundle\Retention\TimeEntryRevisionTextsEraserInterface;
 use Nowo\TimeTrackBundle\Service\ClientAuthService;
 use Nowo\TimeTrackBundle\Service\TeamAccessGuard;
 use Nowo\TimeTrackBundle\Service\TimeEntryHistory;
@@ -307,6 +311,116 @@ final class EntryVoidCorrectClientApiTest extends FunctionalTestCase
         $last = $this->service(TimeEntryHistory::class, TimeEntryHistory::class)->forViewer($this->managedUser(), $entry->getId());
         self::assertNotNull($last);
         self::assertSame('api', $last['revisions'][1]->getChannel()->value);
+    }
+
+    /**
+     * Since 2.6.0 (host request): every client write asks the `edit` check with the change it guards, and a listener
+     * answering a correction sets the correction window, which replaces `manual_entries.max_age_days` (31) for it.
+     */
+    public function testTheEditCheckSaysWhichChangeAndAListenerSetsTheCorrectionWindow(): void
+    {
+        $start = (new DateTimeImmutable('today -40 days'))->setTime(9, 0);
+        $entry = $this->entry($start, 600);
+        $token = $this->token(ClientScope::EntriesWrite);
+        $seen  = [];
+        $this->dispatcher()->addListener(TimeTrackEvents::TIME_ENTRY_ACCESS_CHECK, static function (TimeEntryAccessCheckEvent $event) use (&$seen): void {
+            $seen[] = ['entity', $event->getChange()?->value];
+        });
+        $this->dispatcher()->addListener(TimeTrackEvents::TIME_ENTRY_ID_ACCESS_CHECK, static function (TimeEntryIdAccessCheckEvent $event) use (&$seen): void {
+            $seen[] = ['ids', $event->getChange()?->value];
+        });
+        $earlier = fn (int $minutes): array => ['version' => $this->versionOf($entry->getId()), 'startedAt' => $start->modify('-' . $minutes . ' minutes')->format(DATE_ATOM)];
+
+        // A listener that only grants keeps the bundle's default window.
+        self::assertSame('entry_too_old', $this->api('PATCH', '/api/time-track/entries/' . $entry->getId(), $earlier(10), $token)['error'] ?? null);
+        self::assertResponseStatusCodeSame(422);
+        self::assertSame([['entity', 'correct'], ['ids', 'correct']], $seen);
+
+        // Audit ZER-TT-L1: an entry older than the window keeps its end too; a text-only fix stays allowed.
+        self::assertSame('entry_too_old', $this->api('PATCH', '/api/time-track/entries/' . $entry->getId(), ['version' => $this->versionOf($entry->getId()), 'endedAt' => $start->modify('+30 minutes')->format(DATE_ATOM)], $token)['error'] ?? null);
+        self::assertResponseStatusCodeSame(422);
+        $this->api('PATCH', '/api/time-track/entries/' . $entry->getId(), ['version' => $this->versionOf($entry->getId()), 'note' => 'typo fixed', 'description' => 'Spec review'], $token);
+        self::assertResponseIsSuccessful();
+
+        // The host's window governs once a listener answers it (looser here)…
+        $window = static function (TimeEntryAccessCheckEvent $event): void {
+            if ($event->getChange() === TimeEntryChangeKind::Correct) {
+                $event->setMaxAgeDays(60);
+            }
+        };
+        $this->dispatcher()->addListener(TimeTrackEvents::TIME_ENTRY_ACCESS_CHECK, $window);
+        $this->api('PATCH', '/api/time-track/entries/' . $entry->getId(), $earlier(10), $token);
+        self::assertResponseIsSuccessful();
+
+        // … or stricter, also from the ids-only event.
+        $strict = static function (TimeEntryIdAccessCheckEvent $event): void {
+            $event->setMaxAgeDays(7);
+        };
+        $this->dispatcher()->addListener(TimeTrackEvents::TIME_ENTRY_ID_ACCESS_CHECK, $strict);
+        self::assertSame('entry_too_old', $this->api('PATCH', '/api/time-track/entries/' . $entry->getId(), $earlier(20), $token)['error'] ?? null);
+        $this->dispatcher()->removeListener(TimeTrackEvents::TIME_ENTRY_ID_ACCESS_CHECK, $strict);
+        $this->dispatcher()->removeListener(TimeTrackEvents::TIME_ENTRY_ACCESS_CHECK, $window);
+
+        /** @var list<array{string, string|null}> $seen */
+        $seen = [];
+        $this->api('POST', '/api/time-track/entries/' . $entry->getId() . '/void', [], $token);
+        $this->api('POST', '/api/time-track/entries/' . $entry->getId() . '/unvoid', [], $token);
+        self::assertResponseIsSuccessful();
+        self::assertSame([['entity', 'void'], ['ids', 'void'], ['entity', 'unvoid'], ['ids', 'unvoid']], $seen);
+
+        // Host code keeps its own window on correct() (no access check there).
+        $operations = $this->service(TimeEntryOperationsInterface::class, TimeEntryOperationsInterface::class);
+        $operations->correct((string) $this->user->getId(), $entry->getId(), $this->versionOf($entry->getId()), new TimeEntryCorrection(startedAt: $start->modify('-30 minutes'), maxAgeDays: 100));
+        self::assertSame([], array_slice($seen, 4));
+    }
+
+    /**
+     * Since 2.6.0 (host request): the public port runs the bundle's own revision-text erasure for a host that anonymises
+     * entries itself — by entry ids, by owner, the reasons a person wrote, and the person as actor — idempotent, and the
+     * host's entity manager keeps its entities.
+     */
+    public function testTheRevisionTextsEraserPort(): void
+    {
+        $entry      = $this->entry((new DateTimeImmutable('today -1 day'))->setTime(9, 0), 600);
+        $second     = $this->entry((new DateTimeImmutable('today -2 days'))->setTime(9, 0), 600);
+        $manager    = $this->createUser('manager@example.com', ['ROLE_USER', 'ROLE_ADMIN']);
+        $managerId  = (string) $manager->getId();
+        $ownerId    = (string) $this->user->getId();
+        $operations = $this->service(TimeEntryOperationsInterface::class, TimeEntryOperationsInterface::class);
+        $operations->correct($ownerId, $entry->getId(), $this->versionOf($entry->getId()), (new TimeEntryCorrection())->withNote('Call with Dr. Example')->by(EntryChangeChannel::Web, $managerId, 'Ana asked me'));
+        $operations->correct($ownerId, $second->getId(), $this->versionOf($second->getId()), (new TimeEntryCorrection())->withNote('Second note')->by(EntryChangeChannel::Web, $ownerId, 'own words'));
+        $conn = $this->entityManager()->getConnection();
+        $conn->executeStatement('UPDATE time_track_entries SET voided_at = ?, voided_by = ?, void_reason = ? WHERE id = ?', ['2026-11-28 10:00:00', $managerId, 'voided for Ana', $entry->getId()]);
+        $eraser = $this->service(TimeEntryRevisionTextsEraserInterface::class, TimeEntryRevisionTextsEraserInterface::class);
+        $host   = $this->managedUser();
+
+        self::assertSame(0, $eraser->erase([]));
+        self::assertSame(1, $eraser->eraseReasonsBy($managerId));
+        self::assertSame([null, null], array_values($conn->fetchAssociative('SELECT r.reason, e.void_reason FROM time_track_entry_revisions r JOIN time_track_entries e ON e.id = r.entry_id WHERE e.id = ?', [$entry->getId()]) ?: []));
+        self::assertSame(1, $eraser->eraseActor($managerId));
+        self::assertSame([null, null, null], array_values($conn->fetchAssociative('SELECT r.actor_ref, e.voided_by, e.corrected_by FROM time_track_entry_revisions r JOIN time_track_entries e ON e.id = r.entry_id WHERE e.id = ?', [$entry->getId()]) ?: []));
+        self::assertSame(0, $eraser->eraseActor($managerId), 'idempotent');
+
+        self::assertSame(1, $eraser->erase([$entry->getId(), 'unknown-id']));
+        self::assertStringNotContainsString('Dr. Example', (string) $conn->fetchOne('SELECT changes FROM time_track_entry_revisions WHERE entry_id = ?', [$entry->getId()]));
+        self::assertStringContainsString('Second note', (string) $conn->fetchOne('SELECT changes FROM time_track_entry_revisions WHERE entry_id = ?', [$second->getId()]), 'only the entries named');
+        self::assertSame(0, $eraser->erase([$entry->getId()]), 'idempotent');
+
+        self::assertSame(0, $eraser->eraseOwnedBy($managerId), 'the manager owns no entry');
+        self::assertSame(1, $eraser->eraseOwnedBy($ownerId));
+        self::assertSame(0, (int) $conn->fetchOne('SELECT COUNT(*) FROM time_track_entry_revisions WHERE reason IS NOT NULL'));
+        self::assertSame(2, (int) $conn->fetchOne('SELECT COUNT(*) FROM time_track_entry_revisions'), 'the history stays');
+        self::assertTrue($this->entityManager()->contains($host), 'the host\'s entity manager is never cleared');
+
+        foreach (['', ' ' . $ownerId, $ownerId . "\u{200B}"] as $bad) {
+            foreach (['eraseOwnedBy', 'eraseReasonsBy', 'eraseActor'] as $method) {
+                try {
+                    $eraser->{$method}($bad);
+                    self::fail($method . ' refuses an id that is not exact');
+                } catch (InvalidArgumentException) {
+                }
+            }
+        }
     }
 
     public function testBadBodiesScopesAndBudgets(): void

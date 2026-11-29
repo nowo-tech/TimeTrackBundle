@@ -4,8 +4,13 @@ declare(strict_types=1);
 
 namespace Nowo\TimeTrackBundle\Event;
 
+use Nowo\TimeTrackBundle\Entry\EntryMetadataRules;
+use Nowo\TimeTrackBundle\Enum\TimeEntryChangeKind;
 use Nowo\TimeTrackBundle\Service\TeamAccessGuard;
 use Symfony\Contracts\EventDispatcher\Event;
+
+use function max;
+use function min;
 
 /**
  * Since 1.37.0 (DDD-host checklist B8, REQ-ARCH-001 rule 3): the ids-only twin of {@see TimeEntryAccessCheckEvent}.
@@ -16,6 +21,10 @@ use Symfony\Contracts\EventDispatcher\Event;
  * right after {@see TimeEntryAccessCheckEvent}, starting from that event's decision. Whatever a listener says, an entry
  * without a task outside the actor's tenant scopes stays refused (checked again after the listeners), and an edit of an
  * entry in a locked or submitted period stays refused (the period lock is checked last).
+ *
+ * Since 2.6.0 it carries the change an `edit` / `edit_billable` check guards ({@see self::getChange()}) and the
+ * correction window ({@see self::setMaxAgeDays()}), starting from what the entity-based event's listeners set. It
+ * carries the change kind, not the channel: a widened window applies to every path that asks the check.
  */
 final class TimeEntryIdAccessCheckEvent extends Event
 {
@@ -27,6 +36,8 @@ final class TimeEntryIdAccessCheckEvent extends Event
      * @param string|null $scopeKey tenant scope of the entry (null: none)
      * @param string $action `view`, `edit`, `edit_billable` or `delete_imported`
      * @param bool $granted the decision so far
+     * @param TimeEntryChangeKind|null $change Since 2.6.0: the change an `edit` / `edit_billable` check guards (null = generic)
+     * @param int|null $maxAgeDays Since 2.6.0: the correction window set so far (null = none; clamped like {@see self::setMaxAgeDays()})
      */
     public function __construct(
         private readonly string $userId,
@@ -36,7 +47,41 @@ final class TimeEntryIdAccessCheckEvent extends Event
         private readonly ?string $scopeKey,
         private readonly string $action,
         private bool $granted,
+        private readonly ?TimeEntryChangeKind $change = null,
+        private ?int $maxAgeDays = null,
     ) {
+        // @igor-ignore - Request-scoped Event DTO; not a shared worker service.
+        $this->maxAgeDays = $maxAgeDays === null ? null : $this->clamped($maxAgeDays);
+    }
+
+    /**
+     * Since 2.6.0: the change this `edit` / `edit_billable` check guards ({@see TimeEntryChangeKind}), or null for a
+     * generic check.
+     */
+    public function getChange(): ?TimeEntryChangeKind
+    {
+        return $this->change;
+    }
+
+    /**
+     * Since 2.6.0: for a correction, the oldest new start allowed in days (0 to {@see EntryMetadataRules::MAX_AGE_DAYS_CAP});
+     * it replaces `manual_entries.max_age_days` for this correction (the last value set wins). Ignored for other changes.
+     * A value out of range is clamped (below 0 → 0, above the cap → the cap), so a listener's mistake never turns the
+     * access check into an error.
+     */
+    public function setMaxAgeDays(int $days): void
+    {
+        // Audit ZER-TT-I3: clamped, never an exception from the access check (a 500 on the route).
+        // @igor-ignore - Request-scoped Event DTO; not a shared worker service.
+        $this->maxAgeDays = $this->clamped($days);
+    }
+
+    /**
+     * Since 2.6.0: the correction window set so far (by this event's listeners or the entity-based one's), null when none.
+     */
+    public function getMaxAgeDays(): ?int
+    {
+        return $this->maxAgeDays;
     }
 
     /**
@@ -111,5 +156,13 @@ final class TimeEntryIdAccessCheckEvent extends Event
     {
         // @igor-ignore - Request-scoped Event DTO; not a shared worker service.
         $this->granted = false;
+    }
+
+    /**
+     * The window bounded to 0 – {@see EntryMetadataRules::MAX_AGE_DAYS_CAP} days.
+     */
+    private function clamped(int $days): int
+    {
+        return max(0, min(EntryMetadataRules::MAX_AGE_DAYS_CAP, $days));
     }
 }

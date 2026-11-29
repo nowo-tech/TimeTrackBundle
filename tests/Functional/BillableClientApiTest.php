@@ -113,6 +113,16 @@ final class BillableClientApiTest extends FunctionalTestCase
         self::assertSame([[null, true, 'api'], [true, null, 'api']], array_map(static fn (TimeEntryBillableChangedEvent $e): array => [$e->oldBillable, $e->newBillable, $e->via], $this->audit), 'one audit record per real change');
         self::assertSame([(string) $this->user->getId(), (string) $this->user->getId(), $id], [$this->audit[0]->actorId, $this->audit[0]->ownerId, $this->audit[0]->entryId]);
 
+        // Since 2.6.0: both checks of the client billable change carry the `billable` kind.
+        $kinds      = [];
+        $dispatcher = self::getContainer()->get(EventDispatcherInterface::class);
+        self::assertInstanceOf(EventDispatcherInterface::class, $dispatcher);
+        $dispatcher->addListener(TimeTrackEvents::TIME_ENTRY_ACCESS_CHECK, static function (TimeEntryAccessCheckEvent $event) use (&$kinds): void {
+            $kinds[] = $event->getAction() . ':' . $event->getChange()?->value;
+        });
+        $this->api('PATCH', '/api/time-track/entries/' . $id, ['billable' => false], $token);
+        self::assertSame(['edit:billable', 'edit_billable:billable'], $kinds);
+
         foreach ([[], ['billable' => 'true'], ['billable' => 1], ['billable' => true, 'note' => 'x']] as $bad) {
             $answer = $this->api('PATCH', '/api/time-track/entries/' . $id, $bad, $token);
             self::assertResponseStatusCodeSame(400);

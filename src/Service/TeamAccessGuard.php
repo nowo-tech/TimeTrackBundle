@@ -6,8 +6,10 @@ namespace Nowo\TimeTrackBundle\Service;
 
 use Doctrine\Persistence\ManagerRegistry;
 use Nowo\TimeTrackBundle\Access\TimeEntryAccessInterface;
+use Nowo\TimeTrackBundle\Access\TimeEntryEditGrant;
 use Nowo\TimeTrackBundle\Doctrine\ManagedEntityRefresher;
 use Nowo\TimeTrackBundle\Entity\TimeEntry;
+use Nowo\TimeTrackBundle\Enum\TimeEntryChangeKind;
 use Nowo\TimeTrackBundle\Event\TaskEffortAccessCheckEvent;
 use Nowo\TimeTrackBundle\Event\TimeEntryAccessCheckEvent;
 use Nowo\TimeTrackBundle\Event\TimeEntryIdAccessCheckEvent;
@@ -29,8 +31,9 @@ use function in_array;
  * anyone but its owner only within the actor's own tenant scopes ({@see self::isWithinTenant()}). Since 1.37.0 every entry
  * check also dispatches the ids-only {@see TimeEntryIdAccessCheckEvent} after {@see TimeEntryAccessCheckEvent}, and
  * {@see self::canViewEntry()} decides whether a viewer may read one entry (the id-based port
- * {@see TimeEntryAccessInterface} asks it). Stateless: every answer is read per call
- * (FrankenPHP worker mode, kernel reset false).
+ * {@see TimeEntryAccessInterface} asks it). Since 2.6.0 the `edit` / `edit_billable` checks of the bundle's write paths
+ * carry the change they guard ({@see TimeEntryChangeKind}) and {@see self::editGrant()} also returns the correction
+ * window a listener answered. Stateless: every answer is read per call (FrankenPHP worker mode, kernel reset false).
  */
 final readonly class TeamAccessGuard
 {
@@ -88,7 +91,7 @@ final readonly class TeamAccessGuard
         $owner   = $entry->getUserId();
         $granted = $owner !== null ? $this->canViewUserEntries($viewer, $owner) : $this->hasAdminRole($viewer);
 
-        return $this->decide($viewer, $entry, self::ACTION_VIEW, $granted);
+        return $this->decide($viewer, $entry, self::ACTION_VIEW, $granted)->granted;
     }
 
     /** Since 1.21: the access-check action of {@see self::isBillableEditGranted()} (audit MV-T-L3). */
@@ -107,8 +110,9 @@ final readonly class TeamAccessGuard
             return false;
         }
 
-        // Since 1.36.0: a listener cannot grant another tenant's entry without a task.
-        return $this->decide($editor, $entry, self::ACTION_EDIT_BILLABLE, $this->isEditGranted($editor, $entry));
+        // Since 1.36.0: a listener cannot grant another tenant's entry without a task. Since 2.6.0 both checks carry the
+        // change kind `billable`.
+        return $this->decide($editor, $entry, self::ACTION_EDIT_BILLABLE, $this->isEditGranted($editor, $entry, TimeEntryChangeKind::Billable), TimeEntryChangeKind::Billable)->granted;
     }
 
     /** Since 1.11: the access-check action of {@see self::canDeleteImportedEntry()}. */
@@ -118,28 +122,36 @@ final readonly class TeamAccessGuard
      * Whether the viewer may edit the entry (host code only; the bundle ships no edit route). Since 1.11 an imported
      * (read-only) entry is never editable: the access-check event is not even dispatched, so no listener can grant it.
      * Since 1.13 an entry of a locked or submitted period is never editable either: the period lock is checked **after**
-     * the event, so a granting listener is ignored.
+     * the event, so a granting listener is ignored. Since 2.6.0 `$change` is passed to the `edit` check (null = generic).
      */
-    public function canEditEntry(UserInterface $editor, TimeEntry $entry): bool
+    public function canEditEntry(UserInterface $editor, TimeEntry $entry, ?TimeEntryChangeKind $change = null): bool
     {
-        return $this->isEditGranted($editor, $entry) && $this->isWritable($entry);
+        return $this->isEditGranted($editor, $entry, $change) && $this->isWritable($entry);
     }
 
     /**
      * Since 1.21: {@see self::canEditEntry()} without the period lock — the edit grant alone (owner, manager when
      * `security.manager_can_edit_entries`, admin roles, then the `edit` access-check event). Callers that tell a refusal
      * (403) from a lock (409) ask this first and then the period lock themselves. Imported entries and entries without a
-     * user owner (ownerless or anonymised) are never granted.
+     * user owner (ownerless or anonymised) are never granted. Since 2.6.0 `$change` is passed to the `edit` check
+     * ({@see TimeEntryAccessCheckEvent::getChange()}; null = a generic edit check, as before).
      */
-    public function isEditGranted(UserInterface $editor, TimeEntry $entry): bool
+    public function isEditGranted(UserInterface $editor, TimeEntry $entry, ?TimeEntryChangeKind $change = null): bool
     {
-        if ($entry->isReadOnly()) {
-            return false;
-        }
+        return $this->editGrant($editor, $entry, $change)->granted;
+    }
 
+    /**
+     * Since 2.6.0: {@see self::isEditGranted()} with the correction window a listener answered: for
+     * {@see TimeEntryChangeKind::Correct}, the last {@see TimeEntryAccessCheckEvent::setMaxAgeDays()} /
+     * {@see TimeEntryIdAccessCheckEvent::setMaxAgeDays()} of the `edit` check (null when no listener set one, or for any
+     * other change). The caller applies it to the correction instead of `manual_entries.max_age_days`.
+     */
+    public function editGrant(UserInterface $editor, TimeEntry $entry, ?TimeEntryChangeKind $change = null): TimeEntryEditGrant
+    {
         $entryUser = $entry->getUser();
-        if (!$entryUser instanceof UserInterface) {
-            return false;
+        if ($entry->isReadOnly() || !$entryUser instanceof UserInterface) {
+            return new TimeEntryEditGrant(false);
         }
 
         $granted = UserIdResolver::getId($editor) === UserIdResolver::getId($entryUser);
@@ -151,7 +163,7 @@ final readonly class TeamAccessGuard
         }
 
         // Since 1.36.0: checked again after the listeners, so a grant never crosses tenants for an entry without a task.
-        return $this->decide($editor, $entry, self::ACTION_EDIT, $granted);
+        return $this->decide($editor, $entry, self::ACTION_EDIT, $granted, $change);
     }
 
     /**
@@ -186,7 +198,7 @@ final readonly class TeamAccessGuard
         }
 
         // Since 1.37.0 the tenant rule of entries without a task applies here too (a listener never grants across tenants).
-        return $this->decide($actor, $entry, self::ACTION_DELETE_IMPORTED, false) && $this->isWritable($entry);
+        return $this->decide($actor, $entry, self::ACTION_DELETE_IMPORTED, false)->granted && $this->isWritable($entry);
     }
 
     /**
@@ -206,17 +218,19 @@ final readonly class TeamAccessGuard
      * Since 1.37.0: one entry decision. The tenant rule ({@see self::isWithinTenant()}, read once per call) bounds the
      * starting decision, then {@see TimeEntryAccessCheckEvent} and the ids-only {@see TimeEntryIdAccessCheckEvent} (which
      * starts from the first one's answer) may change it, and the tenant rule applies again to the final answer: listeners
-     * narrow, but never widen across tenants.
+     * narrow, but never widen across tenants. Since 2.6.0 both events carry the change kind, and the correction window a
+     * listener set is returned for {@see TimeEntryChangeKind::Correct} only.
      */
-    private function decide(UserInterface $actor, TimeEntry $entry, string $action, bool $granted): bool
+    private function decide(UserInterface $actor, TimeEntry $entry, string $action, bool $granted, ?TimeEntryChangeKind $change = null): TimeEntryEditGrant
     {
         $within = $this->isWithinTenant($actor, $entry);
-        $event  = new TimeEntryAccessCheckEvent($actor, $entry, $action, $granted && $within);
+        $event  = new TimeEntryAccessCheckEvent($actor, $entry, $action, $granted && $within, $change);
         $this->eventDispatcher->dispatch($event, TimeTrackEvents::TIME_ENTRY_ACCESS_CHECK);
-        $ids = new TimeEntryIdAccessCheckEvent(UserIdResolver::getId($actor), $entry->getId(), $entry->getUserId(), $entry->taskIdOrNull(), $entry->getScopeKey(), $action, $event->isGranted() && $within);
+        $ids = new TimeEntryIdAccessCheckEvent(UserIdResolver::getId($actor), $entry->getId(), $entry->getUserId(), $entry->taskIdOrNull(), $entry->getScopeKey(), $action, $event->isGranted() && $within, $change, $event->getMaxAgeDays());
         $this->eventDispatcher->dispatch($ids, TimeTrackEvents::TIME_ENTRY_ID_ACCESS_CHECK);
+        $granted = $ids->isGranted() && $within;
 
-        return $ids->isGranted() && $within;
+        return new TimeEntryEditGrant($granted, $granted && $change === TimeEntryChangeKind::Correct ? $ids->getMaxAgeDays() : null);
     }
 
     /**

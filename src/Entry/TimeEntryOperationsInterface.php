@@ -55,8 +55,9 @@ interface TimeEntryOperationsInterface
      * ({@see PeriodWriteRefusedException}: locked, approved or submitted periods are never changed), and, when the times
      * change, overlaps with the owner's other live entries and running timer (not for a service account). Since 1.40.1 a
      * new start may be at most {@see TimeEntryCorrection::$maxAgeDays} days old (default `manual_entries.max_age_days`;
-     * `entry_too_old`; only when the start changes), the 24 h cap applies only when the times change (a forgotten timer's
-     * long entry can still get a note or duration fix), and the metadata may not grow past
+     * `entry_too_old`); since 2.6.0 the entry's current start must be within that age too whenever the times, the
+     * duration or the allocation change (a text-only fix of an old entry stays allowed), the 24 h cap applies only when the times change (a forgotten timer's
+     * long entry can still get a note fix), and the metadata may not grow past
      * 32 keys / 16 KB (`metadata_too_large`). A correction
      * that changes nothing writes nothing and dispatches nothing ({@see TimeEntryCorrectionResult::$changed} false).
      *

@@ -6,6 +6,7 @@ namespace Nowo\TimeTrackBundle\Controller;
 
 use DateTimeImmutable;
 use InvalidArgumentException;
+use Nowo\TimeTrackBundle\Access\TimeEntryEditGrant;
 use Nowo\TimeTrackBundle\Calendar\CalendarConnectionService;
 use Nowo\TimeTrackBundle\Calendar\CalendarSettings;
 use Nowo\TimeTrackBundle\Calendar\CalendarSuggestionService;
@@ -27,6 +28,7 @@ use Nowo\TimeTrackBundle\Entry\TimeEntryOperationsInterface;
 use Nowo\TimeTrackBundle\Enum\ClientApiAuditAction;
 use Nowo\TimeTrackBundle\Enum\ClientScope;
 use Nowo\TimeTrackBundle\Enum\EntryChangeChannel;
+use Nowo\TimeTrackBundle\Enum\TimeEntryChangeKind;
 use Nowo\TimeTrackBundle\Enum\TimeEntrySource;
 use Nowo\TimeTrackBundle\Exception\BillableChangeRefusedException;
 use Nowo\TimeTrackBundle\Exception\IdempotentReplayException;
@@ -588,8 +590,14 @@ final readonly class TimeTrackCalendarApiController
         if (!$entry instanceof TimeEntry || $entry->getUserId() !== UserIdResolver::getId($principal->user)) {
             return $this->notFound($request);
         }
-        if (!$entry->isReadOnly() && $this->accessGuard?->isEditGranted($principal->user, $entry) !== true) {
-            return $this->responseFactory->error('forbidden', 'This entry cannot be corrected.', Response::HTTP_FORBIDDEN, $request);
+        // Since 2.6.0 the check says `correct`, and a correction window a listener answered replaces
+        // `manual_entries.max_age_days` for this correction.
+        if (!$entry->isReadOnly()) {
+            $grant = $this->accessGuard?->editGrant($principal->user, $entry, TimeEntryChangeKind::Correct);
+            if (!$grant instanceof TimeEntryEditGrant || !$grant->granted) {
+                return $this->responseFactory->error('forbidden', 'This entry cannot be corrected.', Response::HTTP_FORBIDDEN, $request);
+            }
+            $correction = $correction->withMaxAgeDays($grant->maxAgeDays);
         }
 
         try {
