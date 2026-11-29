@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\TimeTrackBundle\Tests\Functional;
 
+use Nowo\TimeTrackBundle\Enum\ClientScope;
 use Nowo\TimeTrackBundle\Event\MonitoringSpanDiscardedEvent;
 use Nowo\TimeTrackBundle\Event\TimeTrackEvents;
 use Nowo\TimeTrackBundle\Monitoring\ActivityItem;
@@ -270,6 +271,27 @@ class MonitoringAuditPmTest extends MonitoringTestCase
         $this->api('POST', '/api/time-track/timer/start', ['taskId' => 'task-1', 'clientType' => 'desktop', 'startedAt' => gmdate('Y-m-d\\TH:i:s\\Z', $this->now() - 3600)], $token);
         $this->api('POST', '/api/time-track/timer/discard-idle', ['from' => gmdate('Y-m-d\\TH:i:s\\Z', $this->now() - 1800), 'to' => gmdate('Y-m-d\\TH:i:s\\Z', $this->now() - 600), 'action' => 'split'], $token);
         self::assertSame(['backdated_stop', 'idle_split'], array_map(static fn (MonitoringSpanDiscardedEvent $event): string => $event->reason, $events->list), 'a split never reports [from, now): the timer continues');
+    }
+
+    /**
+     * Since 2.5.0 (UXA-20): a voided entry gives up its whole span [startedAt, endedAt), and no evidence is taken for it
+     * afterwards (`outside_timer`, like an unknown entry).
+     */
+    public function testAVoidedEntryEmitsItsSpanAndTakesNoEvidence(): void
+    {
+        $events = $this->spanEvents();
+        $start  = $this->at('-3 hours');
+        $id     = $this->recordedEntry($start, $this->at('-1 hour'));
+        $token  = $this->token(null, ClientScope::EntriesWrite, ClientScope::MonitoringWrite, ClientScope::TimerWrite);
+        $this->api('POST', '/api/time-track/entries/' . $id . '/void', [], $token);
+        self::assertResponseIsSuccessful();
+        self::assertSame([['entry_voided', (string) $this->user->getId(), $this->now() - 10800, $this->now() - 3600]], array_map(static fn (MonitoringSpanDiscardedEvent $event): array => [$event->reason, $event->user->id, $event->from->getTimestamp(), $event->to->getTimestamp()], $events->list));
+
+        $this->acknowledge($token);
+        $image  = MonitoringFixtures::webp(1280, 720);
+        $answer = $this->intent($token, $this->intentBody($id, $image, [], $start->getTimestamp() + 900), 'voided-1');
+        self::assertResponseStatusCodeSame(422);
+        self::assertSame(['monitoring_refused', 'outside_timer'], [$answer['error'] ?? null, $answer['reason'] ?? null]);
     }
 
     /** Delta D1-L2 / P12: a host listener that throws never turns a committed discard into a 500. */

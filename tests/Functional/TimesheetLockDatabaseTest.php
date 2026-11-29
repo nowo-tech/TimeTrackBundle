@@ -96,7 +96,8 @@ final class TimesheetLockDatabaseTest extends FunctionalTestCase
         AllocationSchema::down($conn);
         $this->runSql($name . '-down.sql');
         $expected112 = $tool->getSchemaFromMetadata($metadata);
-        foreach (['time_track_timesheet_events', 'time_track_balance_ledger', 'time_track_timesheets'] as $table) {
+        // Since 2.5.0 the revisions table and the void / correction columns are left out too.
+        foreach (['time_track_entry_revisions', 'time_track_timesheet_events', 'time_track_balance_ledger', 'time_track_timesheets'] as $table) {
             $expected112->dropTable($table);
         }
         $entries = $expected112->getTable('time_track_entries');
@@ -108,6 +109,9 @@ final class TimesheetLockDatabaseTest extends FunctionalTestCase
             $expected112->getTable('time_track_active_timers')->dropColumn($column);
         }
         $entries->dropColumn('scope_key');
+        foreach (['voided_at', 'voided_by', 'void_reason', 'corrected_at', 'corrected_by', 'correction_count'] as $column) {
+            $entries->dropColumn($column);
+        }
         $schemaManager = $conn->createSchemaManager();
         $diff          = $schemaManager->createComparator()->compareSchemas($schemaManager->introspectSchema(), $expected112);
         self::assertSame([], $platform->getAlterSchemaSQL($diff), 'the down script restores the 1.12 schema');

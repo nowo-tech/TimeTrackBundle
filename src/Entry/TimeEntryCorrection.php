@@ -6,8 +6,12 @@ namespace Nowo\TimeTrackBundle\Entry;
 
 use DateTimeImmutable;
 use InvalidArgumentException;
+use Nowo\TimeTrackBundle\Entity\TimeEntryRevision;
+use Nowo\TimeTrackBundle\Enum\EntryChangeChannel;
 use Nowo\TimeTrackBundle\Subject\TimeAllocationPatch;
 use Nowo\TimeTrackBundle\Support\NoteSanitizer;
+
+use function mb_strlen;
 
 /**
  * Since 1.40.0: what {@see TimeEntryOperationsInterface::correct()} changes on an entry. Every part is optional: a null
@@ -24,7 +28,12 @@ use Nowo\TimeTrackBundle\Support\NoteSanitizer;
  * fix. Your own correction window, if stricter, stays in your code.
  *
  * Since 2.1.0 (Beacon spec 256) `$allocation` changes the subject and the activity type (tri-state: keep, set, clear;
- * null = keep). Immutable; built per call.
+ * null = keep).
+ *
+ * Since 2.5.0 the correction may set the free-text `description` ({@see self::withDescription()}; cleaned and cut like
+ * a note, blank = none) and says who made it and how, for the revision row and the event: `$channel` (default `web`:
+ * pass `mcp`, `cli`, … from other paths), `$actorId` (null = the owner), an optional `$reason` (plain text, at most
+ * {@see TimeEntryRevision::REASON_MAX_LENGTH} characters after cleaning). Immutable; built per call.
  */
 final readonly class TimeEntryCorrection
 {
@@ -45,6 +54,11 @@ final readonly class TimeEntryCorrection
      * @param int|null $maxAgeDays Since 1.40.1: oldest allowed new start in days, 0 to {@see EntryMetadataRules::MAX_AGE_DAYS_CAP}
      *                             (null = `manual_entries.max_age_days`)
      * @param TimeAllocationPatch|null $allocation Since 2.1.0: the subject and activity type change (null = keep both)
+     * @param string|null $description Since 2.5.0: the new description (with `$changesDescription`)
+     * @param bool $changesDescription Since 2.5.0: whether `$description` is set (false = keep the stored one)
+     * @param EntryChangeChannel $channel Since 2.5.0: where the correction comes from
+     * @param string|null $actorId Since 2.5.0: who corrects (null = the owner)
+     * @param string|null $reason Since 2.5.0: why (plain text; cleaned, blank = none)
      *
      * @throws InvalidArgumentException When the duration is not positive, the allowed age is out of range, or a metadata
      *                                  key or value is not accepted
@@ -56,12 +70,20 @@ final readonly class TimeEntryCorrection
         public array $metadata = [],
         public ?int $maxAgeDays = null,
         public ?TimeAllocationPatch $allocation = null,
+        public ?string $description = null,
+        public bool $changesDescription = false,
+        public EntryChangeChannel $channel = EntryChangeChannel::Web,
+        public ?string $actorId = null,
+        public ?string $reason = null,
     ) {
         if ($durationSeconds !== null && $durationSeconds < 1) {
             throw new InvalidArgumentException('A corrected duration must be at least one second.');
         }
         EntryMetadataRules::assertMaxAgeDays($maxAgeDays, 'a correction');
         EntryMetadataRules::assertValid($metadata, true, 'a correction');
+        if ($reason !== null && mb_strlen(NoteSanitizer::clean($reason)) > TimeEntryRevision::REASON_MAX_LENGTH) {
+            throw new InvalidArgumentException('A correction reason is at most 255 characters.');
+        }
     }
 
     /**
@@ -77,7 +99,7 @@ final readonly class TimeEntryCorrection
      */
     public function withNote(?string $note): self
     {
-        return new self($this->startedAt, $this->endedAt, $this->durationSeconds, ['note' => $note] + $this->metadata, $this->maxAgeDays, $this->allocation);
+        return new self($this->startedAt, $this->endedAt, $this->durationSeconds, ['note' => $note] + $this->metadata, $this->maxAgeDays, $this->allocation, $this->description, $this->changesDescription, $this->channel, $this->actorId, $this->reason);
     }
 
     /**
@@ -85,7 +107,31 @@ final readonly class TimeEntryCorrection
      */
     public function withAllocation(TimeAllocationPatch $allocation): self
     {
-        return new self($this->startedAt, $this->endedAt, $this->durationSeconds, $this->metadata, $this->maxAgeDays, $allocation);
+        return new self($this->startedAt, $this->endedAt, $this->durationSeconds, $this->metadata, $this->maxAgeDays, $allocation, $this->description, $this->changesDescription, $this->channel, $this->actorId, $this->reason);
+    }
+
+    /**
+     * Since 2.5.0: this correction with the description set (null or blank removes it).
+     */
+    public function withDescription(?string $description): self
+    {
+        return new self($this->startedAt, $this->endedAt, $this->durationSeconds, $this->metadata, $this->maxAgeDays, $this->allocation, $description, true, $this->channel, $this->actorId, $this->reason);
+    }
+
+    /**
+     * Since 2.5.0: this correction made by `$actorId` (null = the owner) through `$channel`, with an optional reason.
+     */
+    public function by(EntryChangeChannel $channel, ?string $actorId = null, ?string $reason = null): self
+    {
+        return new self($this->startedAt, $this->endedAt, $this->durationSeconds, $this->metadata, $this->maxAgeDays, $this->allocation, $this->description, $this->changesDescription, $channel, $actorId, $reason);
+    }
+
+    /**
+     * Since 2.5.0: the cleaned reason (null when blank).
+     */
+    public function cleanReason(): ?string
+    {
+        return $this->reason === null ? null : NoteSanitizer::cleanAndCut($this->reason);
     }
 
     /**

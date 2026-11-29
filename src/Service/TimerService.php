@@ -1825,8 +1825,8 @@ final readonly class TimerService
 
         $latest = null;
         foreach ($this->timeEntryRepository->findByUserAndPeriod($userId, $since->modify('-1 day'), $this->clock->now()) as $entry) {
-            // Since 1.11: imported entries are history and never clamp a live start.
-            if (!$entry->getSource()->isLive()) {
+            // Since 1.11: imported entries are history and never clamp a live start (since 2.5.0 nor do voided ones).
+            if (!$entry->getSource()->isLive() || $entry->isVoided()) {
                 continue;
             }
             if (!$latest instanceof DateTimeImmutable || $entry->getEndedAt() > $latest) {

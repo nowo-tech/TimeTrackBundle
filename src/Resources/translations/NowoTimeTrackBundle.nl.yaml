@@ -3,6 +3,7 @@ nav:
   reports: Tijdrapporten
   board: Takenbord
 page:
+  history: "Geschiedenis van de registratie"
   timer: Tijdregistratie
   reports: Tijdrapporten
   device: "Apparaat koppelen"
@@ -203,3 +204,44 @@ subjects:
 stop:
   activity_type: "Activiteitstype"
   activity_type_placeholder: "Kies een activiteitstype"
+entry:
+  corrected: "Gecorrigeerd"
+  voided: "Vervallen"
+  history: "Geschiedenis"
+  changed_notice: "%corrected% gecorrigeerde en %voided% vervallen registraties in deze periode: vervallen tijd telt niet mee."
+history:
+  intro: "%task% · %started% · %minutes% min"
+  intro_masked: "Taak niet zichtbaar · %started% · %minutes% min"
+  intro_no_task: "Geen taak · %started% · %minutes% min"
+  text_erased: "(gewist)"
+  seq: "#"
+  kind: "Wijziging"
+  changes: "Wat er veranderde"
+  when: "Wanneer"
+  channel: "Kanaal"
+  who: "Wie"
+  reason: "Reden"
+  empty: "Deze registratie is nooit gewijzigd."
+  kind_corrected: "Gecorrigeerd"
+  kind_voided: "Vervallen"
+  kind_unvoided: "Hersteld"
+  field_startedAt: "Begin"
+  field_endedAt: "Einde"
+  field_durationSeconds: "Duur (s)"
+  field_note: "Notitie"
+  field_description: "Omschrijving"
+  field_subject: "Onderwerp"
+  field_activityTypeKey: "Activiteitstype"
+  field_taskId: "Taak"
+  field_voided: "Vervallen"
+  text_length: "(tekst van %length% tekens)"
+  yes: "ja"
+  no: "nee"
+  actor_erased: "(gewist)"
+  channel_web: "Web"
+  channel_desktop: "Desktop"
+  channel_extension: "Extensie"
+  channel_api: "API"
+  channel_mcp: "MCP"
+  channel_cli: "Console"
+  channel_system: "Systeem"

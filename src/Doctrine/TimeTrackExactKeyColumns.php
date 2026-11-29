@@ -75,6 +75,8 @@ final readonly class TimeTrackExactKeyColumns implements ExactKeyColumnsInterfac
         'client_tokens'        => '_client_tokens',
         'device_codes'         => '_device_codes',
         'calendar_suggestions' => '_calendar_suggestions',
+        // Since 2.5.0: the revisions of entries.
+        'entry_revisions' => '_entry_revisions',
     ];
 
     /**
@@ -136,6 +138,7 @@ final readonly class TimeTrackExactKeyColumns implements ExactKeyColumnsInterfac
             ['balance_ledger', 'actor_ref', 'person who caused the ledger line'],
             ['timesheet_events', 'actor_ref', 'person who caused the timesheet event'],
             ['entries', 'person_ref', 'person the time entry belongs to, also after the account is gone'],
+            ['entry_revisions', 'actor_ref', 'person who corrected, voided or unvoided the time entry (since 2.5.0)'],
         ] as [$key, $column, $purpose]) {
             $columns[] = new ExactKeyColumn($table($key), $column, self::OWNER, $purpose, $condition, $byId);
         }

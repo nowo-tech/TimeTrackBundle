@@ -2,22 +2,25 @@
 
 ## Table of contents
 
+- [To 2.5.0](#to-250)
+  - [Schema](#schema)
+  - [What changes](#what-changes)
 - [To 2.4.0](#to-240)
 - [To 2.3.0](#to-230)
 - [To 2.2.1](#to-221)
 - [To 2.2.0](#to-220)
-  - [Schema](#schema)
+  - [Schema](#schema-1)
   - [Nothing to do for time clients](#nothing-to-do-for-time-clients)
   - [Register a family (hosts)](#register-a-family-hosts)
 - [To 2.1.0](#to-210)
-  - [Schema](#schema-1)
+  - [Schema](#schema-2)
   - [Column contract](#column-contract)
   - [Register providers](#register-providers)
   - [Back-fill existing entries](#back-fill-existing-entries)
   - [Clients and hosts](#clients-and-hosts)
 - [To 2.0.0](#to-200)
   - [Before you upgrade](#before-you-upgrade)
-  - [What changes](#what-changes)
+  - [What changes](#what-changes-1)
   - [Removed](#removed)
   - [Composer](#composer)
   - [Private manager only](#private-manager-only)
@@ -129,6 +132,136 @@
 - [To 1.3.0](#to-130)
   - [Twig Extra Bundle (REQ-TWIG-004)](#twig-extra-bundle-req-twig-004)
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
+
+## To 2.5.0
+
+From **2.4.x** (a minor: one schema change, no code change needed). TimeTrack 2.5.0 marks corrected and voided entries,
+keeps an immutable history of every change, and lets clients correct and void their own entries (request UXA-20; the
+client API never deletes tracked time).
+
+> **New client write capability, on by default.** Any token with `entries:write` can now correct the start, end, note,
+> description and allocation of its user's own live entries (`PATCH entries/{id}` without `billable`), **even with
+> `manual_entries.enabled: false`**. Every correction is marked, recorded as a revision, shown to approvers, refused in
+> locked / approved / submitted periods and subject to your `edit` access check. To keep 2.4 behaviour set
+> `client_api.corrections.enabled: false` (the correction answers `404`), or deny the `edit` action in your access-check
+> listener for the entries you protect.
+
+### Schema
+
+Apply the reference scripts of `docs/sql/2.5.0` (default table prefix; adapt it if you changed `table_prefix`). They add
+six columns to the entries (nullable, or a count defaulting to 0) and create the append-only revisions table; no row is
+rewritten. A Doctrine Migrations host can copy `demo/symfony8/migrations/Version20261129000000.php` (MySQL).
+
+MySQL 8.4 (`mysql-up.sql`):
+
+```sql
+-- TimeTrackBundle 2.5.0, MySQL 8.4, default table prefix. Void and correction marks of entries (desktop request UXA-20; tracked time is never deleted): six columns on the entries (nullable, or a count defaulting to 0; no row is rewritten) and the append-only revisions table (one row per correction, void or unvoid; the rows go only with their entry). Each statement is one atomic change.
+ALTER TABLE time_track_entries ADD voided_at DATETIME DEFAULT NULL, ADD voided_by VARCHAR(191) DEFAULT NULL, ADD void_reason VARCHAR(255) DEFAULT NULL, ADD corrected_at DATETIME DEFAULT NULL, ADD corrected_by VARCHAR(191) DEFAULT NULL, ADD correction_count INT DEFAULT 0 NOT NULL, ALGORITHM=INSTANT;
+CREATE TABLE time_track_entry_revisions (id VARCHAR(36) NOT NULL, occurred_at DATETIME NOT NULL, actor_erased TINYINT DEFAULT 0 NOT NULL, seq INT NOT NULL, kind VARCHAR(16) NOT NULL, changes JSON NOT NULL, actor_ref VARCHAR(64) DEFAULT NULL, channel VARCHAR(16) NOT NULL, reason VARCHAR(255) DEFAULT NULL, correlation_id VARCHAR(64) DEFAULT NULL, entry_id VARCHAR(36) NOT NULL, INDEX idx_time_track_entry_revisions_actor (actor_ref), UNIQUE INDEX uniq_time_track_entry_revisions_seq (entry_id, seq), INDEX IDX_F6D814CBA364942 (entry_id), PRIMARY KEY (id)) DEFAULT CHARACTER SET utf8mb4;
+ALTER TABLE time_track_entry_revisions ADD CONSTRAINT FK_F6D814CBA364942 FOREIGN KEY (entry_id) REFERENCES time_track_entries (id) ON DELETE CASCADE;
+```
+
+MariaDB 10.6+ / 11.4 (`mariadb-up.sql`):
+
+```sql
+-- TimeTrackBundle 2.5.0, MariaDB 10.6+ / 11.4, default table prefix. Void and correction marks of entries (desktop request UXA-20; tracked time is never deleted): six columns on the entries (nullable, or a count defaulting to 0; no row is rewritten) and the append-only revisions table (one row per correction, void or unvoid; the rows go only with their entry). Each statement is one atomic change.
+ALTER TABLE time_track_entries ADD voided_at DATETIME DEFAULT NULL, ADD voided_by VARCHAR(191) DEFAULT NULL, ADD void_reason VARCHAR(255) DEFAULT NULL, ADD corrected_at DATETIME DEFAULT NULL, ADD corrected_by VARCHAR(191) DEFAULT NULL, ADD correction_count INT DEFAULT 0 NOT NULL, ALGORITHM=INSTANT;
+CREATE TABLE time_track_entry_revisions (id VARCHAR(36) NOT NULL, occurred_at DATETIME NOT NULL, actor_erased TINYINT DEFAULT 0 NOT NULL, seq INT NOT NULL, kind VARCHAR(16) NOT NULL, changes JSON NOT NULL, actor_ref VARCHAR(64) DEFAULT NULL, channel VARCHAR(16) NOT NULL, reason VARCHAR(255) DEFAULT NULL, correlation_id VARCHAR(64) DEFAULT NULL, entry_id VARCHAR(36) NOT NULL, INDEX idx_time_track_entry_revisions_actor (actor_ref), UNIQUE INDEX uniq_time_track_entry_revisions_seq (entry_id, seq), INDEX IDX_F6D814CBA364942 (entry_id), PRIMARY KEY (id)) DEFAULT CHARACTER SET utf8mb4;
+ALTER TABLE time_track_entry_revisions ADD CONSTRAINT FK_F6D814CBA364942 FOREIGN KEY (entry_id) REFERENCES time_track_entries (id) ON DELETE CASCADE;
+```
+
+PostgreSQL 16 (`postgresql-up.sql`):
+
+```sql
+-- TimeTrackBundle 2.5.0, PostgreSQL 16 (default table prefix). Void and correction marks of entries (desktop request UXA-20; tracked time is never deleted): six columns on the entries (nullable, or a count defaulting to 0; no row is rewritten) and the append-only revisions table (one row per correction, void or unvoid; the rows go only with their entry). Adding a nullable column, or one with a constant default, is metadata-only. Run with psql.
+\set ON_ERROR_STOP on
+BEGIN;
+ALTER TABLE time_track_entries ADD voided_at TIMESTAMP(0) WITHOUT TIME ZONE DEFAULT NULL;
+ALTER TABLE time_track_entries ADD voided_by VARCHAR(191) DEFAULT NULL;
+ALTER TABLE time_track_entries ADD void_reason VARCHAR(255) DEFAULT NULL;
+ALTER TABLE time_track_entries ADD corrected_at TIMESTAMP(0) WITHOUT TIME ZONE DEFAULT NULL;
+ALTER TABLE time_track_entries ADD corrected_by VARCHAR(191) DEFAULT NULL;
+ALTER TABLE time_track_entries ADD correction_count INT DEFAULT 0 NOT NULL;
+CREATE TABLE time_track_entry_revisions (id VARCHAR(36) NOT NULL, occurred_at TIMESTAMP(0) WITHOUT TIME ZONE NOT NULL, actor_erased BOOLEAN DEFAULT false NOT NULL, seq INT NOT NULL, kind VARCHAR(16) NOT NULL, changes JSON NOT NULL, actor_ref VARCHAR(64) DEFAULT NULL, channel VARCHAR(16) NOT NULL, reason VARCHAR(255) DEFAULT NULL, correlation_id VARCHAR(64) DEFAULT NULL, entry_id VARCHAR(36) NOT NULL, PRIMARY KEY (id));
+CREATE INDEX idx_time_track_entry_revisions_actor ON time_track_entry_revisions (actor_ref);
+CREATE UNIQUE INDEX uniq_time_track_entry_revisions_seq ON time_track_entry_revisions (entry_id, seq);
+CREATE INDEX IDX_F6D814CBA364942 ON time_track_entry_revisions (entry_id);
+ALTER TABLE time_track_entry_revisions ADD CONSTRAINT FK_F6D814CBA364942 FOREIGN KEY (entry_id) REFERENCES time_track_entries (id) ON DELETE CASCADE NOT DEFERRABLE;
+COMMIT;
+```
+
+SQLite 3.35+ (`sqlite-up.sql`):
+
+```sql
+-- TimeTrackBundle 2.5.0, SQLite 3.35+ (default table prefix). Void and correction marks of entries (desktop request UXA-20; tracked time is never deleted): six columns on the entries (nullable, or a count defaulting to 0; no row is rewritten) and the append-only revisions table (one row per correction, void or unvoid; the rows go only with their entry). ADD COLUMN needs no table rebuild; one column per statement; the foreign key is declared inline. Run with the sqlite3 CLI.
+.bail on
+BEGIN;
+ALTER TABLE time_track_entries ADD COLUMN voided_at DATETIME DEFAULT NULL;
+ALTER TABLE time_track_entries ADD COLUMN voided_by VARCHAR(191) DEFAULT NULL;
+ALTER TABLE time_track_entries ADD COLUMN void_reason VARCHAR(255) DEFAULT NULL;
+ALTER TABLE time_track_entries ADD COLUMN corrected_at DATETIME DEFAULT NULL;
+ALTER TABLE time_track_entries ADD COLUMN corrected_by VARCHAR(191) DEFAULT NULL;
+ALTER TABLE time_track_entries ADD COLUMN correction_count INTEGER DEFAULT 0 NOT NULL;
+CREATE TABLE time_track_entry_revisions (id VARCHAR(36) NOT NULL, occurred_at DATETIME NOT NULL, actor_erased BOOLEAN DEFAULT 0 NOT NULL, seq INTEGER NOT NULL, kind VARCHAR(16) NOT NULL, changes CLOB NOT NULL, actor_ref VARCHAR(64) DEFAULT NULL, channel VARCHAR(16) NOT NULL, reason VARCHAR(255) DEFAULT NULL, correlation_id VARCHAR(64) DEFAULT NULL, entry_id VARCHAR(36) NOT NULL, PRIMARY KEY (id), CONSTRAINT FK_F6D814CBA364942 FOREIGN KEY (entry_id) REFERENCES time_track_entries (id) ON DELETE CASCADE NOT DEFERRABLE INITIALLY IMMEDIATE);
+CREATE INDEX idx_time_track_entry_revisions_actor ON time_track_entry_revisions (actor_ref);
+CREATE UNIQUE INDEX uniq_time_track_entry_revisions_seq ON time_track_entry_revisions (entry_id, seq);
+CREATE INDEX IDX_F6D814CBA364942 ON time_track_entry_revisions (entry_id);
+COMMIT;
+```
+
+Rollback to 2.4 (`*-down.sql`) drops the revisions and the marks, and every voided entry counts again: export the
+revisions first if you may come back. MySQL:
+
+```sql
+-- TimeTrackBundle 2.5.0 rollback to 2.4, MySQL 8.4. Rolling back drops the revisions (the history of every correction, void and unvoid) and the marks, and makes every voided entry count again: export the revisions first if you may come back.
+DROP TABLE time_track_entry_revisions;
+ALTER TABLE time_track_entries DROP voided_at, DROP voided_by, DROP void_reason, DROP corrected_at, DROP corrected_by, DROP correction_count;
+```
+
+With `user_mapping: id`, `time_track_entry_revisions.actor_ref` is an exact key (REQ-SEC-006, like the other person
+reference columns): the bundle's schema tool gives it the binary NO PAD collation on MySQL / MariaDB, and
+`nowo:migrations:check-key-collations` checks it. With the scripts above add that collation yourself in that mode.
+
+### What changes
+
+- **Totals.** A voided entry stays in the data, in lists (`GET entries`, the reports page, the read port's `list()`),
+  in exports (CSV columns `voided`, `voided_at`, `void_reason`, `corrected`, `correction_count`, `corrected_at`, appended
+  at the end; JSON keys on every entry) and in the timesheet, but adds nothing to any sum: the timesheet totals, the
+  week grid, worked time and the balance, task effort, `TimeEntryQueryInterface::totalSeconds()` / `totals()`. The
+  overlap check and the backdate clamp ignore it. `count()` still counts it (it is listed).
+- **Timesheet hash.** The row of a voided entry gets one more element, so a void changes the hash; rows of entries that
+  were never voided are unchanged, and earlier hashes stay valid. Voids and corrections are refused in locked, approved
+  or submitted periods, so they never change an approved hash.
+- **Correction marks.** `TimeEntryOperationsInterface::correct()` now marks the entry (`corrected_at`, `corrected_by`,
+  `correction_count`) and writes a revision row in the same unit. Pass who and where with
+  `TimeEntryCorrection::by(EntryChangeChannel::Web | Mcp | Cli | …, $actorId, $reason)` (default: channel `web`, the
+  owner as actor). A voided entry cannot be corrected (`TimeEntryCorrectionException::VOIDED`, 409): unvoid it first.
+  `TimeEntryCorrection` also takes a description now (`withDescription()`).
+- **Events.** `TimeEntryCorrectedEvent` carries the ChangeSet (`{field: {from, to}}`), the actor, the channel, the
+  reason and the correlation id (new trailing properties). New `TimeEntryVoidedEvent` /
+  `TimeEntryUnvoidedEvent` (`nowo_time_track.time_entry.voided` / `.unvoided`). With activity monitoring, a void also
+  dispatches `MonitoringSpanDiscardedEvent` with the new reason `entry_voided`: delete that span's evidence as for the
+  other reasons.
+- **Correlation id.** The bundle now requires `nowo-tech/correlation-contract` (^0.1). The id stored on each revision is
+  `current()` of the service set in `correlation_id_provider`, else of your service registered under
+  `Nowo\CorrelationContract\CorrelationIdProviderInterface`, else none.
+- **Personal data.** `erase()` keeps the revisions: it clears who made them (`actor_ref` null, `actor_erased` true) and
+  the `voided_by` / `corrected_by` marks, and in both modes erases the texts the revisions of the person's entries copied
+  (`note` / `description` values become `{"erased": true}`, `reason` and the entry's `void_reason` NULL); the
+  anonymisation of entries (also by retention) does the same. Counts: `revisionActorsErased`, `revisionTextsErased`.
+  `export()` has a new `entryRevisions` section: the history of the person's own entries (also changes others made) and
+  the person's changes to others' entries with texts as lengths. See [USAGE.md](USAGE.md#corrected-and-voided-entries-25).
+- **Sums of your own.** If you add up `TimeEntryQueryInterface::list()`, `GET entries` or the timer / entry events
+  yourself, skip voided entries (`isVoided()`, `voided`, `TimeEntryVoidedEvent`).
+- **Web UI.** New manage route `entry_history` (`/tools/time-track/entry-history?entry=<id>`, name
+  `nowo_time_track_entry_history`, template `web_ui.templates.entry_history`): the history of an entry for whoever may
+  see it or its timesheet. The reports page and the week grid show "Corrected" / "Voided" badges; pass the history URL to
+  the week grid with the new option `history_url` to link them. Keep the new route behind your firewall like the others.
+- **Client API.** New routes `entries_void`, `entries_unvoid`, `entries_revisions` (own entries only); `PATCH entries/{id}` also
+  corrects. A host with `client_api.routes.include` adds the keys it offers (`entries_void` needs `entries_unvoid`). See
+  [CLIENT-API.md](CLIENT-API.md#changes-in-25-correct-void-and-history).
+- **Clients.** Discard of a too-short timer entry: `POST timer/stop`, then `POST entries/{id}/void`. Request
+  `entries:write` (void, unvoid, correction) and `entries:read` (history) in the device flow.
 
 ## To 2.4.0
 
@@ -683,7 +816,7 @@ in the 2.0 bump.
 | `database.private_entity_manager` | drop the line (`false` fails the build; `true` is a no-op) and the deprecation-log allowance for its 1.33 notice |
 | `heartbeat` in `client_api.routes.include`, `clients.routes.heartbeat` | remove it |
 | `client_api.allow_tauri_webview_origins`, `clients.cors_allow_any_extension_origin`, `"*"` in `clients.cors_allowed_origins` | remove (`false` is a deprecated no-op until 3.0; `true` / `"*"` fail the build) |
-| `templates:` under `nowo_time_track`, `security.manager_can_edit_entries` | remove (see [What changes](#what-changes)) |
+| `templates:` under `nowo_time_track`, `security.manager_can_edit_entries` | remove (see [What changes](#what-changes-1)) |
 | The 22 removed interfaces ([Removed](#removed)) in `implements`, `#[AsAlias]`, `#[AsDecorator]`, constructor types | the 1.23 twin |
 | `->getUser()` / `->getViewer()` on TimeTrack events and `ClientAuthResult` | `userRef()` / `viewerRef()` (or `getUserId()` / `getViewerId()`) |
 | `windowTitles` (`new MonitoringPolicy(…, windowTitles: …)`, `$policy->windowTitles`, a client reading `GET me.monitoring.windowTitles`) | drop it; a missing key means `false` |

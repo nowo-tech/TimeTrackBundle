@@ -181,7 +181,8 @@ final readonly class MonitoringGate
         }
         // Since 1.37.0: by its exact id (audit LQ rule), the owner compared with ===.
         $entry = ExactTimeEntryLookup::find($this->entries, $entryId);
-        if (!$entry instanceof TimeEntry || $entry->getUserId() !== $userId || !in_array($entry->getSource(), self::TIMER_SOURCES, true)) {
+        // Since 2.5.0 a voided entry gave up its span: no evidence is taken for it.
+        if (!$entry instanceof TimeEntry || $entry->getUserId() !== $userId || $entry->isVoided() || !in_array($entry->getSource(), self::TIMER_SOURCES, true)) {
             return null;
         }
 

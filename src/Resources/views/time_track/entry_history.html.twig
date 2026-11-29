@@ -1,0 +1,27 @@
+{#
+  Since 2.5.0: the history of one entry (UiKit list scaffold). Variables: page (View\ListPage from
+  TimeTrackPages::historyPage(): header page.history with the entry as intro and a Corrected / Voided status; columns
+  seq, kind, changes, occurredAt, channel, actorRef, reason; rows = list<TimeEntryRevision> in timeline order; EmptyState
+  history.empty; data-testid="time-track-entry-history"), entry (the TimeEntry), texts (since audit ZEL-TT-L1: false =
+  note / description values are shown as their length only; an erased text, `{"erased": true}`, as history.text_erased).
+  Data block filled: nowo_ui_list_row (each change as "field: from → to"; a long text as its length; an erased actor as
+  history.actor_erased).
+#}
+{% extends '@NowoUiKit/page/list.html.twig' %}
+{% trans_default_domain 'NowoTimeTrackBundle' %}
+
+{% block nowo_ui_list_row %}
+    {% set _b = page.bundle %}
+    {% set _cell = nowo_ui_class('table_cell', _b) %}
+    <td class="{{ _cell }}" data-label="{{ 'history.seq'|trans }}" data-required="1">{{ row.seq }}</td>
+    <td class="{{ _cell }}" data-label="{{ 'history.kind'|trans }}" data-required="1"><span class="{{ nowo_ui_class(row.kind.value == 'voided' ? 'badge_warning' : (row.kind.value == 'unvoided' ? 'badge_success' : 'badge_info'), _b) }}" data-testid="time-track-history-kind">{{ ('history.kind_' ~ row.kind.value)|trans }}</span></td>
+    <td class="{{ _cell }}" data-label="{{ 'history.changes'|trans }}">
+        {%- for field, change in row.changes -%}
+            <div data-testid="time-track-history-change" data-field="{{ field }}"><strong>{{ ('history.field_' ~ field)|trans }}</strong>: {% for side in [change.from, change.to] %}{% if side is iterable and (side.erased ?? false) %}{{ 'history.text_erased'|trans }}{% elseif side is iterable %}{{ 'history.text_length'|trans({'%length%': side.length ?? 0}) }}{% elseif field in ['note', 'description'] and side is not null and not texts %}{{ 'history.text_length'|trans({'%length%': side|length}) }}{% elseif side is same as(true) %}{{ 'history.yes'|trans }}{% elseif side is same as(false) %}{{ 'history.no'|trans }}{% elseif side is null or side is same as('') %}—{% else %}{{ side }}{% endif %}{% if loop.first %} → {% endif %}{% endfor %}</div>
+        {%- endfor -%}
+    </td>
+    <td class="{{ _cell }}" data-label="{{ 'history.when'|trans }}"><time datetime="{{ row.occurredAt|date('c') }}">{{ row.occurredAt|date('Y-m-d H:i') }}</time></td>
+    <td class="{{ _cell }}" data-label="{{ 'history.channel'|trans }}" data-nowo-ui-priority="2"><span class="{{ nowo_ui_class('badge_neutral', _b) }}">{{ ('history.channel_' ~ row.channel.value)|trans }}</span></td>
+    <td class="{{ _cell }}" data-label="{{ 'history.who'|trans }}" data-nowo-ui-priority="2">{% if row.actorErased %}<span class="{{ nowo_ui_class('muted', _b) }}" data-testid="time-track-history-actor-erased">{{ 'history.actor_erased'|trans }}</span>{% else %}{{ row.actorRef ?? '—' }}{% endif %}</td>
+    <td class="{{ _cell }}" data-label="{{ 'history.reason'|trans }}" data-nowo-ui-priority="2">{{ row.reason ?? '' }}</td>
+{% endblock %}

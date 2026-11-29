@@ -21,7 +21,7 @@ final class EntryOverlap
 {
     /**
      * Whether `[start, end)` overlaps the user's running timer (started before the end) or a live entry of the user other
-     * than `$exceptEntryId`. Since 1.40.1 (audit ZAN-1) the entries are read under a shared lock when the store can
+     * than `$exceptEntryId` (since 2.5.0 a voided entry does not count). Since 1.40.1 (audit ZAN-1) the entries are read under a shared lock when the store can
      * ({@see LockingOverlappingTimeEntryRepositoryInterface}), so an earlier snapshot of the host's transaction cannot hide
      * an entry committed meanwhile.
      */
@@ -37,7 +37,8 @@ final class EntryOverlap
             default                                                            => $entries->findByUserAndPeriod($userId, $start->modify('-2 days'), $end),
         };
         foreach ($candidates as $entry) {
-            if ($entry->getId() !== $exceptEntryId && $entry->getSource()->isLive() && $entry->getStartedAt() < $end && $entry->getEndedAt() > $start) {
+            // Since 2.5.0 a voided entry no longer takes its span (unvoiding it checks the overlap again).
+            if ($entry->getId() !== $exceptEntryId && $entry->getSource()->isLive() && !$entry->isVoided() && $entry->getStartedAt() < $end && $entry->getEndedAt() > $start) {
                 return true;
             }
         }

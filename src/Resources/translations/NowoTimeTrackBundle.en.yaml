@@ -3,6 +3,7 @@ nav:
   reports: Reports
   board: Task board
 page:
+  history: "Entry history"
   timer: Time tracker
   reports: Time reports
   device: "Connect a device"
@@ -203,3 +204,44 @@ subjects:
 stop:
   activity_type: "Activity type"
   activity_type_placeholder: "Choose an activity type"
+entry:
+  corrected: "Corrected"
+  voided: "Voided"
+  history: "History"
+  changed_notice: "%corrected% corrected and %voided% voided entries in this period: voided time is not counted."
+history:
+  intro: "%task% · %started% · %minutes% min"
+  intro_masked: "Task not visible · %started% · %minutes% min"
+  intro_no_task: "No task · %started% · %minutes% min"
+  text_erased: "(erased)"
+  seq: "#"
+  kind: "Change"
+  changes: "What changed"
+  when: "When"
+  channel: "Channel"
+  who: "Who"
+  reason: "Reason"
+  empty: "This entry was never changed."
+  kind_corrected: "Corrected"
+  kind_voided: "Voided"
+  kind_unvoided: "Unvoided"
+  field_startedAt: "Start"
+  field_endedAt: "End"
+  field_durationSeconds: "Duration (s)"
+  field_note: "Note"
+  field_description: "Description"
+  field_subject: "Subject"
+  field_activityTypeKey: "Activity type"
+  field_taskId: "Task"
+  field_voided: "Voided"
+  text_length: "(text of %length% characters)"
+  yes: "yes"
+  no: "no"
+  actor_erased: "(erased)"
+  channel_web: "Web"
+  channel_desktop: "Desktop"
+  channel_extension: "Extension"
+  channel_api: "API"
+  channel_mcp: "MCP"
+  channel_cli: "Console"
+  channel_system: "System"

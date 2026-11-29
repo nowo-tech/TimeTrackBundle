@@ -15,6 +15,7 @@ use Nowo\TimeTrackBundle\Calendar\CalendarPersonalDataExporter;
 use Nowo\TimeTrackBundle\Doctrine\DoctrineUserReferenceResolver;
 use Nowo\TimeTrackBundle\Doctrine\OwnedRows;
 use Nowo\TimeTrackBundle\Doctrine\OwnerIdColumn;
+use Nowo\TimeTrackBundle\Doctrine\RevisionTexts;
 use Nowo\TimeTrackBundle\Doctrine\TimeTrackSavepoint;
 use Nowo\TimeTrackBundle\Entity\BalanceLedgerLine;
 use Nowo\TimeTrackBundle\Entity\CalendarConnection;
@@ -23,6 +24,7 @@ use Nowo\TimeTrackBundle\Entity\DeviceAuthorization;
 use Nowo\TimeTrackBundle\Entity\MonitoringAcknowledgementRecord;
 use Nowo\TimeTrackBundle\Entity\MonitoringUploadIntent;
 use Nowo\TimeTrackBundle\Entity\TimeEntry;
+use Nowo\TimeTrackBundle\Entity\TimeEntryRevision;
 use Nowo\TimeTrackBundle\Entity\Timesheet;
 use Nowo\TimeTrackBundle\Entity\TimesheetEvent;
 use Nowo\TimeTrackBundle\Entry\EntryMetadataRules;
@@ -38,6 +40,7 @@ use Nowo\TimeTrackBundle\Query\TimeEntryRecord;
 use Nowo\TimeTrackBundle\Repository\FormerPersonTimeEntryRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\TimeEntryRepositoryInterface;
 use Nowo\TimeTrackBundle\Retention\FormerPersonTimeEntries;
+use Nowo\TimeTrackBundle\Revision\EntryChangeSet;
 use Nowo\TimeTrackBundle\Subject\AllocationLabeler;
 use Nowo\TimeTrackBundle\Subject\AllocationLabels;
 use Nowo\TimeTrackBundle\Subject\TimeSubjectRef;
@@ -48,13 +51,17 @@ use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use SortDirection;
 
+use function array_chunk;
 use function array_column;
+use function array_filter;
 use function array_map;
+use function array_values;
 use function count;
 use function in_array;
 use function is_array;
 use function is_scalar;
 use function is_string;
+use function usort;
 
 use const DATE_ATOM;
 
@@ -157,6 +164,9 @@ final readonly class DoctrineTimeTrackPersonalData implements TimeTrackPersonalD
             // Since 1.35.0 (audit YI L2, art. 15): the balance movements and the audit trail of the user's own timesheets.
             'balanceLedgerLines' => $this->ownedRows(BalanceLedgerLine::class, $userId, ['id', 'scopeKey', 'effectiveDate', 'kind', 'seconds', 'reason', 'reversesId', 'createdAt']),
             'timesheetEvents'    => $this->ownedRows(TimesheetEvent::class, $userId, ['seq', 'action', 'fromStatus', 'toStatus', 'actorRole', 'client', 'comment', 'occurredAt'], true),
+            // Since 2.5.0 (audit ZEL-TT-L4): the history of the user's own entries (also changes others made), and the
+            // changes the user made to others' entries (their texts as lengths only).
+            'entryRevisions' => $this->revisionsOf($userId),
         ] + $this->calendarSections($userId);
     }
 
@@ -184,6 +194,8 @@ final readonly class DoctrineTimeTrackPersonalData implements TimeTrackPersonalD
             'monitoringAcknowledgements' => $result->monitoringAcknowledgements,
             'entriesAnonymised'          => $result->entriesAnonymised,
             'entriesCleared'             => $result->entriesCleared,
+            'revisionActorsErased'       => $result->revisionActorsErased,
+            'revisionTextsErased'        => $result->revisionTextsErased,
         ]);
         if ($result->calendarConnectionsKept > 0) {
             // Owner decision 4: calendar grants are revoked by the host (provider tokens are revoked over HTTP).
@@ -209,6 +221,9 @@ final readonly class DoctrineTimeTrackPersonalData implements TimeTrackPersonalD
             throw new PersonalDataErasureRefusedException(PersonalDataErasureRefusedException::TIMER_RUNNING);
         }
         $personRef = TimeEntry::USER_REF_PREFIX . $userId;
+        // Since 2.5.0 (audit ZEL-TT-M2): both modes clear the entry's note and description, so the copies its revisions
+        // keep (note / description values, reasons) and its void reason go too, first (the owner is still on the rows).
+        $revisionTexts = RevisionTexts::erase($this->entityManager, OwnedRows::ids($this->entityManager, TimeEntry::class, $userId));
 
         return new TimeTrackErasureResult(
             $this->deleteOwned(ClientToken::class, $userId),
@@ -227,7 +242,98 @@ final readonly class DoctrineTimeTrackPersonalData implements TimeTrackPersonalD
             // calendar connections are only counted, CalendarConnectionService::revokeAllFor() revokes them.
             // Alternative: revoke the calendar connections here too.
             count(OwnedRows::ids($this->entityManager, CalendarConnection::class, $userId)),
+            // Since 2.5.0 (owner decision 2026-11-29): the revisions of entries are kept; only who made them is cleared.
+            $this->eraseActor($userId),
+            $revisionTexts,
         );
+    }
+
+    /**
+     * Since 2.5.0: clears the user as the actor of entry revisions (`actor_ref` null, `actor_erased` true) and as who
+     * voided or last corrected an entry (`voided_by`, `corrected_by` null). The rows are read by the id, compared again
+     * byte for byte in PHP (a folding collation never clears a look-alike's), and changed by primary key. Returns the
+     * number of revisions changed.
+     */
+    private function eraseActor(string $userId): int
+    {
+        $erased = 0;
+        foreach ($this->matchingIds(TimeEntryRevision::class, 'actorRef', $userId) as $id) {
+            $erased += (int) TimeTrackSavepoint::execute($this->entityManager->createQueryBuilder()
+                ->update(TimeEntryRevision::class, 'r')
+                ->set('r.actorRef', 'NULL')
+                ->set('r.actorErased', ':erased')
+                ->where('r.id = :id')
+                ->setParameter('erased', true, Types::BOOLEAN)
+                ->setParameter('id', $id)
+                ->getQuery(), $this->entityManager);
+        }
+        foreach (['voidedBy', 'correctedBy'] as $field) {
+            $ids = $this->matchingIds(TimeEntry::class, $field, $userId);
+            foreach ($ids as $id) {
+                TimeTrackSavepoint::execute($this->entityManager->createQueryBuilder()
+                    ->update(TimeEntry::class, 'e')
+                    ->set('e.' . $field, 'NULL')
+                    ->where('e.id = :id')
+                    ->setParameter('id', $id)
+                    ->getQuery(), $this->entityManager);
+            }
+            $this->detachEntries($ids);
+        }
+
+        return $erased;
+    }
+
+    /**
+     * Since 2.5.0 (audit ZEL-TT-L4): the revisions of the user's own entries, whoever made them, and those the user made
+     * on other people's entries with their note / description texts as lengths (`ownEntry` tells them apart); by entry,
+     * then in timeline order.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function revisionsOf(string $userId): array
+    {
+        $own  = OwnedRows::ids($this->entityManager, TimeEntry::class, $userId);
+        $made = $this->matchingIds(TimeEntryRevision::class, 'actorRef', $userId);
+        $rows = [];
+        foreach ([[$own, 'IDENTITY(r.entry) IN (:ids)'], [$made, 'r.id IN (:ids)']] as [$ids, $where]) {
+            foreach (array_chunk($ids, self::BATCH) as $chunk) {
+                /** @var list<TimeEntryRevision> $revisions */
+                $revisions = $this->entityManager->createQueryBuilder()->select('r')->from(TimeEntryRevision::class, 'r')->where($where)->setParameter('ids', $chunk)->getQuery()->getResult();
+                foreach ($revisions as $revision) {
+                    $entryId  = $revision->getEntry()->getId();
+                    $ownEntry = in_array($entryId, $own, true);
+                    $row      = ['entryId' => $entryId, 'ownEntry' => $ownEntry] + $revision->toArray();
+                    if (!$ownEntry) {
+                        $row['changes'] = EntryChangeSet::textsAsLengths($row['changes']);
+                    }
+                    $rows[$revision->getId()] = $row;
+                }
+            }
+        }
+        usort($rows, static fn (array $a, array $b): int => [$a['entryId'], $a['seq']] <=> [$b['entryId'], $b['seq']]);
+
+        return $rows;
+    }
+
+    /**
+     * The ids of the rows whose field holds exactly this user id (re-checked in PHP).
+     *
+     * @param class-string $class
+     *
+     * @return list<string>
+     */
+    private function matchingIds(string $class, string $field, string $userId): array
+    {
+        /** @var list<array{id: string, value: string|null}> $rows */
+        $rows = $this->entityManager->createQueryBuilder()
+            ->select('x.id AS id', 'x.' . $field . ' AS value')
+            ->from($class, 'x')
+            ->where('x.' . $field . ' = :user')
+            ->setParameter('user', $userId)
+            ->getQuery()
+            ->getArrayResult();
+
+        return array_values(array_map(static fn (array $row): string => $row['id'], array_filter($rows, static fn (array $row): bool => $row['value'] === $userId)));
     }
 
     /**

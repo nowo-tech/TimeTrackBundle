@@ -77,6 +77,9 @@ final class Configuration implements ConfigurationInterface
 
     public const DEFAULT_REPORTS_TEMPLATE = '@NowoTimeTrackBundle/time_track/reports.html.twig';
 
+    /** Since 2.5.0: the history page of one entry. */
+    public const DEFAULT_ENTRY_HISTORY_TEMPLATE = '@NowoTimeTrackBundle/time_track/entry_history.html.twig';
+
     /**
      * Builds the `nowo_time_track` configuration tree.
      */
@@ -131,6 +134,10 @@ final class Configuration implements ConfigurationInterface
                 ->end()
                 ->scalarNode('service_account_policy')
                     ->info('Since 1.25.0 (Beacon spec 234): service id implementing Integration\\ServiceAccountPolicyInterface (isServiceAccount(TimeTrackUserRef): bool). Null (default): NoServiceAccountPolicy, everyone is a person. A service account (agent) may have overlapping entries; its entries are marked service_account.')
+                    ->defaultNull()
+                ->end()
+                ->scalarNode('correlation_id_provider')
+                    ->info('Since 2.5.0: service id implementing Nowo\\CorrelationContract\\CorrelationIdProviderInterface; its current() id is stored on every entry revision (correction, void, unvoid) and carried by their events. Null (default): the service registered under that interface id when the host has one, else none.')
                     ->defaultNull()
                 ->end()
                 ->scalarNode('table_prefix')
@@ -221,6 +228,14 @@ final class Configuration implements ConfigurationInterface
                                 ->scalarNode('name')->defaultValue('nowo_time_track_reports')->end()
                             ->end()
                         ->end()
+                        ->arrayNode('entry_history')
+                            ->info('Since 2.5.0: the history page of one entry (?entry=<id>), for whoever may see the entry or its timesheet.')
+                            ->addDefaultsIfNotSet()
+                            ->children()
+                                ->scalarNode('path')->defaultValue('/tools/time-track/entry-history')->end()
+                                ->scalarNode('name')->defaultValue('nowo_time_track_entry_history')->end()
+                            ->end()
+                        ->end()
                         ->arrayNode('device_verify')
                             ->info('Default device verification page (1.9; only routed when client_api.device_flow.enabled and default_page are true). Session-authenticated: keep it behind the host firewall.')
                             ->addDefaultsIfNotSet()
@@ -307,6 +322,11 @@ final class Configuration implements ConfigurationInterface
                                 ->end()
                                 ->scalarNode('reports')
                                     ->defaultValue(self::DEFAULT_REPORTS_TEMPLATE)
+                                    ->cannotBeEmpty()
+                                ->end()
+                                ->scalarNode('entry_history')
+                                    ->info('Since 2.5.0: the history page of one entry (corrections, voids, unvoids).')
+                                    ->defaultValue(self::DEFAULT_ENTRY_HISTORY_TEMPLATE)
                                     ->cannotBeEmpty()
                                 ->end()
                             ->end()
@@ -602,7 +622,7 @@ final class Configuration implements ConfigurationInterface
 
     /**
      * Adds the `entries_update` to `monitoring_activity` settings (and since 2.1.0 `timer_allocate`, `subjects_search`,
-     * `activity_types`, and since 2.4.0 `me_capabilities`).
+     * `activity_types`, since 2.4.0 `me_capabilities`, and since 2.5.0 `entries_void`, `entries_unvoid`, `entries_revisions`).
      */
     private function addClientsRoutesEntriesUpdateToMonitoringActivitySections(ArrayNodeDefinition $routes): void
     {
@@ -695,6 +715,28 @@ final class Configuration implements ConfigurationInterface
                     ->children()
                         ->scalarNode('path')->defaultValue('/api/time-track/me/capabilities')->end()
                         ->scalarNode('name')->defaultValue('nowo_time_track_api_me_capabilities')->end()
+                    ->end()
+                ->end()
+                // Since 2.5.0 (UXA-20): void / unvoid an own entry, and the history of an entry.
+                ->arrayNode('entries_void')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->scalarNode('path')->defaultValue('/api/time-track/entries/{id}/void')->end()
+                        ->scalarNode('name')->defaultValue('nowo_time_track_api_entries_void')->end()
+                    ->end()
+                ->end()
+                ->arrayNode('entries_unvoid')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->scalarNode('path')->defaultValue('/api/time-track/entries/{id}/unvoid')->end()
+                        ->scalarNode('name')->defaultValue('nowo_time_track_api_entries_unvoid')->end()
+                    ->end()
+                ->end()
+                ->arrayNode('entries_revisions')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->scalarNode('path')->defaultValue('/api/time-track/entries/{id}/revisions')->end()
+                        ->scalarNode('name')->defaultValue('nowo_time_track_api_entries_revisions')->end()
                     ->end()
                 ->end()
             ->end();
@@ -1077,6 +1119,24 @@ final class Configuration implements ConfigurationInterface
         $this->addClientApiDeviceFlowSection($clientApi);
         $this->addClientApiContextSection($clientApi);
         $this->addClientApiCapabilitiesSection($clientApi);
+        $this->addClientApiCorrectionsSection($clientApi);
+    }
+
+    /**
+     * Since 2.5.0 (audit ZEL-TT-L2): adds the `corrections` section (clients correcting their own entries).
+     */
+    private function addClientApiCorrectionsSection(ArrayNodeDefinition $clientApi): void
+    {
+        $clientApi
+            ->children()
+                ->arrayNode('corrections')
+                    ->info('Since 2.5.0: corrections of own entries from clients (PATCH entries/{id} without billable: start, end, note, description, subject, activity type). Not tied to manual_entries.enabled. Every correction is marked on the entry and recorded as a revision; the host edit access check and the period lock apply.')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->booleanNode('enabled')->info('false = the correction branch answers 404 (the billable branch is unchanged).')->defaultTrue()->end()
+                    ->end()
+                ->end()
+            ->end();
     }
 
     /**

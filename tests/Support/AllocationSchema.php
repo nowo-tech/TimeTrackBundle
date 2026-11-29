@@ -18,7 +18,8 @@ use function trim;
 
 /**
  * Since 2.1.0: runs the reference migrations of docs/sql/2.1.0 (subject and activity type) on the test connection, so the
- * schema tests of earlier versions roll 2.1.0 back first and apply it again last.
+ * schema tests of earlier versions roll 2.1.0 back first and apply it again last. Since 2.5.0 the later docs/sql/2.5.0
+ * (void and correction marks, entry revisions) is rolled back before 2.1.0 and applied again after it.
  */
 final class AllocationSchema
 {
@@ -27,6 +28,7 @@ final class AllocationSchema
      */
     public static function down(Connection $connection): void
     {
+        self::runVersion($connection, '2.5.0', 'down');
         self::run($connection, 'down');
     }
 
@@ -36,6 +38,7 @@ final class AllocationSchema
     public static function up(Connection $connection): void
     {
         self::run($connection, 'up');
+        self::runVersion($connection, '2.5.0', 'up');
     }
 
     /**
@@ -43,7 +46,7 @@ final class AllocationSchema
      *
      * @return list<string>
      */
-    public static function statements(Connection $connection, string $direction): array
+    public static function statements(Connection $connection, string $direction, string $version = '2.1.0'): array
     {
         $platform = $connection->getDatabasePlatform();
         $name     = match (true) {
@@ -53,7 +56,7 @@ final class AllocationSchema
             default                                    => 'sqlite',
         };
 
-        return self::statementsOf(dirname(__DIR__, 2) . '/docs/sql/2.1.0/' . $name . '-' . $direction . '.sql');
+        return self::statementsOf(dirname(__DIR__, 2) . '/docs/sql/' . $version . '/' . $name . '-' . $direction . '.sql');
     }
 
     /**
@@ -72,6 +75,13 @@ final class AllocationSchema
         }
 
         return $statements;
+    }
+
+    private static function runVersion(Connection $connection, string $version, string $direction): void
+    {
+        foreach (self::statements($connection, $direction, $version) as $statement) {
+            $connection->executeStatement($statement);
+        }
     }
 
     private static function run(Connection $connection, string $direction): void

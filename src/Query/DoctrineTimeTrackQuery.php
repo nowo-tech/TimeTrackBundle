@@ -68,9 +68,9 @@ final readonly class DoctrineTimeTrackQuery implements TimeEntryQueryInterface, 
     /** Rows read per round while the rows are checked in PHP. */
     public const BATCH = 500;
 
-    private const ENTRY_FIELDS = ['e.id AS id', 'IDENTITY(e.user) AS userId', 'e.taskId AS taskId', 'e.taskTitleSnapshot AS taskTitle', 'e.boardIdSnapshot AS boardId', 'e.scopeKey AS scopeKey', 'e.startedAt AS startedAt', 'e.endedAt AS endedAt', 'e.durationSeconds AS seconds', 'e.source AS source', 'e.externalSource AS externalSource', 'e.externalId AS externalId', 'e.channel AS channel', 'e.serviceAccount AS serviceAccount', 'e.description AS description', 'e.billable AS billable', 'e.metadata AS metadata', 'e.createdAt AS createdAt', 'e.subjectType AS subjectType', 'e.subjectId AS subjectId', 'e.activityTypeKey AS activityTypeKey'];
+    private const ENTRY_FIELDS = ['e.id AS id', 'IDENTITY(e.user) AS userId', 'e.taskId AS taskId', 'e.taskTitleSnapshot AS taskTitle', 'e.boardIdSnapshot AS boardId', 'e.scopeKey AS scopeKey', 'e.startedAt AS startedAt', 'e.endedAt AS endedAt', 'e.durationSeconds AS seconds', 'e.source AS source', 'e.externalSource AS externalSource', 'e.externalId AS externalId', 'e.channel AS channel', 'e.serviceAccount AS serviceAccount', 'e.description AS description', 'e.billable AS billable', 'e.metadata AS metadata', 'e.createdAt AS createdAt', 'e.subjectType AS subjectType', 'e.subjectId AS subjectId', 'e.activityTypeKey AS activityTypeKey', 'e.voidedAt AS voidedAt', 'e.correctedAt AS correctedAt', 'e.correctionCount AS correctionCount'];
 
-    private const KEY_FIELDS = ['e.id AS id', 'IDENTITY(e.user) AS userId', 'e.taskId AS taskId', 'e.boardIdSnapshot AS boardId', 'e.scopeKey AS scopeKey', 'e.durationSeconds AS seconds', 'e.subjectType AS subjectType', 'e.subjectId AS subjectId', 'e.activityTypeKey AS activityTypeKey'];
+    private const KEY_FIELDS = ['e.id AS id', 'IDENTITY(e.user) AS userId', 'e.taskId AS taskId', 'e.boardIdSnapshot AS boardId', 'e.scopeKey AS scopeKey', 'e.durationSeconds AS seconds', 'e.subjectType AS subjectType', 'e.subjectId AS subjectId', 'e.activityTypeKey AS activityTypeKey', 'e.voidedAt AS voidedAt'];
 
     private const TIMER_FIELDS = ['t.id AS id', 'IDENTITY(t.user) AS userId', 't.taskId AS taskId', 't.taskTitleSnapshot AS taskTitle', 't.boardIdSnapshot AS boardId', 't.startedAt AS startedAt', 't.lastHeartbeatAt AS lastHeartbeatAt', 't.clientType AS clientType', 't.metadata AS metadata', 't.description AS description', 't.scopeKey AS scopeKey', 't.subjectType AS subjectType', 't.subjectId AS subjectId', 't.activityTypeKey AS activityTypeKey'];
 
@@ -235,7 +235,8 @@ final readonly class DoctrineTimeTrackQuery implements TimeEntryQueryInterface, 
             'kOwner' => $criteria->ownerIds !== null ? 'IDENTITY(e.user) AS kOwner' : null,
             'kTask'  => $criteria->taskIds !== null ? 'e.taskId AS kTask' : null,
         ]);
-        $query = $this->entryQuery($criteria)->select(...[...$columns, ...array_values($keys), 'SUM(e.durationSeconds) AS seconds', 'COUNT(e.id) AS entries']);
+        // Since 2.5.0: voided entries are in no total.
+        $query = $this->entryQuery($criteria)->select(...[...$columns, ...array_values($keys), 'SUM(e.durationSeconds) AS seconds', 'COUNT(e.id) AS entries'])->andWhere('e.voidedAt IS NULL');
         foreach ([...$columns, ...array_values($keys)] as $column) {
             // @igor-ignore - A query builder built for this call (entryQuery()), not a shared service.
             $query->addGroupBy(substr($column, (int) strrpos($column, ' AS ') + 4));
@@ -525,7 +526,8 @@ final readonly class DoctrineTimeTrackQuery implements TimeEntryQueryInterface, 
                 $after = $this->string($row['id']);
                 if ($this->matches($criteria, $row)) {
                     ++$count;
-                    $seconds += $this->int($row['seconds']);
+                    // Since 2.5.0: a voided entry is counted (it is listed) but adds no seconds.
+                    $seconds += $row['voidedAt'] === null ? $this->int($row['seconds']) : 0;
                 }
             }
         } while (count($rows) === self::BATCH);
@@ -670,6 +672,9 @@ final readonly class DoctrineTimeTrackQuery implements TimeEntryQueryInterface, 
             $row['billable'] === null ? null : $this->bool($row['billable']),
             $metadata,
             $this->date($row['createdAt']),
+            $this->nullableDate($row['voidedAt'] ?? null),
+            $this->nullableDate($row['correctedAt'] ?? null),
+            $this->int($row['correctionCount'] ?? 0),
         );
     }
 

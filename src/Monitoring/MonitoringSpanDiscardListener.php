@@ -10,6 +10,7 @@ use Nowo\TimeTrackBundle\Enum\IdleFollowUp;
 use Nowo\TimeTrackBundle\Enum\IdleResolution;
 use Nowo\TimeTrackBundle\Event\IdleResolvedEvent;
 use Nowo\TimeTrackBundle\Event\MonitoringSpanDiscardedEvent;
+use Nowo\TimeTrackBundle\Event\TimeEntryVoidedEvent;
 use Nowo\TimeTrackBundle\Event\TimerStopEvent;
 use Nowo\TimeTrackBundle\Event\TimeTrackEvents;
 use Nowo\TimeTrackBundle\ValueObject\TimeTrackUserRef;
@@ -27,7 +28,8 @@ use Throwable;
  * - idle `discard` (`timer/discard-idle`, `TimerService::resolveIdle()`): the timer stops at `from`, so `[from, now)`;
  * - idle `split`: the idle span `[from, to)` (the timer continues at `to`);
  * - idle `reassign` with `then: stop`: the idle span is kept on the other task, `[to, now)` is given up;
- * - a backdated stop (`timer/stop` with `endedAt`, or host code `TimerService::stop($user, $past)`): `[end, now)`.
+ * - a backdated stop (`timer/stop` with `endedAt`, or host code `TimerService::stop($user, $past)`): `[end, now)`;
+ * - since 2.5.0 a voided entry (`POST entries/{id}/void`, `TimeEntryVoidService`): `[startedAt, endedAt)`.
  *
  * `keep` and `reassign` with `continue` / `switch` keep the time. Spans may overlap (an idle `discard` also reports its
  * stop): hosts delete idempotently. Registered only while monitoring is configured. A host listener that throws is
@@ -47,6 +49,8 @@ final readonly class MonitoringSpanDiscardListener
         private EventDispatcherInterface $eventDispatcher,
         ?ClockInterface $clock = null,
         ?LoggerInterface $logger = null,
+        // Since 2.5.0: the user class of the owner reference of a voided entry.
+        private string $userClass = '',
     ) {
         $this->clock  = $clock ?? new NativeClock();
         $this->logger = $logger ?? new NullLogger();
@@ -76,6 +80,14 @@ final readonly class MonitoringSpanDiscardListener
         if ($end instanceof ClampedTime && $end->applied->getTimestamp() < $now->getTimestamp()) {
             $this->dispatch($event->userRef(), $end->applied, $now, MonitoringSpanDiscardedEvent::REASON_BACKDATED_STOP);
         }
+    }
+
+    /**
+     * Since 2.5.0: `nowo_time_track.time_entry.voided` — a voided entry gives up its whole span `[startedAt, endedAt)`.
+     */
+    public function onTimeEntryVoided(TimeEntryVoidedEvent $event): void
+    {
+        $this->dispatch(TimeTrackUserRef::ofId($this->userClass, $event->ownerId), $event->startedAt, $event->endedAt, MonitoringSpanDiscardedEvent::REASON_ENTRY_VOIDED);
     }
 
     private function dispatch(TimeTrackUserRef $user, DateTimeImmutable $from, DateTimeImmutable $to, string $reason): void

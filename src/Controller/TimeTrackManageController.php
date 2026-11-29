@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Nowo\TimeTrackBundle\Controller;
 
 use InvalidArgumentException;
+use Nowo\TimeTrackBundle\DependencyInjection\Configuration;
 use Nowo\TimeTrackBundle\Dto\TaskListQuery;
 use Nowo\TimeTrackBundle\Entity\ActiveTimer;
 use Nowo\TimeTrackBundle\Entity\TimeEntry;
@@ -13,12 +14,15 @@ use Nowo\TimeTrackBundle\Exception\ActiveTimerConflictException;
 use Nowo\TimeTrackBundle\Exception\TimeAllocationException;
 use Nowo\TimeTrackBundle\Exception\TimeAllocationRequiredException;
 use Nowo\TimeTrackBundle\Form\TimerActionType;
+use Nowo\TimeTrackBundle\Port\Internal\TaskAccessCheckerInterface;
 use Nowo\TimeTrackBundle\Port\TimeTrackUserRefs;
 use Nowo\TimeTrackBundle\Security\TimeTrackAccessCheckerInterface;
+use Nowo\TimeTrackBundle\Service\TimeEntryHistory;
 use Nowo\TimeTrackBundle\Service\TimerService;
 use Nowo\TimeTrackBundle\Subject\AllocationLabeler;
 use Nowo\TimeTrackBundle\Subject\TimeAllocationPatch;
 use Nowo\TimeTrackBundle\Support\QueryPeriodResolver;
+use Nowo\TimeTrackBundle\Support\UserIdResolver;
 use Nowo\TimeTrackBundle\Ui\TimeTrackPages;
 use Psr\Clock\ClockInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -37,7 +41,7 @@ use function array_map;
 use function is_string;
 
 /**
- * Manage UI: timer page (start / stop, CSRF-protected forms) and the reports list.
+ * Manage UI: timer page (start / stop, CSRF-protected forms), the reports list and (since 2.5.0) the history of an entry.
  */
 final class TimeTrackManageController extends AbstractController
 {
@@ -54,6 +58,8 @@ final class TimeTrackManageController extends AbstractController
      * @param ClockInterface|null $clock Reference time of the default report period
      * @param TimeTrackPages|null $pages View models of the pages (REQ-UI-003)
      * @param AllocationLabeler|null $allocations Since 2.1.0: subject and activity type labels of the reports (null = no column)
+     * @param TimeEntryHistory|null $history Since 2.5.0: the history page of an entry (null = the page answers 404)
+     * @param string|null $historyRoute Since 2.5.0: the route name of that page (the reports link to it; null = no link)
      */
     public function __construct(
         private readonly TimerService $timerService,
@@ -65,6 +71,11 @@ final class TimeTrackManageController extends AbstractController
         private readonly ?ClockInterface $clock = null,
         private readonly ?TimeTrackPages $pages = null,
         private readonly ?AllocationLabeler $allocations = null,
+        private readonly ?TimeEntryHistory $history = null,
+        private readonly ?string $historyRoute = null,
+        // Since 2.5.0 (audit ZEL-TT-L1): the masks of the history page, as in the week grid.
+        private readonly ?TaskAccessCheckerInterface $taskAccess = null,
+        private readonly bool $approverSeesNotes = false,
     ) {
     }
 
@@ -194,6 +205,38 @@ final class TimeTrackManageController extends AbstractController
             'hidden_task_entry_ids' => $this->timerService->hiddenTaskEntryIds($entryPage->entries, $user),
             'from'                  => $from,
             'to'                    => $to,
+            // Since 2.5.0: corrected / voided entries link to their history page.
+            'history_route' => $this->history instanceof TimeEntryHistory ? $this->historyRoute : null,
+        ]);
+    }
+
+    /**
+     * Since 2.5.0: the history of one entry (`?entry=<id>`) — its corrections, voids and unvoids in order, for whoever
+     * may see the entry or its timesheet ({@see TimeEntryHistory}); 404 otherwise (no existence oracle).
+     */
+    #[Route('/tools/time-track/entry-history', name: 'nowo_time_track_entry_history', methods: ['GET'])]
+    public function history(Request $request): Response
+    {
+        $this->denyUnlessGrantedAccess();
+
+        $user    = $this->getUser();
+        $history = $user instanceof UserInterface ? $this->history?->forViewer($user, $request->query->getString('entry')) : null;
+        if ($history === null) {
+            throw $this->createNotFoundException('No such entry.');
+        }
+        $pages = $this->pages ?? new TimeTrackPages();
+        $entry = $history['entry'];
+        // Audit ZEL-TT-L1: the masks of the week grid and the reports page. An imported or ownerless entry the viewer may
+        // not see the task of, or (for anyone but the owner) a task the viewer cannot track, shows no title; texts are
+        // shown to the owner, and to others only with timesheets.approver_sees_notes and an unmasked task.
+        $owner  = $entry->getUserId() === UserIdResolver::getId($user);
+        $masked = isset($this->timerService->hiddenTaskEntryIds([$entry], $user)[$entry->getId()]) || (!$owner && $entry->hasTask() && $this->taskAccess?->canTrack($user, $entry->getTaskId()) === false);
+        $texts  = !$masked && ($owner || $this->approverSeesNotes);
+
+        return $this->render($this->templates['entry_history'] ?? Configuration::DEFAULT_ENTRY_HISTORY_TEMPLATE, [
+            'page'  => $pages->historyPage($entry, $history['revisions'], $masked, $texts),
+            'entry' => $entry,
+            'texts' => $texts,
         ]);
     }
 

@@ -3,6 +3,7 @@ nav:
   reports: Relatórios de tempo
   board: Quadro de tarefas
 page:
+  history: "Histórico da entrada"
   timer: Controlo de tempo
   reports: Relatórios de tempo
   device: "Ligar um dispositivo"
@@ -203,3 +204,44 @@ subjects:
 stop:
   activity_type: "Tipo de atividade"
   activity_type_placeholder: "Escolha um tipo de atividade"
+entry:
+  corrected: "Corrigida"
+  voided: "Anulada"
+  history: "Histórico"
+  changed_notice: "%corrected% entradas corrigidas e %voided% anuladas neste período: o tempo anulado não conta."
+history:
+  intro: "%task% · %started% · %minutes% min"
+  intro_masked: "Tarefa não visível · %started% · %minutes% min"
+  intro_no_task: "Sem tarefa · %started% · %minutes% min"
+  text_erased: "(apagado)"
+  seq: "#"
+  kind: "Alteração"
+  changes: "O que mudou"
+  when: "Quando"
+  channel: "Canal"
+  who: "Quem"
+  reason: "Motivo"
+  empty: "Esta entrada nunca foi alterada."
+  kind_corrected: "Corrigida"
+  kind_voided: "Anulada"
+  kind_unvoided: "Restaurada"
+  field_startedAt: "Início"
+  field_endedAt: "Fim"
+  field_durationSeconds: "Duração (s)"
+  field_note: "Nota"
+  field_description: "Descrição"
+  field_subject: "Destino"
+  field_activityTypeKey: "Tipo de atividade"
+  field_taskId: "Tarefa"
+  field_voided: "Anulada"
+  text_length: "(texto com %length% caracteres)"
+  yes: "sim"
+  no: "não"
+  actor_erased: "(apagado)"
+  channel_web: "Web"
+  channel_desktop: "Ambiente de trabalho"
+  channel_extension: "Extensão"
+  channel_api: "API"
+  channel_mcp: "MCP"
+  channel_cli: "Consola"
+  channel_system: "Sistema"

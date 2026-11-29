@@ -5,6 +5,9 @@
   unassigned (owner only), actions {name: {form, dialog, url}}, dialogId, labels, density, readOnly. Since 1.39.0 an
   action with a url (options.dialog_urls: reject, reopen, approve) is a link loaded on demand into one remote dialog.
   1.36.0: withoutTask rows (entries without a task, task id '') show reports.no_task.
+  2.5.0: rows[].changes [{id, date, corrected, correctionCount, voided, seconds, historyUrl|null}] (a "Corrected" /
+  "Voided" badge per changed entry, linked to its history when options.history_url is set; voided time is in no total),
+  correctedEntries and voidedEntries (a notice above the table, so an approver sees that time changed).
   Labels: view.labels.<slot> overrides the translation key (title, task, total, expected, diff, legal_notice, …).
 #}
 {% trans_default_domain 'NowoTimeTrackBundle' %}
@@ -18,6 +21,7 @@
     </header>
     <div class="{{ nowo_ui_class('card_body', _b) }}">
         {% if view.legalRecord is same as(false) %}<p class="{{ nowo_ui_class('muted', _b) }}" data-testid="time-track-week-legal">{{ (_l.legal_notice ?? 'balance.legal_notice')|trans }}</p>{% endif %}
+        {% if (view.correctedEntries ?? 0) > 0 or (view.voidedEntries ?? 0) > 0 %}<p class="{{ nowo_ui_class('flash_info', _b) }}" data-testid="time-track-week-changed">{{ 'entry.changed_notice'|trans({'%corrected%': view.correctedEntries ?? 0, '%voided%': view.voidedEntries ?? 0}) }}</p>{% endif %}
         {% if view.decisionComment %}<p class="{{ nowo_ui_class('flash_warning', _b) }}" data-testid="time-track-week-comment"><strong>{{ (_l.decision_comment ?? 'timesheet.decision_comment')|trans }}</strong> {{ view.decisionComment }}</p>{% endif %}
         <div class="{{ nowo_ui_class('table_wrap', _b) }}">
             <table class="{{ nowo_ui_class('table', _b) }}">
@@ -32,7 +36,8 @@
                     {% for row in view.rows %}
                         <tr class="{{ nowo_ui_class('table_row', _b) }}" data-task="{{ row.taskId }}">
                             <th class="{{ nowo_ui_class('table_cell', _b) }}" scope="row">{{ row.title is null ? 'reports.task_not_visible'|trans : ((row.withoutTask ?? false) ? 'reports.no_task'|trans : row.title) }}{% if row.imported %} <span class="{{ nowo_ui_class('badge_neutral', _b) }}">{{ 'reports.source_import'|trans }}</span>{% endif %}
-                                {% for note in row.notes %}<br><small class="{{ nowo_ui_class('muted', _b) }}">{{ note }}</small>{% endfor %}</th>
+                                {% for note in row.notes %}<br><small class="{{ nowo_ui_class('muted', _b) }}">{{ note }}</small>{% endfor %}
+                                {% for change in row.changes ?? [] %}<br>{{ include('@NowoTimeTrackBundle/components/_entry_marks.html.twig', {entry: change, date: change.date, url: change.historyUrl, bundle: _b}) }}{% endfor %}</th>
                             {% for date in view.dates %}<td class="{{ nowo_ui_class('table_cell', _b) }} nowo-ui-cell--end">{{ row.days[date] > 0 ? row.days[date]|nowo_time_track_duration : '' }}</td>{% endfor %}
                             <td class="{{ nowo_ui_class('table_cell', _b) }} nowo-ui-cell--end">{{ row.total|nowo_time_track_duration }}</td>
                         </tr>

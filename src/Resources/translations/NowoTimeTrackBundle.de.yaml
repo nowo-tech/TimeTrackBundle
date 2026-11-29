@@ -3,6 +3,7 @@ nav:
   reports: Zeitberichte
   board: Aufgabenboard
 page:
+  history: "Verlauf des Eintrags"
   timer: Zeiterfassung
   reports: Zeitberichte
   device: "Gerät verbinden"
@@ -203,3 +204,44 @@ subjects:
 stop:
   activity_type: "Tätigkeitsart"
   activity_type_placeholder: "Tätigkeitsart wählen"
+entry:
+  corrected: "Korrigiert"
+  voided: "Storniert"
+  history: "Verlauf"
+  changed_notice: "%corrected% korrigierte und %voided% stornierte Einträge in diesem Zeitraum: stornierte Zeit zählt nicht."
+history:
+  intro: "%task% · %started% · %minutes% Min."
+  intro_masked: "Aufgabe nicht sichtbar · %started% · %minutes% Min."
+  intro_no_task: "Keine Aufgabe · %started% · %minutes% Min."
+  text_erased: "(gelöscht)"
+  seq: "#"
+  kind: "Änderung"
+  changes: "Was sich geändert hat"
+  when: "Wann"
+  channel: "Kanal"
+  who: "Wer"
+  reason: "Grund"
+  empty: "Dieser Eintrag wurde nie geändert."
+  kind_corrected: "Korrigiert"
+  kind_voided: "Storniert"
+  kind_unvoided: "Wiederhergestellt"
+  field_startedAt: "Beginn"
+  field_endedAt: "Ende"
+  field_durationSeconds: "Dauer (s)"
+  field_note: "Notiz"
+  field_description: "Beschreibung"
+  field_subject: "Bezug"
+  field_activityTypeKey: "Tätigkeitsart"
+  field_taskId: "Aufgabe"
+  field_voided: "Storniert"
+  text_length: "(Text mit %length% Zeichen)"
+  yes: "ja"
+  no: "nein"
+  actor_erased: "(gelöscht)"
+  channel_web: "Web"
+  channel_desktop: "Desktop"
+  channel_extension: "Erweiterung"
+  channel_api: "API"
+  channel_mcp: "MCP"
+  channel_cli: "Konsole"
+  channel_system: "System"

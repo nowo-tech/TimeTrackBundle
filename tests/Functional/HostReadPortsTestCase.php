@@ -263,7 +263,7 @@ abstract class HostReadPortsTestCase extends FunctionalTestCase
         $this->timers()->start($ana, 'task-2', ClientType::Web);
 
         $export = $this->personalData()->export($this->idOf($ana));
-        self::assertSame(['entries', 'formerPersonEntries', 'runningTimer', 'clientSessions', 'deviceSignIns', 'linkedDeviceSignIns', 'monitoringAcknowledgements', 'monitoringUploads', 'timesheets', 'balanceLedgerLines', 'timesheetEvents', 'calendarConnections', 'calendarRules', 'calendarSuggestions'], array_keys($export));
+        self::assertSame(['entries', 'formerPersonEntries', 'runningTimer', 'clientSessions', 'deviceSignIns', 'linkedDeviceSignIns', 'monitoringAcknowledgements', 'monitoringUploads', 'timesheets', 'balanceLedgerLines', 'timesheetEvents', 'entryRevisions', 'calendarConnections', 'calendarRules', 'calendarSuggestions'], array_keys($export));
         self::assertIsArray($export['entries']);
         self::assertCount(1, $export['entries']);
         self::assertSame(['Standup', 3600], [$export['entries'][0]['note'], $export['entries'][0]['durationSeconds']]);

@@ -29,6 +29,7 @@ use Nowo\TimeTrackBundle\Tests\Stub\StubBillableDefaultProvider;
 use Nowo\TimeTrackBundle\Tests\Stub\StubCalendarCredentialProvider;
 use Nowo\TimeTrackBundle\Tests\Stub\StubClientCapabilitiesProvider;
 use Nowo\TimeTrackBundle\Tests\Stub\StubClientContextPolicy;
+use Nowo\TimeTrackBundle\Tests\Stub\StubCorrelationIdProvider;
 use Nowo\TimeTrackBundle\Tests\Stub\StubLeaveProvider;
 use Nowo\TimeTrackBundle\Tests\Stub\StubMeetingProvider;
 use Nowo\TimeTrackBundle\Tests\Stub\StubMonitoringEvidenceStore;
@@ -210,6 +211,8 @@ final class FunctionalKernel extends Kernel implements CompilerPassInterface
         }
         // Since 1.21: the host's billable default (answers null, the default behaviour, until a test sets an answer).
         $container->services()->set(StubBillableDefaultProvider::class)->args([null])->public();
+        // Since 2.5.0: a correlation id provider a test may name in correlation_id_provider.
+        $container->services()->set(StubCorrelationIdProvider::class)->public();
         $container->services()->alias(TimeEntryBillableDefaultProviderInterface::class, StubBillableDefaultProvider::class);
         // Since 1.25.0 (spec 234): the host's service-account policy (identifiers starting with `agent-`) and a host
         // controller over HostTimerApi for a token principal.

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Nowo\TimeTrackBundle\DependencyInjection;
 
 use LogicException;
+use Nowo\CorrelationContract\CorrelationIdProviderInterface;
 use Nowo\TimeTrackBundle\Access\TimeEntryAccess;
 use Nowo\TimeTrackBundle\Access\TimeEntryAccessInterface;
 use Nowo\TimeTrackBundle\Bridge\NullTeamContextProvider;
@@ -67,6 +68,7 @@ use Nowo\TimeTrackBundle\Controller\TimeTrackCalendarApiController;
 use Nowo\TimeTrackBundle\Controller\TimeTrackClientApiController;
 use Nowo\TimeTrackBundle\Controller\TimeTrackClientDeviceController;
 use Nowo\TimeTrackBundle\Controller\TimeTrackDeviceVerificationController;
+use Nowo\TimeTrackBundle\Controller\TimeTrackManageController;
 use Nowo\TimeTrackBundle\Controller\TimeTrackMeetingsApiController;
 use Nowo\TimeTrackBundle\Controller\TimeTrackMonitoringApiController;
 use Nowo\TimeTrackBundle\Controller\TimeTrackWorkingTimeApiController;
@@ -145,12 +147,14 @@ use Nowo\TimeTrackBundle\Repository\DoctrineOrmDeviceAuthorizationRepository;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmMonitoringAcknowledgementStore;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmMonitoringUploadIntentRepository;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmTimeEntryRepository;
+use Nowo\TimeTrackBundle\Repository\DoctrineOrmTimeEntryRevisionRepository;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmTimesheetEventRepository;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmTimesheetRepository;
 use Nowo\TimeTrackBundle\Repository\ImportedTimeEntryRepositoryResolver;
 use Nowo\TimeTrackBundle\Repository\ImportedTimeEntryStoreInterface;
 use Nowo\TimeTrackBundle\Repository\MonitoringUploadIntentRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\TimeEntryRepositoryInterface;
+use Nowo\TimeTrackBundle\Repository\TimeEntryRevisionRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\TimesheetEventRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\TimesheetRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\TimesheetRetentionRepositoryInterface;
@@ -167,6 +171,8 @@ use Nowo\TimeTrackBundle\Service\DeviceAuthorizationService;
 use Nowo\TimeTrackBundle\Service\ManualEntryService;
 use Nowo\TimeTrackBundle\Service\TeamAccessGuard;
 use Nowo\TimeTrackBundle\Service\TimeEntryBillableService;
+use Nowo\TimeTrackBundle\Service\TimeEntryHistory;
+use Nowo\TimeTrackBundle\Service\TimeEntryVoidService;
 use Nowo\TimeTrackBundle\Service\TimerService;
 use Nowo\TimeTrackBundle\Subject\ActivityTypeCatalog;
 use Nowo\TimeTrackBundle\Subject\AllocationGuard;
@@ -283,6 +289,8 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
         $container->setParameter('nowo_time_track.clients.routes', $clients['routes']);
         $container->setParameter('nowo_time_track.clients.cors_allowed_origins', $clients['cors_allowed_origins']);
         $container->setParameter('nowo_time_track.routes', $config['routes']);
+        // Since 2.5.0: the history page's route name (the reports and the week grid link to it).
+        $container->setParameter('nowo_time_track.routes.entry_history.name', $config['routes']['entry_history']['name']);
         $container->setParameter('nowo_time_track.web_ui.layout_template', $config['web_ui']['layout_template']);
         $container->setParameter('nowo_time_track.web_ui.templates', $config['web_ui']['templates']);
         $container->setParameter('nowo_time_track.reports.page_size', (int) $config['reports']['page_size']);
@@ -431,6 +439,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
             ->setArgument('$logger', new Reference('logger', ContainerInterface::IGNORE_ON_INVALID_REFERENCE))
             ->setArgument('$monitoringAcknowledgementsTableName', $prefix . '_monitoring_acknowledgements')
             ->setArgument('$monitoringUploadIntentsTableName', $prefix . '_monitoring_upload_intents')
+            ->setArgument('$entryRevisionsTableName', $prefix . '_entry_revisions')
             ->addTag('monolog.logger', ['channel' => 'time_track'])
             ->addTag('doctrine.event_listener', ['event' => 'loadClassMetadata']));
 
@@ -487,7 +496,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
         $this->registerBillable($container);
         $this->registerServiceAccounts($container, $config['service_account_policy'] ?? null);
         $this->registerEntriesWithoutTask($container, $config);
-        $this->registerEntryOperations($container, $emRef, $acceptedUserClasses);
+        $this->registerEntryOperations($container, $emRef, $acceptedUserClasses, $config['correlation_id_provider'] ?? null);
 
         if ($container->hasDefinition(TimeTrackTwigExtension::class)) {
             $container->getDefinition(TimeTrackTwigExtension::class)
@@ -576,9 +585,11 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
         if ($enabled) {
             // Since 1.26.0 (Beacon Q3): discarded spans of tracked time → MonitoringSpanDiscardedEvent.
             $container->setDefinition(MonitoringSpanDiscardListener::class, (new Definition(MonitoringSpanDiscardListener::class))
-                ->setArguments(['$eventDispatcher' => new Reference('event_dispatcher'), '$clock' => $clockRef, '$logger' => $loggerRef])
+                ->setArguments(['$eventDispatcher' => new Reference('event_dispatcher'), '$clock' => $clockRef, '$logger' => $loggerRef, '$userClass' => '%nowo_time_track.user_class%'])
                 ->addTag('kernel.event_listener', ['event' => TimeTrackEvents::IDLE_RESOLVED, 'method' => 'onIdleResolved'])
                 ->addTag('kernel.event_listener', ['event' => TimeTrackEvents::TIMER_STOP, 'method' => 'onTimerStop'])
+                // Since 2.5.0: a voided entry gives up its span too.
+                ->addTag('kernel.event_listener', ['event' => TimeTrackEvents::TIME_ENTRY_VOIDED, 'method' => 'onTimeEntryVoided'])
                 ->addTag('monolog.logger', ['channel' => 'time_track']));
         }
         $container->setDefinition(MonitoringContext::class, (new Definition(MonitoringContext::class))
@@ -688,8 +699,13 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
      *
      * @param list<class-string> $acceptedUserClasses `accepted_user_classes`
      */
-    private function registerEntryOperations(ContainerBuilder $container, Reference $emRef, array $acceptedUserClasses): void
+    private function registerEntryOperations(ContainerBuilder $container, Reference $emRef, array $acceptedUserClasses, mixed $correlationProvider = null): void
     {
+        // Since 2.5.0: the correlation id of every entry revision (a configured service, else the host's binding of the
+        // contract interface, else none).
+        $correlationRef = is_string($correlationProvider) && $correlationProvider !== ''
+            ? new Reference($correlationProvider)
+            : new Reference(CorrelationIdProviderInterface::class, ContainerInterface::NULL_ON_INVALID_REFERENCE);
         /** @var array{enabled: bool, max_age_days: int} $manual */
         $manual = $container->getParameter('nowo_time_track.manual_entries');
         $container->setDefinition(TimeEntryOperations::class, (new Definition(TimeEntryOperations::class))
@@ -706,9 +722,36 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
                 '$clock'           => new Reference(ClockInterface::class, ContainerInterface::NULL_ON_INVALID_REFERENCE),
                 '$logger'          => new Reference('logger', ContainerInterface::IGNORE_ON_INVALID_REFERENCE),
                 '$maxAgeDays'      => $manual['max_age_days'],
+                '$revisions'       => new Reference(TimeEntryRevisionRepositoryInterface::class),
+                '$correlation'     => $correlationRef,
             ])
             ->addTag('monolog.logger', ['channel' => 'time_track']));
         $container->setAlias(TimeEntryOperationsInterface::class, TimeEntryOperations::class)->setPublic(true);
+        // Since 2.5.0 (UXA-20): void / unvoid of live entries (public, for host controllers; the client API routes).
+        $container->setDefinition(TimeEntryVoidService::class, (new Definition(TimeEntryVoidService::class))
+            ->setPublic(true)
+            ->setArguments([
+                '$entries'         => new Reference(TimeEntryRepositoryInterface::class),
+                '$timers'          => new Reference(ActiveTimerRepositoryInterface::class),
+                '$revisions'       => new Reference(TimeEntryRevisionRepositoryInterface::class),
+                '$accessGuard'     => new Reference(TeamAccessGuard::class),
+                '$periodLockGuard' => new Reference(PeriodLockGuard::class, ContainerInterface::NULL_ON_INVALID_REFERENCE),
+                '$eventDispatcher' => new Reference('event_dispatcher', ContainerInterface::NULL_ON_INVALID_REFERENCE),
+                '$correlation'     => $correlationRef,
+                '$serviceAccounts' => new Reference(ServiceAccountPolicyInterface::class),
+                '$clock'           => new Reference(ClockInterface::class, ContainerInterface::NULL_ON_INVALID_REFERENCE),
+                '$logger'          => new Reference('logger', ContainerInterface::IGNORE_ON_INVALID_REFERENCE),
+            ])
+            ->addTag('monolog.logger', ['channel' => 'time_track']));
+        // Since 2.5.0: the history of an entry for whoever may see it (client API, web UI).
+        $container->setDefinition(TimeEntryHistory::class, (new Definition(TimeEntryHistory::class))
+            ->setPublic(true)
+            ->setArguments([
+                '$entries'         => new Reference(TimeEntryRepositoryInterface::class),
+                '$revisions'       => new Reference(TimeEntryRevisionRepositoryInterface::class),
+                '$accessGuard'     => new Reference(TeamAccessGuard::class),
+                '$timesheetAccess' => new Reference(TimesheetAccessGuard::class, ContainerInterface::NULL_ON_INVALID_REFERENCE),
+            ]));
         $container->getDefinition(ClientTokenRevoker::class)->setArgument('$acceptedUserClasses', $acceptedUserClasses);
     }
 
@@ -916,6 +959,8 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
         $registryRef ??= new Reference('doctrine', ContainerInterface::NULL_ON_INVALID_REFERENCE);
         $container->setParameter('nowo_time_track.timesheets', $timesheets);
         $container->setParameter('nowo_time_track.timesheets.enabled', $enabled);
+        // Since 2.5.0 (audit ZEL-TT-L1): the history page masks texts like the week grid.
+        $container->getDefinition(TimeTrackManageController::class)->setArgument('$approverSeesNotes', $timesheets['approver_sees_notes']);
 
         $container->setDefinition(DoctrineOrmTimesheetRepository::class, (new Definition(DoctrineOrmTimesheetRepository::class))
             ->setArguments(['$entityManager' => $emRef, '$managerRegistry' => $registryRef, '$runner' => new Reference(TimeTrackTransactionRunner::class)]));
@@ -924,6 +969,10 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
         $container->setDefinition(DoctrineOrmTimesheetEventRepository::class, (new Definition(DoctrineOrmTimesheetEventRepository::class))
             ->setArguments(['$entityManager' => $emRef]));
         $container->setAlias(TimesheetEventRepositoryInterface::class, DoctrineOrmTimesheetEventRepository::class);
+        // Since 2.5.0: the append-only revisions of entries (corrections, voids, unvoids).
+        $container->setDefinition(DoctrineOrmTimeEntryRevisionRepository::class, (new Definition(DoctrineOrmTimeEntryRevisionRepository::class))
+            ->setArguments(['$entityManager' => $emRef]));
+        $container->setAlias(TimeEntryRevisionRepositoryInterface::class, DoctrineOrmTimeEntryRevisionRepository::class);
         $container->setDefinition(DoctrineOrmBalanceLedgerRepository::class, (new Definition(DoctrineOrmBalanceLedgerRepository::class))
             ->setArguments(['$entityManager' => $emRef, '$managerRegistry' => $registryRef]));
         $container->setAlias(BalanceLedgerRepositoryInterface::class, DoctrineOrmBalanceLedgerRepository::class);
@@ -1479,7 +1528,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
      */
     private function registerClientApi(ContainerBuilder $container, array $config): void
     {
-        /** @var array{routes: array{include: list<string>}, allowed_origins: list<string>, allow_tauri_webview_origins: bool|null, allow_metadata: bool, settings_provider: string|null, credential_state: string|null, credential_issuer: string|null, task_access_checker: string|null, profile_provider: string|null, backdate: array{max_seconds: int, clock_skew_seconds: int}, idle: array{allow_reassign: bool}, idle_check: array{enabled: bool, threshold_minutes: int, answer_timeout_minutes: int, user_can_disable: bool, provider: string|null}, task_url: array{origin: string|null}, rate_limit: array{cache_pool: string, per_token: int, per_ip: int, device_per_ip: int, window_seconds: int}, audit: array{denial_interval_seconds: int}, device_flow: array{enabled: bool, default_page: bool, verification_uri: string|null, code_ttl: int, interval: int, lookup_limit: int, lookup_window_seconds: int, max_pending_per_prefix: int, max_pending: int, scope_families: array<string, array{label: string, scopes: array<string, string>}>}, prefix: string, user_checker: array{enabled: bool, service: string|null, firewall: string|null, revoke_tokens: bool, required: bool}, context: array{policy: string|null, header: string, required: bool}, capabilities: array{provider: string|null}} $api */
+        /** @var array{routes: array{include: list<string>}, allowed_origins: list<string>, allow_tauri_webview_origins: bool|null, allow_metadata: bool, settings_provider: string|null, credential_state: string|null, credential_issuer: string|null, task_access_checker: string|null, profile_provider: string|null, backdate: array{max_seconds: int, clock_skew_seconds: int}, idle: array{allow_reassign: bool}, idle_check: array{enabled: bool, threshold_minutes: int, answer_timeout_minutes: int, user_can_disable: bool, provider: string|null}, task_url: array{origin: string|null}, rate_limit: array{cache_pool: string, per_token: int, per_ip: int, device_per_ip: int, window_seconds: int}, audit: array{denial_interval_seconds: int}, device_flow: array{enabled: bool, default_page: bool, verification_uri: string|null, code_ttl: int, interval: int, lookup_limit: int, lookup_window_seconds: int, max_pending_per_prefix: int, max_pending: int, scope_families: array<string, array{label: string, scopes: array<string, string>}>}, prefix: string, user_checker: array{enabled: bool, service: string|null, firewall: string|null, revoke_tokens: bool, required: bool}, context: array{policy: string|null, header: string, required: bool}, capabilities: array{provider: string|null}, corrections: array{enabled: bool}} $api */
         $api = $config['client_api'];
         /** @var array{provider: string|null, extension: array<string, string|null>, desktop: array<string, string|null>, min_supported_version: array{provider: string|null, extension: string|null, desktop: string|null, web: string|null}} $distribution */
         $distribution = $config['client_distribution'];
@@ -1495,6 +1544,8 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
         $loggerRef = new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE);
 
         $container->setParameter('nowo_time_track.client_api.allow_metadata', $api['allow_metadata']);
+        // Since 2.5.0 (audit ZEL-TT-L2): client corrections of own entries.
+        $container->getDefinition(TimeTrackCalendarApiController::class)->setArgument('$correctionsEnabled', $api['corrections']['enabled']);
         // Since 1.29 (REQ-API-001): the host API prefix and the full path prefix of the versioned client routes.
         $container->setParameter('nowo_time_track.client_api.prefix', $api['prefix']);
         $container->setParameter('nowo_time_track.client_api.v1_path_prefix', $config['route_prefix'] . $api['prefix'] . TimeTrackRouteLoader::API_SEGMENT . '/' . TimeTrackRouteLoader::API_VERSION);
