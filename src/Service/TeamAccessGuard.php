@@ -111,6 +111,25 @@ final readonly class TeamAccessGuard
         return $this->decide($editor, $entry, self::ACTION_EDIT_BILLABLE, $this->isEditGranted($editor, $entry));
     }
 
+    /** Since 2.5.0: the access-check action of {@see self::isDeleteGranted()}. */
+    public const ACTION_DELETE = 'delete';
+
+    /**
+     * Since 2.5.0: whether the actor may delete this live entry. The default is the edit grant
+     * ({@see self::isEditGranted()}, which dispatches the `edit` check); then {@see TimeEntryAccessCheckEvent} with action
+     * `delete` lets a host grant or deny deletion on its own (for example a host that never lets anyone delete tracked
+     * time denies every `delete`). Imported entries and entries without a user owner are never granted, and no event is
+     * dispatched for them. The period lock is not part of it: callers check it themselves.
+     */
+    public function isDeleteGranted(UserInterface $actor, TimeEntry $entry): bool
+    {
+        if ($entry->isReadOnly() || !$entry->getUser() instanceof UserInterface) {
+            return false;
+        }
+
+        return $this->decide($actor, $entry, self::ACTION_DELETE, $this->isEditGranted($actor, $entry));
+    }
+
     /** Since 1.11: the access-check action of {@see self::canDeleteImportedEntry()}. */
     public const ACTION_DELETE_IMPORTED = 'delete_imported';
 

@@ -29,6 +29,7 @@
 - [Calendar suggestions (1.14)](#calendar-suggestions-114)
 - [Calendar OAuth apps at runtime (1.20)](#calendar-oauth-apps-at-runtime-120)
 - [Billable entries (1.21)](#billable-entries-121)
+- [Deleting a live entry (2.5)](#deleting-a-live-entry-25)
 - [Leave on the clients (1.22, spec 204)](#leave-on-the-clients-122-spec-204)
 - [Timer for token principals and service accounts (1.25)](#timer-for-token-principals-and-service-accounts-125)
 - [Activity monitoring ports (1.26)](#activity-monitoring-ports-126)
@@ -1510,6 +1511,44 @@ A listener that throws is logged and does not undo the change. A refusal by the 
 `billable` is read on `GET entries` / `GET export` (since 1.11), accepted on `POST entries` (`true`, `false`, or absent /
 null for the host default) and changed with `PATCH entries/{id}` `{"billable": true|false|null}` (scope
 `entries:write`, own entries only, same rules as above). See [CLIENT-API.md](CLIENT-API.md#patch-entriesid-121).
+
+## Deleting a live entry (2.5)
+
+Since 2.5.0 `Service\TimeEntryDeletionService` (public) deletes one live entry with the rules of every other write of
+an existing entry. Call it instead of deleting the row:
+
+```php
+$this->deletion->delete($this->getUser(), $entry);                        // host path: the owner, a manager, an admin
+$this->deletion->deleteOwn($this->getUser(), $entryId, 'host');           // owner path: only the caller's own entries
+```
+
+| Refusal | When |
+|---|---|
+| `TimeEntryDeletionRefusedException` `not_found` | no entry with that id, another user's entry on the owner path (the same answer), or a store without `DeletableTimeEntryRepositoryInterface` |
+| `TimeEntryDeletionRefusedException` `timer_running` | owner path: the id is the caller's running timer. A running timer is not an entry yet: stop it, then delete the entry the stop returned |
+| `TimeEntryDeletionRefusedException` `read_only` | an imported entry (imported entries are removed through the import writer) |
+| `TimeEntryDeletionRefusedException` `anonymised` | an anonymised or ownerless entry: it is never deleted here |
+| `TimeEntryDeletionRefusedException` `forbidden` | the grant says no: `TeamAccessGuard::isDeleteGranted()` — by default the edit grant (the owner, a manager with `security.manager_can_edit_entries`, an admin role, then your access-check listener for action `edit`), then the same listener for action `delete` (`TeamAccessGuard::ACTION_DELETE`), so you can refuse deletion apart from editing |
+| `PeriodLockedException` / `PeriodSubmittedException` (409) | the entry's period is locked (approved) or submitted, checked with `WriteKind::Delete` after the grant; no role or listener overrides it, only an audited reopen |
+
+The checks and the delete run in one unit of the bundle's runner holding the owner's write lock: the entry is re-read
+there with a row lock and checked again (deleted, anonymised, replaced by an import or moved to another owner after you
+loaded it), the period lock is read under a shared lock, and the row is deleted with one statement. A lock wait is
+`TransientStorageFailure` with nothing deleted (409 + `CONFLICT_001` on a bundle route). Your entity manager is never
+cleared, reset or closed.
+
+**Audit and erasure.** Each deletion dispatches `TimeEntryDeletedEvent` (`TimeTrackEvents::TIME_ENTRY_DELETED`) after
+the unit: `entryId`, `ownerId`, `actorId`, `taskId`, `scopeKey`, `startedAt`, `endedAt`, `durationSeconds`, `source`,
+`occurredAt`, `via` (`api` or `host`) and `userRef()`. Ids and scalars only; store it in your audit log, and subtract
+`durationSeconds` from `taskId` if you keep task totals. While activity monitoring is configured the bundle also
+dispatches `MonitoringSpanDiscardedEvent` with reason `entry_deleted` for `[startedAt, endedAt)`, so your evidence store
+deletes the screenshots and activity of that span. A listener that throws is logged and does not undo the deletion.
+
+To keep tracked time from ever being deleted, deny the `delete` action in your access-check listener (the client API
+then answers `403 forbidden`), or leave `entries_delete` out of `client_api.routes.include`.
+
+The client API route is `DELETE entries/{id}` (scope `entries:write`, own entries only). See
+[CLIENT-API.md](CLIENT-API.md#changes-in-25-delete-an-own-entry).
 
 ## Leave on the clients (1.22, spec 204)
 

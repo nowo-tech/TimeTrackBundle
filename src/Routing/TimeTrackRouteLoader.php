@@ -104,6 +104,8 @@ final class TimeTrackRouteLoader extends Loader
         'activity_types'  => TimeTrackClientAllocationApiController::class . '::activityTypes',
         // Since 2.4.0 (Beacon spec 262 block B): the modules the person may use (a token of any scope family).
         'me_capabilities' => TimeTrackClientApiController::class . '::capabilities',
+        // Since 2.5.0 (UXA-20): delete an own entry. Same path as PATCH entries/{id}: DELETE only (that route answers the preflight).
+        'entries_delete' => TimeTrackCalendarApiController::class . '::deleteEntry',
     ];
 
     /** Device flow routes of the client API (client_api.device_flow.enabled), after the other client routes. */
@@ -214,6 +216,8 @@ final class TimeTrackRouteLoader extends Loader
         'timesheet_submit' => ['timesheet_withdraw'],
         // The CORS preflight of the POST (same path) is answered by the GET route.
         'entries_create' => ['entries'],
+        // Since 2.5.0: the CORS preflight of the DELETE (same path) is answered by the PATCH route.
+        'entries_delete' => ['entries_update'],
     ];
 
     /**

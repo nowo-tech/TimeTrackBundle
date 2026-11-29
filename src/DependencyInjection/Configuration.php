@@ -602,7 +602,7 @@ final class Configuration implements ConfigurationInterface
 
     /**
      * Adds the `entries_update` to `monitoring_activity` settings (and since 2.1.0 `timer_allocate`, `subjects_search`,
-     * `activity_types`, and since 2.4.0 `me_capabilities`).
+     * `activity_types`, since 2.4.0 `me_capabilities`, and since 2.5.0 `entries_delete`).
      */
     private function addClientsRoutesEntriesUpdateToMonitoringActivitySections(ArrayNodeDefinition $routes): void
     {
@@ -695,6 +695,14 @@ final class Configuration implements ConfigurationInterface
                     ->children()
                         ->scalarNode('path')->defaultValue('/api/time-track/me/capabilities')->end()
                         ->scalarNode('name')->defaultValue('nowo_time_track_api_me_capabilities')->end()
+                    ->end()
+                ->end()
+                // Since 2.5.0 (UXA-20): DELETE entries/{id} (an own entry).
+                ->arrayNode('entries_delete')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->scalarNode('path')->defaultValue('/api/time-track/entries/{id}')->end()
+                        ->scalarNode('name')->defaultValue('nowo_time_track_api_entries_delete')->end()
                     ->end()
                 ->end()
             ->end();

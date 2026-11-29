@@ -162,6 +162,7 @@ final class TimeTrackRouteLoaderTest extends TestCase
         yield 'activity without acknowledge' => [['monitoring_activity'], 'monitoring_acknowledge'];
         yield 'timesheet_submit without withdraw' => [['timesheet_submit'], 'timesheet_withdraw'];
         yield 'entries_create without entries' => [['entries_create'], 'entries'];
+        yield 'entries_delete without entries_update' => [['entries_delete'], 'entries_update'];
     }
 
     /**
@@ -294,9 +295,9 @@ final class TimeTrackRouteLoaderTest extends TestCase
         ksort($attributes);
         ksort($routes);
 
-        self::assertCount(41, $routes);
+        self::assertCount(42, $routes);
         self::assertSame($attributes, $routes);
-        self::assertCount(38, $versioned);
+        self::assertCount(39, $versioned);
         foreach ($versioned as $path) {
             self::assertStringStartsWith('/api/time-track/v1/', $path);
         }

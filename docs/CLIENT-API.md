@@ -10,6 +10,8 @@ defaults (`clients.routes.*`, `route_prefix`). Host wiring: [USAGE](USAGE.md#hos
 
 - [Paths and versions (1.29)](#paths-and-versions-129)
 - [Account check on every token use (1.29)](#account-check-on-every-token-use-129)
+- [Changes in 2.5 (delete an own entry)](#changes-in-25-delete-an-own-entry)
+  - [DELETE entries/{id}](#delete-entriesid)
 - [Changes in 2.4 (capabilities, Beacon spec 262)](#changes-in-24-capabilities-beacon-spec-262)
   - [GET me/capabilities](#get-mecapabilities)
   - [403 semantics: module revoked vs signed out](#403-semantics-module-revoked-vs-signed-out)
@@ -87,6 +89,7 @@ the container build with a `LogicException` naming the missing key:
 | `monitoring_activity` | `monitoring_acknowledge` |
 | `timesheet_submit` | `timesheet_withdraw` (a submitted timesheet can be withdrawn) |
 | `entries_create` | `entries` (the CORS preflight of `POST entries` is answered by the GET route) |
+| `entries_delete` | `entries_update` (since 2.5: the CORS preflight of `DELETE entries/{id}` is answered by the PATCH route) |
 
 ### Route table
 
@@ -127,10 +130,13 @@ the container build with a `LogicException` naming the missing key:
 | `monitoring_screenshot_delete` | DELETE, OPTIONS | `/api/time-track/monitoring/screenshots/{screenshotId}` `nowo_time_track_api_monitoring_screenshot_delete` | `/api/time-track/v1/monitoring/screenshots/{screenshotId}` `nowo_time_track_api_v1_monitoring_screenshot_delete` |
 | `monitoring_activity` | POST, OPTIONS | `/api/time-track/monitoring/activity` `nowo_time_track_api_monitoring_activity` | `/api/time-track/v1/monitoring/activity` `nowo_time_track_api_v1_monitoring_activity` |
 | `me_capabilities` | GET, OPTIONS | `/api/time-track/me/capabilities` `nowo_time_track_api_me_capabilities` | `/api/time-track/v1/me/capabilities` `nowo_time_track_api_v1_me_capabilities` |
+| `entries_delete` | DELETE | `/api/time-track/entries/{id}` `nowo_time_track_api_entries_delete` | `/api/time-track/v1/entries/{id}` `nowo_time_track_api_v1_entries_delete` |
 | `device_code` | POST, OPTIONS | `/api/time-track/device/code` `nowo_time_track_api_device_code` | `/api/time-track/v1/device/code` `nowo_time_track_api_v1_device_code` |
 | `device_token` | POST, OPTIONS | `/api/time-track/device/token` `nowo_time_track_api_device_token` | `/api/time-track/v1/device/token` `nowo_time_track_api_v1_device_token` |
 
 `entries_create` has no `OPTIONS`: the `entries` route of the same path answers the preflight (both versions).
+`entries_delete` has no `OPTIONS` either: the `entries_update` route of the same path answers the preflight, so a list
+that names `entries_delete` must name `entries_update` too.
 
 ### Alias policy
 
@@ -169,6 +175,50 @@ signs in again. With `revoke_tokens: false` the token works again as soon as the
 after the token lookup and before the last-used update, `ClientCredentialStateInterface`, the rate limit and the scope
 check. Options:
 [CONFIGURATION](CONFIGURATION.md#client-api-129).
+
+## Changes in 2.5 (delete an own entry)
+
+Additive (no new path segment, no new scope, no schema change). Request UXA-20: a desktop client's "Discard" on a timer
+entry that is too short deletes the person's own entry. Old clients ignore the new route.
+
+### DELETE entries/{id}
+
+Scope **`entries:write`** (explicit grant). Deletes one of the caller's **own** live entries, with the rules of every
+other write of an existing entry (period lock, imported entries, the host's access check). No body; no
+`Idempotency-Key` (a repeated delete answers `404`). Not tied to `manual_entries.enabled`: timer entries are deleted
+too.
+
+| Answer | When |
+| --- | --- |
+| `204` (no body) | deleted |
+| `401 invalid_token` | missing, unknown, expired or revoked token |
+| `403 insufficient_scope` | the token lacks `entries:write` |
+| `403 module_forbidden` (+ `module`) | the person may no longer use time tracking (2.4 capabilities) |
+| `403 forbidden` | the host's `edit` or `delete` access check refused it |
+| `404 not_found` | no such entry, or another user's (they look alike: existence never leaks) |
+| `409 timer_running` | the id is the caller's **running timer**: it is not an entry yet. Stop it (`timer/stop`), then delete the entry the stop returned |
+| `409 read_only` | an imported entry |
+| `409 period_locked` (+ `lockedThrough`) | the entry's period is locked or approved |
+| `409 period_submitted` | the entry's period is waiting for approval |
+| `409 unavailable` + `code: CONFLICT_001` + `Retry-After` | a lock wait or deadlock: nothing was deleted, retry the same request ([CONCURRENCY](CONCURRENCY.md#conflict-codes)) |
+| `429 rate_limited` + `Retry-After` | more than 120 deletes per hour per token (the unversioned and v1 paths share the budget) |
+
+Every answer carries `Cache-Control: no-store, private`. Each deletion is recorded by the host
+(`TimeEntryDeletedEvent`, `via: api`); with activity monitoring, the evidence of the entry's span is discarded as for
+idle time (`MonitoringSpanDiscardedEvent` reason `entry_deleted`).
+
+**Running timer: refused, never stopped and deleted.** One verb, one effect: a delete never stops a timer that another
+device may be showing. The discard flow of a too-short timer is `POST timer/stop` (the answer carries `entry.id`), then
+`DELETE entries/{entry.id}`.
+
+```http
+DELETE /api/time-track/v1/entries/0f9d…-…
+Authorization: Bearer …
+```
+
+Hosts that publish only some routes add `entries_delete` and `entries_update` (which answers the preflight) to
+`client_api.routes.include`; a host that never lets tracked
+time be deleted leaves it out or denies the `delete` access check ([USAGE](USAGE.md#deleting-a-live-entry-25)).
 
 ## Changes in 2.4 (capabilities, Beacon spec 262)
 
@@ -883,7 +933,7 @@ the host `ClientCredentialStateInterface::isActive($token)`; deleting a credenti
 (`ClientAuthResult::success($user, $credentialId, $scopes)`, default the first four); a device grants what it asked for
 and the user approved. Tokens issued before 1.9 carry the first four. The 1.13 scopes and, since 1.14, `entries:write`,
 `suggestions:read`, `suggestions:write` and `meetings:read`, and since 1.26 `monitoring:write`, always need an explicit
-grant.
+grant. Since 2.5 `entries:write` also allows `DELETE entries/{id}` (own entries).
 
 ## Errors
 
@@ -907,7 +957,7 @@ grant.
 | 409 | `unavailable` + `code: CONFLICT_001` | Since 1.30 (was 503): a transient storage failure (deadlock, lock wait timeout) with `Retry-After` (seconds): retry the same request. `nowo_transaction_doctrine.conflict_response.status: 503` keeps 503 |
 | 409 | `unavailable` + `code: CONFLICT_002` (no `Retry-After`) | Since 1.30 (the `code` since 1.31): the failed write may have been partly saved (`ConcurrencyConflict` with `committed: true`); the message asks to reload. Never retry it blindly |
 | 500 | — | Since 1.31 a unique-key violation is no longer answered `409 conflict`; the bundle resolves its own "only one" races (`timer_running`, `duplicate`, …) |
-| 409 | `timer_running` | `timer/start` while a timer runs; `timer/discard-idle` `split` / `reassign` when a concurrent start took the slot first (1.9.1) |
+| 409 | `timer_running` | `timer/start` while a timer runs; `timer/discard-idle` `split` / `reassign` when a concurrent start took the slot first (1.9.1); since 2.5 `DELETE entries/{id}` with the id of the caller's running timer |
 | 429 | `rate_limited` | Rate limit hit (`Retry-After` seconds) |
 | 503 | `meetings_unavailable` | Since 1.14: the host meeting provider failed (`Retry-After: 60`) |
 | 400 / 403 / 409 / 413 / 415 / 422 / 503 | `invalid_request`, `invalid_signature`, `policy_changed`, `duplicate`, `too_large`, `unsupported_media_type`, `notice_mismatch`, `monitoring_refused` (+ `reason`), `upload_mismatch` (+ `field`), `evidence_rejected`, `monitoring_unavailable` | Since 1.26: the monitoring routes ([Changes in 1.26](#changes-in-126-activity-monitoring-spec-199)) |

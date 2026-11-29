@@ -2,6 +2,7 @@
 
 ## Table of contents
 
+- [To 2.5.0](#to-250)
 - [To 2.4.0](#to-240)
 - [To 2.3.0](#to-230)
 - [To 2.2.1](#to-221)
@@ -129,6 +130,27 @@
 - [To 1.3.0](#to-130)
   - [Twig Extra Bundle (REQ-TWIG-004)](#twig-extra-bundle-req-twig-004)
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
+
+## To 2.5.0
+
+From **2.4.x** (a minor: no schema change, nothing required).
+
+- **New route, on by default.** `DELETE /api/time-track/v1/entries/{id}` (and the unversioned alias, route key
+  `entries_delete`) is published with the other client routes. Only a token with `entries:write` (an explicit grant)
+  can call it, and only for the caller's own entries. A host with `client_api.routes.include` adds `entries_delete` to
+  its list to offer it, with `entries_update` (the PATCH route of the same path answers the CORS preflight; a list
+  without it fails the container build).
+- **Hosts that never let tracked time be deleted** deny the new `delete` action in their
+  `nowo_time_track.time_entry.access_check` listener (`TeamAccessGuard::ACTION_DELETE`; the API then answers `403
+  forbidden`), or leave `entries_delete` out of `client_api.routes.include`.
+- **Audit.** Store `TimeEntryDeletedEvent` (`nowo_time_track.time_entry.deleted`) in your audit log; hosts that keep
+  task totals subtract its `durationSeconds`. With activity monitoring, your `MonitoringSpanDiscardedEvent` listener
+  receives the new reason `entry_deleted`: delete the evidence of `[from, to)` as for the other reasons.
+- **Custom entry stores** (a replacement of `TimeEntryRepositoryInterface`) implement
+  `DeletableTimeEntryRepositoryInterface` to support deletion; without it the route answers `404`.
+- **Clients**: the discard flow of a too-short timer is `POST timer/stop`, then `DELETE entries/{entry.id}`. A delete
+  with the id of the running timer answers `409 timer_running`. Request `entries:write` in the device flow. See
+  [CLIENT-API.md](CLIENT-API.md#changes-in-25-delete-an-own-entry).
 
 ## To 2.4.0
 
