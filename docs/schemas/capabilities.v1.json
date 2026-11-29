@@ -45,9 +45,22 @@
         "minItems": 1,
         "uniqueItems": true
       }
+    },
+    "notifications": {
+      "description": "Since TimeTrack 2.5.1, only when the host configures a notifications provider: the preview maximum of each usable module in the request's context. A key is absent when its module is not usable; text = no maximum.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "chatPreviewMax": {"$ref": "#/$defs/previewLevel"},
+        "tasksPreviewMax": {"$ref": "#/$defs/previewLevel"}
+      }
     }
   },
   "$defs": {
+    "previewLevel": {
+      "type": "string",
+      "enum": ["none", "sender", "text"]
+    },
     "scope": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9_-]{0,31}:[a-z][a-z0-9_.-]{0,63}$"
