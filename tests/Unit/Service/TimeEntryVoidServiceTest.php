@@ -16,7 +16,10 @@ use Nowo\TimeTrackBundle\Entry\TimeEntryCorrection;
 use Nowo\TimeTrackBundle\Enum\ClientType;
 use Nowo\TimeTrackBundle\Enum\EntryChangeChannel;
 use Nowo\TimeTrackBundle\Enum\EntryRevisionKind;
+use Nowo\TimeTrackBundle\Enum\TimeEntryChangeKind;
 use Nowo\TimeTrackBundle\Enum\TimeEntrySource;
+use Nowo\TimeTrackBundle\Event\TimeEntryAccessCheckEvent;
+use Nowo\TimeTrackBundle\Event\TimeEntryIdAccessCheckEvent;
 use Nowo\TimeTrackBundle\Event\TimeEntryVoidedEvent;
 use Nowo\TimeTrackBundle\Event\TimeTrackEvents;
 use Nowo\TimeTrackBundle\Exception\TimeEntryVoidRefusedException;
@@ -264,6 +267,26 @@ final class TimeEntryVoidServiceTest extends TestCase
     public function revisionCount(): int
     {
         return count($this->revisionRows);
+    }
+
+    /**
+     * Since 2.6.0: the host path asks the `edit` check with the change it guards (both events).
+     */
+    public function testTheEditCheckSaysVoidOrUnvoid(): void
+    {
+        $kinds = [];
+        $this->dispatcher->addListener(TimeTrackEvents::TIME_ENTRY_ACCESS_CHECK, static function (TimeEntryAccessCheckEvent $event) use (&$kinds): void {
+            $kinds[] = $event->getChange();
+        });
+        $this->dispatcher->addListener(TimeTrackEvents::TIME_ENTRY_ID_ACCESS_CHECK, static function (TimeEntryIdAccessCheckEvent $event) use (&$kinds): void {
+            $kinds[] = $event->getChange();
+        });
+        $entry = $this->entry();
+
+        $this->service()->void($this->owner, $entry);
+        $this->service()->unvoid($this->owner, $entry);
+
+        self::assertSame([TimeEntryChangeKind::Void, TimeEntryChangeKind::Void, TimeEntryChangeKind::Unvoid, TimeEntryChangeKind::Unvoid], $kinds);
     }
 
     private function guard(): TeamAccessGuard

@@ -130,6 +130,91 @@ final class RevisionTexts
     }
 
     /**
+     * Since 2.6.0 (moved from the personal-data erasure, where it came in 2.5.0): clears this person as the actor of entry
+     * revisions (`actor_ref` NULL, `actor_erased` true) and as who voided or last corrected an entry (`voided_by`,
+     * `corrected_by` NULL). Matched by the column, compared again byte for byte in PHP (a folding collation never clears a
+     * look-alike's), changed by primary key, by keyset on the id; rows this entity manager had loaded are detached.
+     * Idempotent; returns the number of revisions changed.
+     */
+    public static function eraseActor(EntityManagerInterface $entityManager, string $actorRef): int
+    {
+        $erased = 0;
+        foreach (self::matching($entityManager, TimeEntryRevision::class, 'actorRef', $actorRef) as $id) {
+            $erased += (int) TimeTrackSavepoint::execute($entityManager->createQueryBuilder()
+                ->update(TimeEntryRevision::class, 'r')
+                ->set('r.actorRef', 'NULL')
+                ->set('r.actorErased', ':erased')
+                ->where('r.id = :id')
+                ->setParameter('erased', true, Types::BOOLEAN)
+                ->setParameter('id', $id)
+                ->getQuery(), $entityManager);
+            self::detach($entityManager, TimeEntryRevision::class, $id);
+        }
+        foreach (['voidedBy', 'correctedBy'] as $field) {
+            foreach (self::matching($entityManager, TimeEntry::class, $field, $actorRef) as $id) {
+                TimeTrackSavepoint::execute($entityManager->createQueryBuilder()
+                    ->update(TimeEntry::class, 'e')
+                    ->set('e.' . $field, 'NULL')
+                    ->where('e.id = :id')
+                    ->setParameter('id', $id)
+                    ->getQuery(), $entityManager);
+                self::detach($entityManager, TimeEntry::class, $id);
+            }
+        }
+
+        return $erased;
+    }
+
+    /**
+     * The ids of the rows whose field holds exactly this reference, read by keyset on the id in batches and compared
+     * again byte for byte.
+     *
+     * @param class-string $class
+     *
+     * @return list<string>
+     */
+    private static function matching(EntityManagerInterface $entityManager, string $class, string $field, string $ref): array
+    {
+        $ids    = [];
+        $lastId = '';
+        do {
+            /** @var list<array{id: string, value: string|null}> $rows */
+            $rows = $entityManager->createQueryBuilder()
+                ->select('x.id AS id', 'x.' . $field . ' AS value')
+                ->from($class, 'x')
+                ->where('x.' . $field . ' = :ref')
+                ->andWhere('x.id > :lastId')
+                ->setParameter('ref', $ref)
+                ->setParameter('lastId', $lastId)
+                ->orderBy('x.id', SortDirection::Ascending)
+                ->setMaxResults(self::BATCH)
+                ->getQuery()
+                ->getArrayResult();
+            foreach ($rows as $row) {
+                $lastId = $row['id'];
+                if ($row['value'] === $ref) {
+                    $ids[] = $row['id'];
+                }
+            }
+        } while (count($rows) === self::BATCH);
+
+        return $ids;
+    }
+
+    /**
+     * Detaches the row this entity manager had loaded, if any (a statement changed it behind the manager).
+     *
+     * @param class-string $class
+     */
+    private static function detach(EntityManagerInterface $entityManager, string $class, string $id): void
+    {
+        $loaded = $entityManager->getUnitOfWork()->tryGetById($id, $class);
+        if ($loaded instanceof $class) {
+            $entityManager->detach($loaded);
+        }
+    }
+
+    /**
      * The `void_reason` of the entries this person voided (anyone's): the same text as the void revision's reason. The
      * `voided_by` column itself is left to the caller (personal-data erasure clears it). By statement only, as
      * {@see self::erase()} does for the void reasons of erased entries (Doctrine never writes an unchanged field back).

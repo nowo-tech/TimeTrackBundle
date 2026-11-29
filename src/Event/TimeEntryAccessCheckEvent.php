@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Nowo\TimeTrackBundle\Event;
 
-use Nowo\TimeTrackBundle\Dto\TimeEntryView;
 use InvalidArgumentException;
+use Nowo\TimeTrackBundle\Dto\TimeEntryView;
 use Nowo\TimeTrackBundle\Entity\TimeEntry;
 use Nowo\TimeTrackBundle\Entry\EntryMetadataRules;
 use Nowo\TimeTrackBundle\Enum\TimeEntryChangeKind;

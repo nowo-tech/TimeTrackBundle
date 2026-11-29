@@ -13,6 +13,7 @@ use Nowo\TimeTrackBundle\Entity\TimeEntry;
 use Nowo\TimeTrackBundle\Entity\TimeEntryRevision;
 use Nowo\TimeTrackBundle\Enum\EntryChangeChannel;
 use Nowo\TimeTrackBundle\Enum\EntryRevisionKind;
+use Nowo\TimeTrackBundle\Enum\TimeEntryChangeKind;
 use Nowo\TimeTrackBundle\Enum\WriteKind;
 use Nowo\TimeTrackBundle\Event\TimeEntryUnvoidedEvent;
 use Nowo\TimeTrackBundle\Event\TimeEntryVoidedEvent;
@@ -190,7 +191,8 @@ final readonly class TimeEntryVoidService
         if ($entry->isAnonymised() || !$owner instanceof UserInterface) {
             throw new TimeEntryVoidRefusedException(TimeEntryVoidRefusedException::ANONYMISED);
         }
-        if (!$this->accessGuard->isEditGranted($actor, $entry)) {
+        // Since 2.6.0 the `edit` check says which change it guards.
+        if (!$this->accessGuard->isEditGranted($actor, $entry, $void ? TimeEntryChangeKind::Void : TimeEntryChangeKind::Unvoid)) {
             $this->logger->info('TimeTrack entry void refused.', ['bundle' => 'time_track', 'action' => $void ? 'entry_void' : 'entry_unvoid', 'reason' => TimeEntryVoidRefusedException::FORBIDDEN]);
 
             throw new TimeEntryVoidRefusedException(TimeEntryVoidRefusedException::FORBIDDEN);

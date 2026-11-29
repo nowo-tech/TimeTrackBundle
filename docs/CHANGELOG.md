@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+  - [Added (2.6.0)](#added-260)
+  - [Changed (2.6.0)](#changed-260)
 - [[2.5.1] - 2026-11-29](#251---2026-11-29)
   - [Added (2.5.1)](#added-251)
   - [Security (2.5.1)](#security-251)
@@ -288,6 +290,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Documentation](#documentation-12)
 
 ## [Unreleased]
+
+### Added (2.6.0)
+
+- **The `edit` access check says which change it guards** (host request). `TimeEntryAccessCheckEvent::getChange()` and
+  `TimeEntryIdAccessCheckEvent::getChange()` return `Enum\TimeEntryChangeKind` (`correct`, `billable`, `void`, `unvoid`;
+  null = a generic check) on every bundle write path: client API corrections, billable changes, voids and unvoids, and
+  the host services `TimeEntryVoidService`, `TimeEntryBillableService` and `ManualEntryService::create(billable:)` (the
+  `edit_billable` check carries `billable` too). A listener answering a correction may set the correction window
+  (`setMaxAgeDays()`, 0–3650 days, on either event), which replaces `manual_entries.max_age_days` for that correction on
+  the client API. Precedence: an explicit `TimeEntryCorrection::$maxAgeDays` (host code) > the listener's window >
+  `manual_entries.max_age_days`. `TeamAccessGuard::isEditGranted()` / `canEditEntry()` take an optional kind, and
+  `editGrant()` returns `Access\TimeEntryEditGrant` (`granted`, `maxAgeDays`); `TimeEntryCorrection::withMaxAgeDays()`.
+  Additive: listeners that ignore the kind keep working.
+- **`Retention\TimeEntryRevisionTextsEraserInterface`** (public service, host request): `erase(entryIds)`,
+  `eraseOwnedBy(ownerId)`, `eraseReasonsBy(actorRef)` and `eraseActor(actorRef)` run the bundle's own revision-text and
+  revision-actor erasure for hosts that anonymise entries in their own retention job — one unit of statements per call
+  on the bundle's entity manager (a savepoint inside the host's open transaction), batches of 500, byte-for-byte
+  matching, idempotent, no entity manager cleared, reset or closed.
+
+### Changed (2.6.0)
+
+- The personal-data erasure clears revision actors through the same code as the new port (by keyset in batches of 500;
+  revisions the bundle's manager had loaded are now detached too). Same result.
 
 ## [2.5.1] - 2026-11-29
 

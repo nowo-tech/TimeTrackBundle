@@ -119,6 +119,16 @@ final readonly class TimeEntryCorrection
     }
 
     /**
+     * Since 2.6.0: this correction with another allowed age of the new start (null = `manual_entries.max_age_days`).
+     *
+     * @throws InvalidArgumentException When it is out of range
+     */
+    public function withMaxAgeDays(?int $maxAgeDays): self
+    {
+        return new self($this->startedAt, $this->endedAt, $this->durationSeconds, $this->metadata, $maxAgeDays, $this->allocation, $this->description, $this->changesDescription, $this->channel, $this->actorId, $this->reason);
+    }
+
+    /**
      * Since 2.5.0: this correction made by `$actorId` (null = the owner) through `$channel`, with an optional reason.
      */
     public function by(EntryChangeChannel $channel, ?string $actorId = null, ?string $reason = null): self

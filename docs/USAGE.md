@@ -29,6 +29,8 @@
 - [Calendar suggestions (1.14)](#calendar-suggestions-114)
 - [Calendar OAuth apps at runtime (1.20)](#calendar-oauth-apps-at-runtime-120)
 - [Billable entries (1.21)](#billable-entries-121)
+- [The change an edit check guards (2.6)](#the-change-an-edit-check-guards-26)
+- [Erasing revision texts from your own retention (2.6)](#erasing-revision-texts-from-your-own-retention-26)
 - [Corrected and voided entries (2.5)](#corrected-and-voided-entries-25)
 - [Leave on the clients (1.22, spec 204)](#leave-on-the-clients-122-spec-204)
 - [Timer for token principals and service accounts (1.25)](#timer-for-token-principals-and-service-accounts-125)
@@ -943,6 +945,11 @@ $entryAccess->canViewEntry(TimeTrackUserRef::ofId(User::class, $id, '', $roles),
   actions with a default branch: `view` also reaches `access_check` listeners when `TimeEntryBillableService::changeById()`
   refuses (it asks whether the actor may see the entry), and a listener that grants only `edit` should also decide
   `view`.
+- Since 2.6.0 the `edit` and `edit_billable` checks of the bundle's write paths say which change they guard:
+  `getChange()` on both events returns `Enum\TimeEntryChangeKind` — `Correct` (client `PATCH entries/{id}` correction),
+  `Billable` (client and `TimeEntryBillableService`, also `ManualEntryService::create(billable:)`), `Void` / `Unvoid`
+  (client and `TimeEntryVoidService`) — or null for a generic check (`view`, `delete_imported`, your own
+  `canEditEntry()` / `isEditGranted()` without a kind). See [The change an edit check guards (2.6)](#the-change-an-edit-check-guards-26).
 - A failure of the store, a host port or a listener is logged (its class only) and answered as the same refusal.
 - No oracle: an unknown id, a look-alike (`ABC…` for `abc…`, a padded id), an unusable user id (empty, padded, invisible
   characters, longer than 128), another user's entry and an entry out of reach all answer `false` / `null`.
@@ -1038,7 +1045,8 @@ final class OwnEntryCorrector
   a note or duration fix), `entry_in_future` (a changed end beyond the 2-minute skew), `entry_too_old` (since 1.40.1: a
   changed start older than `TimeEntryCorrection::$maxAgeDays`, default `manual_entries.max_age_days`; 0 to 3650),
   `invalid_duration` (longer than the span), `overlap` (another live entry of the owner or the running timer; not for a
-  service account). Your own stricter rules (a correction window, a reason) stay in your code, before the call.
+  service account). Your own stricter rules (a correction window, a reason) stay in your code, before the call; since
+  2.6.0 the client API follows the window your `edit` listener sets ([The change an edit check guards](#the-change-an-edit-check-guards-26)).
 - **Metadata** is a patch: `['auto_stopped' => true]` sets a key, `['key' => null]` removes it, other keys stay. Keys
   are 1–64 characters `[a-z][a-z0-9_]*`, values finite scalars (valid UTF-8 strings up to 2 000 bytes), at most 32 keys
   per patch; `note` is cleaned and cut like every note (`withNote(null)` or a blank note removes it); `closed_by` is the
@@ -1511,6 +1519,74 @@ A listener that throws is logged and does not undo the change. A refusal by the 
 `billable` is read on `GET entries` / `GET export` (since 1.11), accepted on `POST entries` (`true`, `false`, or absent /
 null for the host default) and changed with `PATCH entries/{id}` `{"billable": true|false|null}` (scope
 `entries:write`, own entries only, same rules as above). See [CLIENT-API.md](CLIENT-API.md#patch-entriesid-121).
+
+## The change an edit check guards (2.6)
+
+One `edit` grant decides a correction, a billable change, a void and an unvoid. Since 2.6.0 the checks say which, so a
+listener can answer them apart — for instance refuse corrections of entries older than your own correction window while
+billable changes and voids of those entries stay allowed — and a correction may follow your window instead of
+`manual_entries.max_age_days`:
+
+```php
+#[AsEventListener(event: TimeTrackEvents::TIME_ENTRY_ACCESS_CHECK)]
+public function onAccessCheck(TimeEntryAccessCheckEvent $event): void
+{
+    if ($event->getAction() !== TeamAccessGuard::ACTION_EDIT || $event->getChange() !== TimeEntryChangeKind::Correct) {
+        return; // other actions and changes: as before
+    }
+    $days = $this->settings->correctionWindowDays();   // read per call (worker mode): never kept on the listener
+    $event->setMaxAgeDays($days);                       // the oldest new start this correction may set
+    if ($event->getEntryView()->startedAt < new DateTimeImmutable('-' . $days . ' days')) {
+        $event->deny();                                 // and no correction of an entry older than the window
+    }
+}
+```
+
+- **Kinds.** `TimeEntryChangeKind::Correct`, `Billable`, `Void`, `Unvoid` on `TimeEntryAccessCheckEvent::getChange()` and
+  `TimeEntryIdAccessCheckEvent::getChange()` (both events, every channel: the client API and the host services). Null
+  means a generic edit check. A listener that ignores the kind behaves exactly as before.
+- **Correction window** — `setMaxAgeDays(int $days)` (0 to 3650) on either event; the ids-only event starts from what
+  the first one's listeners set, and the last value set wins. It counts only for `Correct` and only when the check grants.
+  Precedence of the allowed age of a correction's new start:
+  1. an explicit `TimeEntryCorrection::$maxAgeDays` — your own code calling `TimeEntryOperationsInterface::correct()`
+     (that call runs no access check: your code has decided);
+  2. otherwise, on a path that asks the `edit` check with `Correct` (the client API), the window a listener set;
+  3. otherwise `manual_entries.max_age_days`.
+
+  The age is checked only when the start changes (a note or duration fix of an old entry is never refused for its age);
+  deny the `Correct` check, as above, to refuse any correction of old entries.
+- **Your own checks.** `TeamAccessGuard::isEditGranted($user, $entry, TimeEntryChangeKind::Void)` and
+  `canEditEntry(…, $kind)` pass the kind on; `editGrant($user, $entry, TimeEntryChangeKind::Correct)` returns
+  `Access\TimeEntryEditGrant` (`granted`, `maxAgeDays`): pass `maxAgeDays` to `TimeEntryCorrection::withMaxAgeDays()`
+  when your web page corrects through the same grant.
+
+## Erasing revision texts from your own retention (2.6)
+
+A host that anonymises or purges entries itself (bulk statements by batches) erases what their revisions copied through
+the public `Retention\TimeEntryRevisionTextsEraserInterface`, so it follows future revision fields without a code change.
+It runs the statements of the bundle's own erasure and anonymisation:
+
+```php
+public function __construct(private TimeEntryRevisionTextsEraserInterface $revisionTexts) {}
+
+// In your retention job, per batch, before or with your own anonymisation of the entries:
+$changed  = $this->revisionTexts->erase($entryIds);          // note / description → {"erased": true}, reasons and void reasons NULL
+$changed += $this->revisionTexts->eraseOwnedBy($userId);     // the same for every entry the user owns
+// For a person who goes away: what they wrote on anyone's entries, then who they were.
+$this->revisionTexts->eraseReasonsBy($userId);               // reasons of their revisions, void reasons of entries they voided
+$this->revisionTexts->eraseActor($userId);                   // actor_ref NULL + actor_erased; voided_by / corrected_by NULL
+```
+
+- Each call is one unit of statements on the bundle's entity manager: a savepoint inside a transaction you opened on
+  that connection, its own transaction otherwise. Batches of at most 500 ids; nothing is flushed; no entity manager —
+  yours in particular — is cleared, reset or closed (rows of the bundle's manager the call changed are detached).
+- References are compared byte for byte (a case-folding collation never reaches a look-alike); an empty or inexact id
+  (padding, invisible characters, over 128 characters) is `InvalidArgumentException`. Unknown entry ids are ignored.
+- Idempotent: a replay changes nothing more. A lock wait is `TransientStorageFailure` with nothing of the call committed.
+- The counts are revisions changed (void reasons are cleared but not counted). Call `eraseActor()` after
+  `eraseReasonsBy()`: the latter matches by the actor reference the former clears.
+- `TimeTrackPersonalDataInterface::erase()` still does all of this for one user; use the port only for your own
+  retention or anonymisation.
 
 ## Corrected and voided entries (2.5)
 

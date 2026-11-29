@@ -2,6 +2,7 @@
 
 ## Table of contents
 
+- [To 2.6.0](#to-260)
 - [To 2.5.1](#to-251)
 - [To 2.5.0](#to-250)
   - [Schema](#schema)
@@ -133,6 +134,24 @@
 - [To 1.3.0](#to-130)
   - [Twig Extra Bundle (REQ-TWIG-004)](#twig-extra-bundle-req-twig-004)
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
+
+## To 2.6.0
+
+From **2.5.x** (a minor: no schema change, no code change needed).
+
+- **Optional, hosts with their own correction window:** in your `nowo_time_track.time_entry.access_check` (or
+  `id_access_check`) listener, read `getChange()` (`TimeEntryChangeKind::Correct`, `Billable`, `Void`, `Unvoid`; null =
+  generic) to answer corrections apart from billable changes and voids, and call `setMaxAgeDays($days)` on a granted
+  `Correct` check to have client corrections follow your window instead of `manual_entries.max_age_days`
+  ([USAGE](USAGE.md#the-change-an-edit-check-guards-26)). Read the window per call; keep nothing on the listener. A
+  listener that ignores the kind keeps the 2.5 behaviour. Your own `TimeEntryOperationsInterface::correct()` calls keep
+  their explicit `TimeEntryCorrection::$maxAgeDays`, which still wins.
+- **Optional, hosts with their own retention or anonymisation of entries:** replace any copy of the revision-text
+  erasure (reading `time_track_entry_revisions`, erasing note / description values, clearing reasons, actors, `voided_by`
+  / `corrected_by`) with `Retention\TimeEntryRevisionTextsEraserInterface` (`erase()`, `eraseOwnedBy()`,
+  `eraseReasonsBy()`, `eraseActor()`; [USAGE](USAGE.md#erasing-revision-texts-from-your-own-retention-26)).
+- Code that builds `TimeEntryAccessCheckEvent` or `TimeEntryIdAccessCheckEvent` itself (tests) is unaffected: the new
+  constructor arguments are optional and trailing.
 
 ## To 2.5.1
 

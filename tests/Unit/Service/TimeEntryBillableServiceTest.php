@@ -6,6 +6,7 @@ namespace Nowo\TimeTrackBundle\Tests\Unit\Service;
 
 use DateTimeImmutable;
 use Nowo\TimeTrackBundle\Entity\TimeEntry;
+use Nowo\TimeTrackBundle\Enum\TimeEntryChangeKind;
 use Nowo\TimeTrackBundle\Enum\TimeEntrySource;
 use Nowo\TimeTrackBundle\Enum\WriteKind;
 use Nowo\TimeTrackBundle\Event\TimeEntryAccessCheckEvent;
@@ -105,6 +106,18 @@ final class TimeEntryBillableServiceTest extends TestCase
         $this->service(manager: true)->change($stranger, $entry, true);
         $this->service()->change(new TestUser('1', 'admin@example.com', ['ROLE_ADMIN']), $entry, false);
         self::assertSame(['8', '1'], array_map(static fn (TimeEntryBillableChangedEvent $event): string => $event->actorId, $this->audit));
+    }
+
+    /** Since 2.6.0: both checks of a billable change (`edit`, `edit_billable`) carry the `billable` kind. */
+    public function testTheEditChecksSayBillable(): void
+    {
+        $seen = [];
+        $this->dispatcher->addListener(TimeTrackEvents::TIME_ENTRY_ACCESS_CHECK, static function (TimeEntryAccessCheckEvent $event) use (&$seen): void {
+            $seen[] = [$event->getAction(), $event->getChange()];
+        });
+        $this->service()->change($this->owner, $this->entry('2026-11-10 09:00:00Z'), true);
+
+        self::assertSame([['edit', TimeEntryChangeKind::Billable], ['edit_billable', TimeEntryChangeKind::Billable]], $seen);
     }
 
     /** 1.37.0 (DDD-host checklist B8, no oracle): by id, a refusal is told only to someone who may see the entry. */

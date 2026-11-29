@@ -2,7 +2,7 @@
 
 **Feature Branch**: `feat/2.6.0-edit-kinds-texts-port`  
 **Created**: 2026-11-29  
-**Status**: In progress (2.6.0, unreleased)  
+**Status**: Implemented (2.6.0, unreleased)  
 **Input**: two host requests of 2026-11-29 — (1) the `edit` access check guards a correction, a void, an unvoid and a
 billable change alike, so a host cannot apply its own correction window to client corrections without also refusing the
 others; (2) the revision-text erasure is internal, so a host with its own retention job repeats it.
