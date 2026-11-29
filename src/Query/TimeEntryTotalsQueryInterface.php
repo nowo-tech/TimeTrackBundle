@@ -30,6 +30,8 @@ interface TimeEntryTotalsQueryInterface
     public const MAX_RANGE_DAYS = 366;
 
     /**
+     * Since 2.5.0 voided entries are left out (neither seconds nor entries).
+     *
      * The totals of the matching entries per group, largest first; `truncated` when more groups matched than `$limit`.
      *
      * @param int $limit Most groups (1 to {@see self::MAX_GROUPS})

@@ -28,6 +28,11 @@ use function usort;
  * Since 2.1.0 (Beacon spec 256, Q-TS-14) the totals also have `bySubject` (`{subjectType, subjectId, seconds}`) and
  * `byActivityType` (`{activityTypeKey, seconds}`), ids only like `byTask`; the hash is unchanged (it never covered the
  * allocation, so approved hashes stay valid and a back-fill of approved periods does not invalidate them).
+ *
+ * Since 2.5.0 a voided entry is listed (and counted in `entries`) but adds nothing to any sum; the totals also have
+ * `voidedEntries`, `voidedSeconds` and `correctedEntries`, so an approver sees that time changed. In the hash, the row of
+ * a voided entry gets one more element (`"voided"`): rows of entries that were never voided are unchanged, so hashes of
+ * earlier submissions stay valid.
  */
 final readonly class TimesheetSnapshotBuilder
 {
@@ -66,7 +71,16 @@ final readonly class TimesheetSnapshotBuilder
         $byTask      = [];
         $bySubject   = [];
         $byActivity  = [];
+        $voided      = 0;
+        $voidedTime  = 0;
+        $corrected   = 0;
         foreach ($entries as $entry) {
+            $corrected += $entry->isCorrected() ? 1 : 0;
+            if ($entry->isVoided()) {
+                ++$voided;
+                $voidedTime += $entry->getDurationSeconds();
+                continue;
+            }
             if (!$entry->getSource()->isLive()) {
                 $imported += $entry->getDurationSeconds();
                 continue;
@@ -110,6 +124,9 @@ final readonly class TimesheetSnapshotBuilder
             'byTask'            => $tasks,
             'bySubject'         => array_values($bySubject),
             'byActivityType'    => array_values($byActivity),
+            'voidedEntries'     => $voided,
+            'voidedSeconds'     => $voidedTime,
+            'correctedEntries'  => $corrected,
         ];
 
         return new TimesheetSnapshot($entries, $unassigned, $totals, self::hash($entries), $report);
@@ -124,7 +141,11 @@ final readonly class TimesheetSnapshotBuilder
     {
         $rows = [];
         foreach ($entries as $entry) {
-            $rows[] = [$entry->getId(), $entry->getTaskId(), StorageTime::utc($entry->getStartedAt()), StorageTime::utc($entry->getEndedAt()), $entry->getDurationSeconds(), $entry->getSource()->value];
+            $row = [$entry->getId(), $entry->getTaskId(), StorageTime::utc($entry->getStartedAt()), StorageTime::utc($entry->getEndedAt()), $entry->getDurationSeconds(), $entry->getSource()->value];
+            if ($entry->isVoided()) {
+                $row[] = 'voided';
+            }
+            $rows[] = $row;
         }
         usort($rows, static fn (array $a, array $b): int => strcmp($a[0], $b[0]));
 

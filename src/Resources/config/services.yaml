@@ -83,6 +83,8 @@ services:
             - '../../Monitoring/'
             # Since 2.1.0 (Beacon spec 256): value objects and ports; the services are defined by the extension.
             - '../../Subject/'
+            # Since 2.5.0: the change set of entry revisions (a static helper, not a service).
+            - '../../Revision/'
             - '../../Command/CheckAllocationCommand.php'
 
     # REQ-SF-004 rule 7: the controllers carry #[Route] attributes but are NOT autoconfigured, so Symfony >= 7.3 does not
@@ -152,6 +154,7 @@ services:
             $templates: '%nowo_time_track.web_ui.templates%'
             $allowUnauthenticated: '%nowo_time_track.security.allow_unauthenticated%'
             $reportsPageSize: '%nowo_time_track.reports.page_size%'
+            $historyRoute: '%nowo_time_track.routes.entry_history.name%'
 
     # REQ-UI-003: view models + layout of the manage pages.
     Nowo\TimeTrackBundle\Ui\TimeTrackPages:

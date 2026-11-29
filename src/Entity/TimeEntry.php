@@ -17,6 +17,7 @@ use Nowo\TimeTrackBundle\Import\ImportedTimeEntryPerson;
 use Nowo\TimeTrackBundle\Import\ImportedTimeEntryWriter;
 use Nowo\TimeTrackBundle\Integration\ServiceAccountPolicyInterface;
 use Nowo\TimeTrackBundle\Service\TimeEntryBillableService;
+use Nowo\TimeTrackBundle\Service\TimeEntryVoidService;
 use Nowo\TimeTrackBundle\Subject\TimeSubjectRef;
 use Nowo\TimeTrackBundle\Support\UserIdResolver;
 use Nowo\TimeTrackBundle\Timer\HostTimerApi;
@@ -155,6 +156,30 @@ class TimeEntry
     /** Since 2.1.0: the activity type key (null = none). */
     #[ORM\Column(name: 'activity_type_key', type: 'string', length: 64, nullable: true)]
     private ?string $activityTypeKey = null;
+
+    /** Since 2.5.0: when the entry was voided (null = counts). A voided entry is kept and listed but excluded from every total. */
+    #[ORM\Column(name: 'voided_at', type: 'datetime_immutable', nullable: true)]
+    private ?DateTimeImmutable $voidedAt = null;
+
+    /** Since 2.5.0: the id of the user who voided it (compared in PHP only, never in SQL). */
+    #[ORM\Column(name: 'voided_by', type: 'string', length: 191, nullable: true)]
+    private ?string $voidedBy = null;
+
+    /** Since 2.5.0: the reason given when it was voided (plain text, at most 255 characters). */
+    #[ORM\Column(name: 'void_reason', type: 'string', length: 255, nullable: true)]
+    private ?string $voidReason = null;
+
+    /** Since 2.5.0: when the entry was last corrected (null = never). */
+    #[ORM\Column(name: 'corrected_at', type: 'datetime_immutable', nullable: true)]
+    private ?DateTimeImmutable $correctedAt = null;
+
+    /** Since 2.5.0: the id of the user who last corrected it (compared in PHP only, never in SQL). */
+    #[ORM\Column(name: 'corrected_by', type: 'string', length: 191, nullable: true)]
+    private ?string $correctedBy = null;
+
+    /** Since 2.5.0: how many corrections the entry had (0 = never corrected). */
+    #[ORM\Column(name: 'correction_count', type: 'integer', options: ['default' => 0])]
+    private int $correctionCount = 0;
 
     /**
      * Creates a time entry.
@@ -615,6 +640,111 @@ class TimeEntry
     }
 
     /**
+     * Since 2.5.0: marks the entry as corrected (when, by whom, one more correction). The revision row is written by the
+     * service in the same unit.
+     *
+     * @internal used by the bundle's services only
+     */
+    public function markCorrected(DateTimeImmutable $at, ?string $by): void
+    {
+        // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.
+        $this->correctedAt = $at;
+        // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.
+        $this->correctedBy = $by;
+        // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.
+        ++$this->correctionCount;
+    }
+
+    /**
+     * Since 2.5.0: voids the entry (kept, listed and exported, excluded from every total). No checks here: use
+     * {@see TimeEntryVoidService}.
+     *
+     * @throws LogicException When the entry is imported (read-only), anonymised or already voided
+     *
+     * @internal used by the bundle's services only
+     */
+    public function void(DateTimeImmutable $at, ?string $by, ?string $reason): void
+    {
+        if ($this->isReadOnly() || $this->isAnonymised() || $this->isVoided()) {
+            throw new LogicException('Only a live, counting entry that is not anonymised can be voided.');
+        }
+        // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.
+        $this->voidedAt = $at;
+        // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.
+        $this->voidedBy = $by;
+        // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.
+        $this->voidReason = $reason;
+    }
+
+    /**
+     * Since 2.5.0: makes a voided entry count again.
+     *
+     * @throws LogicException When the entry is not voided
+     *
+     * @internal used by the bundle's services only
+     */
+    public function unvoid(): void
+    {
+        if (!$this->isVoided()) {
+            throw new LogicException('Only a voided entry can be unvoided.');
+        }
+        // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.
+        $this->voidedAt = null;
+        // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.
+        $this->voidedBy = null;
+        // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.
+        $this->voidReason = null;
+    }
+
+    /** Since 2.5.0: whether the entry is voided (excluded from every total). */
+    public function isVoided(): bool
+    {
+        return $this->voidedAt instanceof DateTimeImmutable;
+    }
+
+    /** Since 2.5.0: when it was voided (null = it counts). */
+    public function getVoidedAt(): ?DateTimeImmutable
+    {
+        return $this->voidedAt;
+    }
+
+    /** Since 2.5.0: who voided it (user id; null when it counts or the actor was erased). */
+    public function getVoidedBy(): ?string
+    {
+        return $this->voidedBy;
+    }
+
+    /** Since 2.5.0: the reason given when it was voided. */
+    public function getVoidReason(): ?string
+    {
+        return $this->voidReason;
+    }
+
+    /** Since 2.5.0: whether the entry was ever corrected. */
+    public function isCorrected(): bool
+    {
+        return $this->correctionCount > 0;
+    }
+
+    /** Since 2.5.0: when it was last corrected (null = never). */
+    public function getCorrectedAt(): ?DateTimeImmutable
+    {
+        return $this->correctedAt;
+    }
+
+    /** Since 2.5.0: who last corrected it (user id; null = never, or the actor was erased). */
+    public function getCorrectedBy(): ?string
+    {
+        return $this->correctedBy;
+    }
+
+    /** Since 2.5.0: how many corrections it had. */
+    public function getCorrectionCount(): int
+    {
+        return $this->correctionCount;
+    }
+
+    /**
      * Since 2.1.0: the subject the time is logged on, or null (also for a pair a host wrote by hand that breaks the
      * column contract: the `check-allocation` command reports it).
      */
@@ -781,6 +911,13 @@ class TimeEntry
             // Since 1.25.0: the channel (null outside HostTimerApi / host manual entries) and the agent mark.
             'channel'        => $this->channel,
             'serviceAccount' => $this->serviceAccount,
+            // Since 2.5.0: the void and correction marks (always present).
+            'voided'          => $this->isVoided(),
+            'voidedAt'        => $this->voidedAt?->format(DATE_ATOM),
+            'voidReason'      => $this->voidReason,
+            'corrected'       => $this->isCorrected(),
+            'correctedAt'     => $this->correctedAt?->format(DATE_ATOM),
+            'correctionCount' => $this->correctionCount,
         ];
         // Since 1.36.0: an entry without a task has taskId '' (the type clients know) and this key; others are unchanged.
         if ($this->taskId === null) {

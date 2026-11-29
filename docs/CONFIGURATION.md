@@ -545,7 +545,14 @@ nowo_time_track:
   (`/api/time-track/calendar/connections/{id}`, DELETE), `suggestions`, `suggestions_accept`, `suggestions_dismiss`,
   `suggestions_resolve_keys`, `entries_create` (`POST /api/time-track/entries`); they answer 404 while their feature is
   off. Since 1.21 also `entries_update` (`PATCH /api/time-track/entries/{id}`, name
-  `nowo_time_track_api_entries_update`: the `billable` flag of an own entry; always on with the client API).
+  `nowo_time_track_api_entries_update`: the `billable` flag of an own entry; always on with the client API; since 2.5.0
+  also the correction of an own entry), and since 2.5.0 `entries_void`, `entries_unvoid`
+  (`POST /api/time-track/entries/{id}/void` / `unvoid`) and `entries_revisions` (`GET /api/time-track/entries/{id}/revisions`),
+  always on with the client API.
+- Since 2.5.0: `correlation_id_provider` (service id of a `Nowo\CorrelationContract\CorrelationIdProviderInterface`;
+  null = the service registered under that interface, else none): the correlation id stored on entry revisions. The
+  manage route `routes.entry_history` (default `/tools/time-track/entry-history`, `nowo_time_track_entry_history`) and its
+  template `web_ui.templates.entry_history`.
 
 ## Meetings API (1.14)
 

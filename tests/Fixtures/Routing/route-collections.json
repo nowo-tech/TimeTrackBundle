@@ -37,6 +37,24 @@
                     "utf8": true
                 },
                 "condition": ""
+            },
+            {
+                "name": "nowo_time_track_entry_history",
+                "path": "/tools/time-track/entry-history",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "GET"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackManageController::history"
+                },
+                "requirements": [],
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
             }
         ],
         "aliases": []
@@ -72,6 +90,24 @@
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackManageController::reports"
+                },
+                "requirements": [],
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_entry_history",
+                "path": "/tools/time-track/entry-history",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "GET"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackManageController::history"
                 },
                 "requirements": [],
                 "options": {
@@ -965,6 +1001,81 @@
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientApiController::capabilities"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_entries_void",
+                "path": "/api/time-track/entries/{id}/void",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::voidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_entries_unvoid",
+                "path": "/api/time-track/entries/{id}/unvoid",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::unvoidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_entries_revisions",
+                "path": "/api/time-track/entries/{id}/revisions",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "GET",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::entryRevisions"
                 },
                 "requirements": {
                     "action": "clock-in|break-start|break-end|clock-out",
@@ -1877,6 +1988,81 @@
                     "utf8": true
                 },
                 "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_v1_entries_void",
+                "path": "/api/time-track/v1/entries/{id}/void",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::voidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_v1_entries_unvoid",
+                "path": "/api/time-track/v1/entries/{id}/unvoid",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::unvoidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_v1_entries_revisions",
+                "path": "/api/time-track/v1/entries/{id}/revisions",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "GET",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::entryRevisions"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
             }
         ],
         "aliases": []
@@ -1912,6 +2098,24 @@
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackManageController::reports"
+                },
+                "requirements": [],
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_entry_history",
+                "path": "/tools/time-track/entry-history",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "GET"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackManageController::history"
                 },
                 "requirements": [],
                 "options": {
@@ -2824,6 +3028,81 @@
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientApiController::capabilities"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_entries_void",
+                "path": "/api/time-track/entries/{id}/void",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::voidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_entries_unvoid",
+                "path": "/api/time-track/entries/{id}/unvoid",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::unvoidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_entries_revisions",
+                "path": "/api/time-track/entries/{id}/revisions",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "GET",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::entryRevisions"
                 },
                 "requirements": {
                     "action": "clock-in|break-start|break-end|clock-out",
@@ -3788,6 +4067,81 @@
                 "condition": ""
             },
             {
+                "name": "nowo_time_track_api_v1_entries_void",
+                "path": "/api/time-track/v1/entries/{id}/void",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::voidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_v1_entries_unvoid",
+                "path": "/api/time-track/v1/entries/{id}/unvoid",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::unvoidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_v1_entries_revisions",
+                "path": "/api/time-track/v1/entries/{id}/revisions",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "GET",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::entryRevisions"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
                 "name": "nowo_time_track_api_v1_device_code",
                 "path": "/api/time-track/v1/device/code",
                 "host": "",
@@ -3871,6 +4225,24 @@
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackManageController::reports"
+                },
+                "requirements": [],
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_entry_history",
+                "path": "/acme/tools/time-track/entry-history",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "GET"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackManageController::history"
                 },
                 "requirements": [],
                 "options": {
@@ -4764,6 +5136,81 @@
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientApiController::capabilities"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_entries_void",
+                "path": "/acme/api/time-track/entries/{id}/void",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::voidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_entries_unvoid",
+                "path": "/acme/api/time-track/entries/{id}/unvoid",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::unvoidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_entries_revisions",
+                "path": "/acme/api/time-track/entries/{id}/revisions",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "GET",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::entryRevisions"
                 },
                 "requirements": {
                     "action": "clock-in|break-start|break-end|clock-out",
@@ -5728,6 +6175,81 @@
                 "condition": ""
             },
             {
+                "name": "nowo_time_track_api_v1_entries_void",
+                "path": "/acme/api/time-track/v1/entries/{id}/void",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::voidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_v1_entries_unvoid",
+                "path": "/acme/api/time-track/v1/entries/{id}/unvoid",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::unvoidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_v1_entries_revisions",
+                "path": "/acme/api/time-track/v1/entries/{id}/revisions",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "GET",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::entryRevisions"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
                 "name": "nowo_time_track_api_v1_device_code",
                 "path": "/acme/api/time-track/v1/device/code",
                 "host": "",
@@ -5811,6 +6333,24 @@
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackManageController::reports"
+                },
+                "requirements": [],
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_entry_history",
+                "path": "/tenant//tools/time-track/entry-history",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "GET"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackManageController::history"
                 },
                 "requirements": [],
                 "options": {
@@ -6723,6 +7263,81 @@
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientApiController::capabilities"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_entries_void",
+                "path": "/tenant//api/time-track/entries/{id}/void",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::voidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_entries_unvoid",
+                "path": "/tenant//api/time-track/entries/{id}/unvoid",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::unvoidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_entries_revisions",
+                "path": "/tenant//api/time-track/entries/{id}/revisions",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "GET",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::entryRevisions"
                 },
                 "requirements": {
                     "action": "clock-in|break-start|break-end|clock-out",
@@ -7687,6 +8302,81 @@
                 "condition": ""
             },
             {
+                "name": "nowo_time_track_api_v1_entries_void",
+                "path": "/tenant//api/time-track/v1/entries/{id}/void",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::voidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_v1_entries_unvoid",
+                "path": "/tenant//api/time-track/v1/entries/{id}/unvoid",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::unvoidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_v1_entries_revisions",
+                "path": "/tenant//api/time-track/v1/entries/{id}/revisions",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "GET",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::entryRevisions"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
                 "name": "nowo_time_track_api_v1_device_code",
                 "path": "/tenant//api/time-track/v1/device/code",
                 "host": "",
@@ -7770,6 +8460,24 @@
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackManageController::reports"
+                },
+                "requirements": [],
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_entry_history",
+                "path": "/tools/time-track/entry-history",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "GET"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackManageController::history"
                 },
                 "requirements": [],
                 "options": {
@@ -8678,6 +9386,81 @@
                 "condition": ""
             },
             {
+                "name": "nowo_time_track_api_entries_void",
+                "path": "/api/time-track/entries/{id}/void",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::voidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_entries_unvoid",
+                "path": "/api/time-track/entries/{id}/unvoid",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::unvoidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_entries_revisions",
+                "path": "/api/time-track/entries/{id}/revisions",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "GET",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::entryRevisions"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
                 "name": "nowo_time_track_api_v1_login",
                 "path": "/api/time-track/v1/login",
                 "host": "",
@@ -9562,6 +10345,81 @@
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientApiController::capabilities"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_v1_entries_void",
+                "path": "/api/time-track/v1/entries/{id}/void",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::voidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_v1_entries_unvoid",
+                "path": "/api/time-track/v1/entries/{id}/unvoid",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::unvoidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_v1_entries_revisions",
+                "path": "/api/time-track/v1/entries/{id}/revisions",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "GET",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::entryRevisions"
                 },
                 "requirements": {
                     "action": "clock-in|break-start|break-end|clock-out",
@@ -10484,6 +11342,81 @@
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientApiController::capabilities"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_entries_void",
+                "path": "/api/time-track/entries/{id}/void",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::voidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_entries_unvoid",
+                "path": "/api/time-track/entries/{id}/unvoid",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::unvoidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_entries_revisions",
+                "path": "/api/time-track/entries/{id}/revisions",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "GET",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::entryRevisions"
                 },
                 "requirements": {
                     "action": "clock-in|break-start|break-end|clock-out",
@@ -11448,6 +12381,81 @@
                 "condition": ""
             },
             {
+                "name": "nowo_time_track_api_v1_entries_void",
+                "path": "/api/time-track/v1/entries/{id}/void",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::voidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_v1_entries_unvoid",
+                "path": "/api/time-track/v1/entries/{id}/unvoid",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::unvoidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_v1_entries_revisions",
+                "path": "/api/time-track/v1/entries/{id}/revisions",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "GET",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::entryRevisions"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
                 "name": "nowo_time_track_api_v1_device_code",
                 "path": "/api/time-track/v1/device/code",
                 "host": "",
@@ -11531,6 +12539,24 @@
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackManageController::reports"
+                },
+                "requirements": [],
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_entry_history",
+                "path": "/tools/time-track/entry-history",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "GET"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackManageController::history"
                 },
                 "requirements": [],
                 "options": {
@@ -12439,6 +13465,81 @@
                 "condition": ""
             },
             {
+                "name": "nowo_time_track_api_entries_void",
+                "path": "/api/time-track/entries/{id}/void",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::voidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_entries_unvoid",
+                "path": "/api/time-track/entries/{id}/unvoid",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::unvoidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_entries_revisions",
+                "path": "/api/time-track/entries/{id}/revisions",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "GET",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::entryRevisions"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
                 "name": "nowo_time_track_api_v1_login",
                 "path": "/edge/api/time-track/v1/login",
                 "host": "",
@@ -13323,6 +14424,81 @@
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientApiController::capabilities"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_v1_entries_void",
+                "path": "/edge/api/time-track/v1/entries/{id}/void",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::voidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_v1_entries_unvoid",
+                "path": "/edge/api/time-track/v1/entries/{id}/unvoid",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::unvoidEntry"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_v1_entries_revisions",
+                "path": "/edge/api/time-track/v1/entries/{id}/revisions",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "GET",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::entryRevisions"
                 },
                 "requirements": {
                     "action": "clock-in|break-start|break-end|clock-out",

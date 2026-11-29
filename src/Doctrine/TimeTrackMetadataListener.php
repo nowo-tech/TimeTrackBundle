@@ -21,6 +21,7 @@ use Nowo\TimeTrackBundle\Entity\DeviceAuthorization;
 use Nowo\TimeTrackBundle\Entity\MonitoringAcknowledgementRecord;
 use Nowo\TimeTrackBundle\Entity\MonitoringUploadIntent;
 use Nowo\TimeTrackBundle\Entity\TimeEntry;
+use Nowo\TimeTrackBundle\Entity\TimeEntryRevision;
 use Nowo\TimeTrackBundle\Entity\Timesheet;
 use Nowo\TimeTrackBundle\Entity\TimesheetEvent;
 use Nowo\TimeTrackBundle\UserRef\Entity\HostUser;
@@ -49,6 +50,8 @@ final readonly class TimeTrackMetadataListener
         BalanceLedgerLine::class => ['ownerRef', 'actorRef'],
         TimesheetEvent::class    => ['actorRef'],
         TimeEntry::class         => ['personRef'],
+        // Since 2.5.0: who made a change of an entry.
+        TimeEntryRevision::class => ['actorRef'],
     ];
 
     /**
@@ -94,6 +97,8 @@ final readonly class TimeTrackMetadataListener
         private LoggerInterface $logger = new NullLogger(),
         private string $monitoringAcknowledgementsTableName = 'time_track_monitoring_acknowledgements',
         private string $monitoringUploadIntentsTableName = 'time_track_monitoring_upload_intents',
+        // Since 2.5.0: the revisions of entries.
+        private string $entryRevisionsTableName = 'time_track_entry_revisions',
     ) {
     }
 
@@ -120,6 +125,7 @@ final readonly class TimeTrackMetadataListener
             // Since 1.26.0 (contract §24).
             MonitoringAcknowledgementRecord::class => $metadata->setPrimaryTable(array_merge($metadata->table, ['name' => $this->monitoringAcknowledgementsTableName])),
             MonitoringUploadIntent::class          => $metadata->setPrimaryTable(array_merge($metadata->table, ['name' => $this->monitoringUploadIntentsTableName])),
+            TimeEntryRevision::class               => $metadata->setPrimaryTable(array_merge($metadata->table, ['name' => $this->entryRevisionsTableName])),
             default                                => null,
         };
         if ($this->userMapping === UserMapping::ID) {

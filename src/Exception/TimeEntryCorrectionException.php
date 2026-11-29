@@ -43,6 +43,9 @@ final class TimeEntryCorrectionException extends RuntimeException
     /** The new span overlaps another live entry or the running timer of the owner. */
     public const OVERLAP = ManualEntryException::OVERLAP;
 
+    /** Since 2.5.0: the entry is voided (unvoid it first). */
+    public const VOIDED = 'voided';
+
     /**
      * @param string $errorCode One of the class constants
      */
@@ -52,15 +55,15 @@ final class TimeEntryCorrectionException extends RuntimeException
     }
 
     /**
-     * The HTTP status a host answers: 404 (not found), 403 (read-only), 409 (conflict, overlap) or 422 (the values).
+     * The HTTP status a host answers: 404 (not found), 403 (read-only), 409 (conflict, overlap, since 2.5.0 voided) or 422 (the values).
      */
     public function httpStatus(): int
     {
         return match ($this->errorCode) {
-            self::NOT_FOUND               => 404,
-            self::READ_ONLY               => 403,
-            self::CONFLICT, self::OVERLAP => 409,
-            default                       => 422,
+            self::NOT_FOUND                             => 404,
+            self::READ_ONLY                             => 403,
+            self::CONFLICT, self::OVERLAP, self::VOIDED => 409,
+            default                                     => 422,
         };
     }
 }

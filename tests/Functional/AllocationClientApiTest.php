@@ -419,9 +419,9 @@ final class AllocationClientApiTest extends FunctionalTestCase
         $this->client->request('GET', '/api/time-track/export?format=csv', [], [], ['HTTP_AUTHORIZATION' => 'Bearer ' . $readToken]);
         self::assertResponseIsSuccessful();
         $rows = array_values(array_filter(explode("\n", trim((string) $this->client->getResponse()->getContent()))));
-        self::assertStringEndsWith('subject_type,subject_id,subject_label,activity_type_key,activity_type_label', $rows[0]);
-        self::assertStringEndsWith('customer,c-1,"customer c-1",dev,Development', $rows[1]);
-        self::assertStringEndsWith('customer,,"Subject not visible",meeting,Meeting', $rows[2], 'no id when masked');
+        self::assertStringEndsWith('subject_type,subject_id,subject_label,activity_type_key,activity_type_label,voided,voided_at,void_reason,corrected,correction_count,corrected_at', $rows[0]);
+        self::assertStringEndsWith('customer,c-1,"customer c-1",dev,Development,no,,,no,0,', $rows[1]);
+        self::assertStringEndsWith('customer,,"Subject not visible",meeting,Meeting,no,,,no,0,', $rows[2], 'no id when masked');
         self::assertStringNotContainsString(',c-9,', (string) $this->client->getResponse()->getContent(), 'entry ids are UUIDs: match the cell, not the bare id');
 
         // A provider that throws while labelling: masked, never a 500.

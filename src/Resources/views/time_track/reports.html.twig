@@ -11,6 +11,8 @@
   2.1.0: allocation_labels (Subject\AllocationLabels, null while no subject or activity type provider is configured): a
   subject column (priority 2) with the subject label (escaped plain text), subjects.not_visible for a subject the viewer
   may not read (no id), and the activity type label on a neutral badge.
+  2.5.0: history_route (route name of the history page, or null): a corrected or voided entry shows its Corrected /
+  Voided badge and a link to its history; a voided entry stays listed (its time counts in no total).
   Data block filled: nowo_ui_list_row (start time, duration in minutes, translated source on the badge_neutral slot).
 #}
 {% extends '@NowoUiKit/page/list.html.twig' %}
@@ -19,7 +21,7 @@
 {% block nowo_ui_list_row %}
     {% set _b = page.bundle %}
     {% set _cell = nowo_ui_class('table_cell', _b) %}
-    <td class="{{ _cell }}" data-label="{{ 'reports.task'|trans }}" data-required="1">{% if (hidden_task_entry_ids ?? {})[row.id] is defined %}{{ 'reports.task_not_visible'|trans }}{% elseif not row.hasTask %}<span data-testid="time-track-no-task">{{ 'reports.no_task'|trans }}</span>{% if row.description %} <small class="{{ nowo_ui_class('muted', _b) }}">{{ row.description }}</small>{% endif %}{% else %}{{ row.anonymised and row.taskTitleSnapshot is same as('') ? 'reports.task_not_visible'|trans : row.taskTitleSnapshot }}{% endif %}{% if row.ownerless %} <span class="{{ nowo_ui_class('badge_neutral', _b) }}" data-testid="time-track-former-person">{{ row.personName ?? 'reports.former_person'|trans }}</span>{% endif %}</td>
+    <td class="{{ _cell }}" data-label="{{ 'reports.task'|trans }}" data-required="1">{% if (hidden_task_entry_ids ?? {})[row.id] is defined %}{{ 'reports.task_not_visible'|trans }}{% elseif not row.hasTask %}<span data-testid="time-track-no-task">{{ 'reports.no_task'|trans }}</span>{% if row.description %} <small class="{{ nowo_ui_class('muted', _b) }}">{{ row.description }}</small>{% endif %}{% else %}{{ row.anonymised and row.taskTitleSnapshot is same as('') ? 'reports.task_not_visible'|trans : row.taskTitleSnapshot }}{% endif %}{% if row.ownerless %} <span class="{{ nowo_ui_class('badge_neutral', _b) }}" data-testid="time-track-former-person">{{ row.personName ?? 'reports.former_person'|trans }}</span>{% endif %}{% if row.corrected or row.voided %} {{ include('@NowoTimeTrackBundle/components/_entry_marks.html.twig', {entry: {id: row.id, corrected: row.corrected, voided: row.voided, seconds: row.durationSeconds}, url: (history_route ?? null) ? path(history_route, {entry: row.id}) : null, bundle: _b}) }}{% endif %}</td>
     {% if allocation_labels ?? null %}
         {% set _subject = allocation_labels.subject(row.scopeKey, row.subject) %}
         {% set _activity = allocation_labels.activityType(row.scopeKey, row.activityTypeKey) %}

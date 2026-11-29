@@ -3,6 +3,7 @@ nav:
   reports: Report tempo
   board: Bacheca attività
 page:
+  history: "Cronologia della voce"
   timer: Tracciamento tempo
   reports: Report tempo
   device: "Collega un dispositivo"
@@ -203,3 +204,41 @@ subjects:
 stop:
   activity_type: "Tipo di attività"
   activity_type_placeholder: "Scegli un tipo di attività"
+entry:
+  corrected: "Corretta"
+  voided: "Annullata"
+  history: "Cronologia"
+  changed_notice: "%corrected% voci corrette e %voided% annullate in questo periodo: il tempo annullato non conta."
+history:
+  intro: "%task% · %started% · %minutes% min"
+  seq: "#"
+  kind: "Modifica"
+  changes: "Cosa è cambiato"
+  when: "Quando"
+  channel: "Canale"
+  who: "Chi"
+  reason: "Motivo"
+  empty: "Questa voce non è mai stata modificata."
+  kind_corrected: "Corretta"
+  kind_voided: "Annullata"
+  kind_unvoided: "Ripristinata"
+  field_startedAt: "Inizio"
+  field_endedAt: "Fine"
+  field_durationSeconds: "Durata (s)"
+  field_note: "Nota"
+  field_description: "Descrizione"
+  field_subject: "Oggetto"
+  field_activityTypeKey: "Tipo di attività"
+  field_taskId: "Attività"
+  field_voided: "Annullata"
+  text_length: "(testo di %length% caratteri)"
+  yes: "sì"
+  no: "no"
+  actor_erased: "(cancellato)"
+  channel_web: "Web"
+  channel_desktop: "Desktop"
+  channel_extension: "Estensione"
+  channel_api: "API"
+  channel_mcp: "MCP"
+  channel_cli: "Console"
+  channel_system: "Sistema"

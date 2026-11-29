@@ -281,7 +281,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Planned as **2.5.0** (minor, one additive schema change, no BC break): corrected and voided entries with an immutable
+history (request UXA-20; the client API never deletes tracked time). See [UPGRADING.md](UPGRADING.md#to-250) and
+[CLIENT-API.md](CLIENT-API.md#changes-in-25-correct-void-and-history).
+
+### Added
+
+- **Void and unvoid** (`Service\TimeEntryVoidService`, public; client API `POST entries/{id}/void` and
+  `POST entries/{id}/unvoid`, route keys `entries_void` / `entries_unvoid`, scope `entries:write`, 120 per hour per
+  token): a voided entry is kept, listed and exported with its state, and counts in no total; unvoiding makes it count
+  again (refused with `overlap` when it would overlap). Own entries only on the client API (`404` for an unknown id and
+  another user's entry alike), `409 timer_running` for the running timer's id, `read_only`, `already_voided` /
+  `not_voided`, `period_locked` / `period_submitted` (a void never re-opens an approval), `CONFLICT_001` + `Retry-After`
+  on a lock wait. New exception `TimeEntryVoidRefusedException`; events `TimeEntryVoidedEvent` /
+  `TimeEntryUnvoidedEvent` (`nowo_time_track.time_entry.voided` / `.unvoided`); with monitoring,
+  `MonitoringSpanDiscardedEvent` reason `entry_voided`, and no evidence is accepted for a voided entry.
+- **Corrections from clients**: `PATCH entries/{id}` without `billable` corrects an own entry (`version`, `startedAt`,
+  `endedAt`, `note`, `description`, `subject`, `activityTypeKey`, `reason`) through
+  `TimeEntryOperationsInterface::correct()`. `TimeEntryCorrection` gains `withDescription()`, `by($channel, $actorId,
+  $reason)`; `TimeEntryCorrectionException::VOIDED`.
+- **Corrected state and history**: entry columns `voided_at`, `voided_by`, `void_reason`, `corrected_at`,
+  `corrected_by`, `correction_count`, and the append-only table `time_track_entry_revisions` (one row per correction,
+  void or unvoid: ChangeSet `{field: {from, to}}`, actor, channel `web` / `desktop` / `extension` / `api` / `mcp` / `cli`
+  / `system`, reason, correlation id). Reference migrations in `docs/sql/2.5.0` and a demo migration. Entry payloads gain
+  `voided`, `voidedAt`, `voidReason`, `corrected`, `correctedAt`, `correctionCount` and `version`;
+  `GET entries/{id}/revisions` (route key `entries_revisions`, scope `entries:read`) and `Service\TimeEntryHistory`
+  give the history to whoever may see the entry or its timesheet.
+- **Web UI**: "Corrected" / "Voided" badges on the reports page and the week grid (with a notice for approvers and the
+  week-grid option `history_url`), and the history page `nowo_time_track_entry_history`
+  (`/tools/time-track/entry-history?entry=<id>`, template `web_ui.templates.entry_history`).
+- `TimeEntryCorrectedEvent` carries the ChangeSet, the actor, the channel, the reason and the correlation id.
+- Dependency `nowo-tech/correlation-contract` ^0.1 and the option `correlation_id_provider`.
+
 ### Changed
+
+- Voided entries are left out of every total: timesheet snapshot totals (new keys `voidedEntries`, `voidedSeconds`,
+  `correctedEntries`), the week grid, worked time / balance / overtime, task effort, the read port's `totalSeconds()`
+  and `totals()`, the overlap check and the backdate clamp. The timesheet hash row of a voided entry gets one more
+  element (rows of entries never voided are unchanged). Exports append six columns.
+- Personal-data erasure keeps the revisions and clears only their actor and the `voided_by` / `corrected_by` marks
+  (`TimeTrackErasureResult::$revisionActorsErased`); the export has an `entryRevisions` section.
 
 - PHP 8.6: `composer.json` allows PHP below 8.7 (was below 8.6). CI adds a forward-compatibility workflow with a
   PHP 8.6 cell and a Symfony 8.2 cell (both stable, no allowed failures).

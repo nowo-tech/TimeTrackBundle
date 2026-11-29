@@ -6,9 +6,12 @@ namespace Nowo\TimeTrackBundle\Entry;
 
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
+use Nowo\CorrelationContract\CorrelationIdProviderInterface;
 use Nowo\TimeTrackBundle\Access\ExactTimeEntryLookup;
 use Nowo\TimeTrackBundle\Doctrine\DoctrineUserReferenceResolver;
 use Nowo\TimeTrackBundle\Entity\TimeEntry;
+use Nowo\TimeTrackBundle\Entity\TimeEntryRevision;
+use Nowo\TimeTrackBundle\Enum\EntryRevisionKind;
 use Nowo\TimeTrackBundle\Enum\TimeEntrySource;
 use Nowo\TimeTrackBundle\Enum\WriteKind;
 use Nowo\TimeTrackBundle\Event\TimeEntryCorrectedEvent;
@@ -23,8 +26,11 @@ use Nowo\TimeTrackBundle\Query\TimeEntryRecord;
 use Nowo\TimeTrackBundle\Repository\ActiveTimerRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\LockingFindableTimeEntryRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\TimeEntryRepositoryInterface;
+use Nowo\TimeTrackBundle\Repository\TimeEntryRevisionRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\UserSerialisedTimeEntryRepositoryInterface;
+use Nowo\TimeTrackBundle\Revision\EntryChangeSet;
 use Nowo\TimeTrackBundle\Service\ManualEntryService;
+use Nowo\TimeTrackBundle\Service\TimerService;
 use Nowo\TimeTrackBundle\Subject\TimeAllocationPatch;
 use Nowo\TimeTrackBundle\Subject\TimeSubjectRef;
 use Nowo\TimeTrackBundle\Support\EntryOverlap;
@@ -86,6 +92,9 @@ final readonly class TimeEntryOperations implements TimeEntryOperationsInterface
         ?ClockInterface $clock = null,
         ?LoggerInterface $logger = null,
         private int $maxAgeDays = 31,
+        // Since 2.5.0: the revision row of every correction, and the correlation id it carries (null = none).
+        private ?TimeEntryRevisionRepositoryInterface $revisions = null,
+        private ?CorrelationIdProviderInterface $correlation = null,
     ) {
         $this->clock  = $clock ?? new NativeClock();
         $this->logger = $logger ?? new NullLogger();
@@ -123,7 +132,7 @@ final readonly class TimeEntryOperations implements TimeEntryOperationsInterface
 
         try {
             $this->eventDispatcher?->dispatch(
-                new TimeEntryCorrectedEvent($entryId, $ownerId, $result->before, $result->after, $result->changedFields, StorageTime::normalize($this->clock->now())),
+                new TimeEntryCorrectedEvent($entryId, $ownerId, $result->before, $result->after, $result->changedFields, StorageTime::normalize($this->clock->now()), EntryChangeSet::between($result->before, $result->after), $correction->actorId ?? $ownerId, $correction->channel->value, $correction->cleanReason(), $result->correlationId),
                 TimeTrackEvents::TIME_ENTRY_CORRECTED,
             );
         } catch (Throwable $exception) {
@@ -171,6 +180,10 @@ final readonly class TimeEntryOperations implements TimeEntryOperationsInterface
         if ($current->isReadOnly()) {
             throw new TimeEntryCorrectionException(TimeEntryCorrectionException::READ_ONLY);
         }
+        // Since 2.5.0: a voided entry is unvoided first, then corrected.
+        if ($current->isVoided()) {
+            throw new TimeEntryCorrectionException(TimeEntryCorrectionException::VOIDED);
+        }
         $before = TimeEntryRecord::fromEntry($current);
         if (!hash_equals($before->version(), $expectedVersion)) {
             throw new TimeEntryCorrectionException(TimeEntryCorrectionException::CONFLICT);
@@ -211,8 +224,11 @@ final readonly class TimeEntryOperations implements TimeEntryOperationsInterface
             $guard->assertAllowsTask($subject, $current->hasTask());
             $guard->assertMayClearSubject($current->hasTask(), $current->subject(), $subject);
         }
-        $fields = [];
-        foreach (['started_at' => $startChanged, 'ended_at' => $end->getTimestamp() !== $current->getEndedAt()->getTimestamp(), 'duration_seconds' => $duration !== $current->getDurationSeconds(), 'metadata' => $metadata !== $oldMetadata, 'subject' => $subjectChanged, 'activity_type_key' => $activityChanged] as $field => $changed) {
+        // Since 2.5.0: the description (cleaned and cut like a note; blank = none).
+        $description        = $correction->changesDescription && $correction->description !== null ? TimerService::cleanDescription($correction->description) : null;
+        $descriptionChanged = $correction->changesDescription && $description !== $current->getDescription();
+        $fields             = [];
+        foreach (['started_at' => $startChanged, 'ended_at' => $end->getTimestamp() !== $current->getEndedAt()->getTimestamp(), 'duration_seconds' => $duration !== $current->getDurationSeconds(), 'metadata' => $metadata !== $oldMetadata, 'subject' => $subjectChanged, 'activity_type_key' => $activityChanged, 'description' => $descriptionChanged] as $field => $changed) {
             if ($changed) {
                 $fields[] = $field;
             }
@@ -235,9 +251,22 @@ final readonly class TimeEntryOperations implements TimeEntryOperationsInterface
         if ($subjectChanged || $activityChanged) {
             $current->allocate($subject, $patch->activityTypeAfter($current->getActivityTypeKey()));
         }
+        if ($descriptionChanged) {
+            $current->describe($description);
+        }
+        // Since 2.5.0: marked as corrected, with an immutable revision row in the same unit.
+        $now           = StorageTime::normalize($this->clock->now());
+        $actor         = $correction->actorId ?? $ownerId;
+        $correlationId = $this->correlation?->current()?->value;
+        $after         = TimeEntryRecord::fromEntry($current);
+        $current->markCorrected($now, $actor);
+        if ($this->revisions instanceof TimeEntryRevisionRepositoryInterface) {
+            // @igor-ignore - I/O delegate (a row persisted in the store, flushed by this unit); no worker state.
+            $this->revisions->append(new TimeEntryRevision($current, $this->revisions->lastSeq($entryId) + 1, EntryRevisionKind::Corrected, EntryChangeSet::between($before, $after), $actor, $correction->channel, $now, $correction->cleanReason(), $correlationId));
+        }
         $this->entries->save($current);
 
-        return new TimeEntryCorrectionResult($before, TimeEntryRecord::fromEntry($current), $fields);
+        return new TimeEntryCorrectionResult($before, $after, $fields, $correlationId);
     }
 
     /**

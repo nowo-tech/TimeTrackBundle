@@ -31,8 +31,11 @@ final readonly class MonitoringSpanDiscardedEvent
     /** Since audit PM delta D2-L1: the idle span was reassigned to another task and the timer stopped: `[to, now)`. */
     public const REASON_IDLE_REASSIGN_STOP = 'idle_reassign_stop';
 
+    /** Since 2.5.0: the worker voided one of their entries ({@see TimeEntryVoidedEvent}): `[startedAt, endedAt)`. */
+    public const REASON_ENTRY_VOIDED = 'entry_voided';
+
     /**
-     * @param string $reason {@see self::REASON_IDLE_DISCARD}, {@see self::REASON_IDLE_SPLIT}, {@see self::REASON_IDLE_REASSIGN_STOP} or {@see self::REASON_BACKDATED_STOP}
+     * @param string $reason {@see self::REASON_IDLE_DISCARD}, {@see self::REASON_IDLE_SPLIT}, {@see self::REASON_IDLE_REASSIGN_STOP}, {@see self::REASON_BACKDATED_STOP} or (since 2.5.0) {@see self::REASON_ENTRY_VOIDED}
      */
     public function __construct(
         public TimeTrackUserRef $user,

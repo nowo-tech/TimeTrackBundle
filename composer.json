@@ -33,6 +33,7 @@
         "doctrine/dbal": "^3.8.2 || ^4",
         "doctrine/doctrine-bundle": "^2.10 || ^3.0",
         "doctrine/orm": "^3.7",
+        "nowo-tech/correlation-contract": "^0.1",
         "nowo-tech/form-kit-bundle": "^2.14",
         "nowo-tech/migrations-kit-contracts": "^1.0",
         "nowo-tech/transaction-contract": "^1.0",

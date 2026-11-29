@@ -10,6 +10,12 @@ defaults (`clients.routes.*`, `route_prefix`). Host wiring: [USAGE](USAGE.md#hos
 
 - [Paths and versions (1.29)](#paths-and-versions-129)
 - [Account check on every token use (1.29)](#account-check-on-every-token-use-129)
+- [Changes in 2.5 (correct, void and history)](#changes-in-25-correct-void-and-history)
+  - [Entry fields (2.5)](#entry-fields-25)
+  - [PATCH entries/{id}: correction (2.5)](#patch-entriesid-correction-25)
+  - [POST entries/{id}/void and unvoid](#post-entriesidvoid-and-unvoid)
+  - [GET entries/{id}/revisions](#get-entriesidrevisions)
+  - [Answers to client questions (2.5)](#answers-to-client-questions-25)
 - [Changes in 2.4 (capabilities, Beacon spec 262)](#changes-in-24-capabilities-beacon-spec-262)
   - [GET me/capabilities](#get-mecapabilities)
   - [403 semantics: module revoked vs signed out](#403-semantics-module-revoked-vs-signed-out)
@@ -87,6 +93,7 @@ the container build with a `LogicException` naming the missing key:
 | `monitoring_activity` | `monitoring_acknowledge` |
 | `timesheet_submit` | `timesheet_withdraw` (a submitted timesheet can be withdrawn) |
 | `entries_create` | `entries` (the CORS preflight of `POST entries` is answered by the GET route) |
+| `entries_void` | `entries_unvoid` (since 2.5: a voided entry can always be unvoided) |
 
 ### Route table
 
@@ -127,6 +134,9 @@ the container build with a `LogicException` naming the missing key:
 | `monitoring_screenshot_delete` | DELETE, OPTIONS | `/api/time-track/monitoring/screenshots/{screenshotId}` `nowo_time_track_api_monitoring_screenshot_delete` | `/api/time-track/v1/monitoring/screenshots/{screenshotId}` `nowo_time_track_api_v1_monitoring_screenshot_delete` |
 | `monitoring_activity` | POST, OPTIONS | `/api/time-track/monitoring/activity` `nowo_time_track_api_monitoring_activity` | `/api/time-track/v1/monitoring/activity` `nowo_time_track_api_v1_monitoring_activity` |
 | `me_capabilities` | GET, OPTIONS | `/api/time-track/me/capabilities` `nowo_time_track_api_me_capabilities` | `/api/time-track/v1/me/capabilities` `nowo_time_track_api_v1_me_capabilities` |
+| `entries_void` | POST, OPTIONS | `/api/time-track/entries/{id}/void` `nowo_time_track_api_entries_void` | `/api/time-track/v1/entries/{id}/void` `nowo_time_track_api_v1_entries_void` |
+| `entries_unvoid` | POST, OPTIONS | `/api/time-track/entries/{id}/unvoid` `nowo_time_track_api_entries_unvoid` | `/api/time-track/v1/entries/{id}/unvoid` `nowo_time_track_api_v1_entries_unvoid` |
+| `entries_revisions` | GET, OPTIONS | `/api/time-track/entries/{id}/revisions` `nowo_time_track_api_entries_revisions` | `/api/time-track/v1/entries/{id}/revisions` `nowo_time_track_api_v1_entries_revisions` |
 | `device_code` | POST, OPTIONS | `/api/time-track/device/code` `nowo_time_track_api_device_code` | `/api/time-track/v1/device/code` `nowo_time_track_api_v1_device_code` |
 | `device_token` | POST, OPTIONS | `/api/time-track/device/token` `nowo_time_track_api_device_token` | `/api/time-track/v1/device/token` `nowo_time_track_api_v1_device_token` |
 
@@ -169,6 +179,119 @@ signs in again. With `revoke_tokens: false` the token works again as soon as the
 after the token lookup and before the last-used update, `ClientCredentialStateInterface`, the rate limit and the scope
 check. Options:
 [CONFIGURATION](CONFIGURATION.md#client-api-129).
+
+## Changes in 2.5 (correct, void and history)
+
+Additive (no new path segment; new routes and entry fields; old clients ignore them). Request UXA-20: the client API
+**never deletes tracked time**. A desktop client corrects its own entries and voids the ones it discards (a voided entry
+is kept, listed and exported with its state, and counts in no total; it can be unvoided). Every correction, void and
+unvoid is marked on the entry and stored as an immutable revision, readable by whoever may see the entry.
+
+Discard of a too-short timer entry: `POST timer/stop` (the answer carries `entry.id`), then
+`POST entries/{entry.id}/void` with an optional `reason`.
+
+### Entry fields (2.5)
+
+Every entry object (`GET entries`, `GET export` JSON, the `entry` of `timer/stop`, `timer/switch`, `POST entries`,
+`PATCH entries/{id}`, `void`, `unvoid`) has these keys, always present:
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `voided` | bool | the entry is voided: listed, counts in no total |
+| `voidedAt` | RFC 3339 or null | when it was voided |
+| `voidReason` | string or null | the reason given when it was voided |
+| `corrected` | bool | the entry was corrected at least once |
+| `correctedAt` | RFC 3339 or null | when it was last corrected |
+| `correctionCount` | int | how many corrections it had |
+| `version` | string (64 hex) | the optimistic-concurrency version to pass to a correction (on the entries of `GET entries`, the stop / switch / write answers; not on `GET export`) |
+
+The CSV export appends `voided`, `voided_at`, `void_reason`, `corrected`, `correction_count`, `corrected_at`.
+
+### PATCH entries/{id}: correction (2.5)
+
+Scope **`entries:write`**. A body without `billable` is a correction of one of the caller's own live entries (a body with
+`billable` alone keeps the 1.21 behaviour). Not tied to `manual_entries.enabled`.
+
+```json
+{"version": "<entry.version>", "startedAt": "2026-11-29T09:00:00+01:00", "endedAt": "2026-11-29T09:20:00+01:00", "note": "Review", "description": null, "reason": "forgot to stop"}
+```
+
+All keys but `version` are optional: `startedAt`, `endedAt` (RFC 3339; the duration becomes the new span), `note`,
+`description` (plain text, at most 500 characters; null or blank clears it), `subject` / `activityTypeKey` (as in
+[2.1](#changes-in-21-subjects-and-activity-types-spec-256)), `reason` (see below). Any other key is `400`.
+
+| Answer | When |
+| --- | --- |
+| `200 {"entry": {...}}` | corrected (`corrected: true`, `correctionCount` + 1, a new `version`), or nothing changed (same entry, no revision) |
+| `400 invalid_request` | another key, no or malformed `version`, a time that is not RFC 3339, a note or description over 500 characters, a reason over 255 |
+| `403 insufficient_scope` / `module_forbidden` | the usual guard |
+| `404 not_found` | no such entry, another user's (they look alike), or the id of the running timer |
+| `409 conflict` | the entry changed since you read `version`: read it again |
+| `409 voided` | the entry is voided: unvoid it first |
+| `409 read_only` | an imported entry |
+| `409 overlap` | the new span overlaps another counting entry or the running timer |
+| `409 period_locked` (+ `lockedThrough`) / `period_submitted` | the old or the new start is in a locked, approved or submitted period: a correction never re-opens an approval |
+| `422 invalid_range`, `entry_too_long`, `entry_in_future`, `entry_too_old`, `invalid_duration`, `metadata_too_large` | the new values |
+| `409 unavailable` + `code: CONFLICT_001` + `Retry-After` | a lock wait: nothing was written, retry |
+| `429 rate_limited` + `Retry-After` | more than 120 `PATCH` calls per hour per token (billable and corrections share it) |
+
+### POST entries/{id}/void and unvoid
+
+Scope **`entries:write`**. Body `{}` or `{"reason": "..."}`. Own live entries only. One budget for both routes: 120 per
+hour per token.
+
+| Answer | When |
+| --- | --- |
+| `200 {"entry": {...}}` | voided (`voided: true`) / unvoided (`voided: false`) |
+| `400 invalid_request` | another key, or a reason that is not a string or is over 255 characters |
+| `403 insufficient_scope` / `module_forbidden` | the usual guard |
+| `403 forbidden` | the host's `edit` access check refused it |
+| `404 not_found` | no such entry, or another user's (they look alike) |
+| `409 timer_running` | the id is the caller's **running timer**: stop it first, then void the entry the stop returned |
+| `409 already_voided` / `not_voided` | void of a voided entry / unvoid of a counting one |
+| `409 overlap` | unvoid only: the entry would overlap another counting entry or the running timer |
+| `409 read_only` | an imported entry |
+| `409 period_locked` (+ `lockedThrough`) / `period_submitted` | the entry's period is locked, approved or submitted |
+| `409 unavailable` + `code: CONFLICT_001` + `Retry-After` | a lock wait: nothing was written, retry |
+| `429 rate_limited` + `Retry-After` | over the budget |
+
+Every answer carries `Cache-Control: no-store, private`. The host gets `TimeEntryVoidedEvent` / `TimeEntryUnvoidedEvent`;
+with activity monitoring the evidence of a voided entry's span is discarded, and no new evidence is accepted for it.
+
+### GET entries/{id}/revisions
+
+Scope **`entries:read`**. The history of an entry the token's user may see (the owner; others only where the host grants
+it), oldest first:
+
+```json
+{"revisions": [
+  {"seq": 1, "kind": "corrected", "changes": {"endedAt": {"from": "2026-11-29T08:20:30Z", "to": "2026-11-29T08:20:00Z"}}, "actorId": "42", "actorErased": false, "channel": "desktop", "reason": "forgot to stop", "correlationId": null, "occurredAt": "2026-11-29T09:31:02+00:00"},
+  {"seq": 2, "kind": "voided", "changes": {"voided": {"from": false, "to": true}}, "actorId": "42", "actorErased": false, "channel": "desktop", "reason": "discarded: shorter than 60 s", "correlationId": null, "occurredAt": "2026-11-29T09:32:10+00:00"}
+]}
+```
+
+`kind`: `corrected`, `voided`, `unvoided`. `changes` lists only the fields that changed: `startedAt`, `endedAt` (UTC),
+`durationSeconds`, `note`, `description` (a text over 500 characters is given as `{"length": N}`), `subject`
+(`type:id`), `activityTypeKey`, `taskId`, `voided`. `channel`: `desktop` or `extension` (a token of that client type),
+`api` (any other client), `web`, `mcp`, `cli` (host paths), `system`. `actorId` is null and `actorErased` true once the
+actor's personal data was erased. `404 not_found` for an unknown entry or one the user may not see.
+
+### Answers to client questions (2.5)
+
+1. **A token without `entries:write`** gets, on `void`, `unvoid` and a correction `PATCH`, before the body is read:
+   `403` with `{"error": "insufficient_scope", "message": "The token lacks the \"entries:write\" scope."}` and
+   `WWW-Authenticate: Bearer error="insufficient_scope", scope="entries:write"`. `GET entries/{id}/revisions` needs
+   `entries:read` the same way. Ask the user to approve the device again with the scope.
+2. **`reason`**: optional, a JSON string or null. It is cleaned like a note (bidirectional controls, zero-width spaces
+   and byte-order marks removed; each run of control characters, CR / LF / tab included, becomes one space; leading and
+   trailing white space trimmed); at most **255 characters after cleaning** (else `400 invalid_request`); blank = none.
+   It is stored on the revision (and, for a void, as `voidReason` on the entry) and shown to everyone who may see the
+   entry's history: the owner, managers and approvers with access, admins, and the host's audit log through the events.
+   A fixed text such as `discarded: shorter than 30 s` is fine; keep personal data out of it.
+3. **`POST timer/stop` always returns an entry with an id** when it answers `200`: there is no minimum duration and no
+   rounding (the duration is the span in seconds, 0 included). The only answers without an entry are `404
+   no_active_timer` (no timer running, or a concurrent stop from another device won) and the usual errors; then there is
+   nothing to void.
 
 ## Changes in 2.4 (capabilities, Beacon spec 262)
 
@@ -640,8 +763,8 @@ D-20261111-12. The TimeTrack Extension and TimeTrack Desktop pick the field up i
 ### PATCH entries/{id} (1.21)
 
 Scope **`entries:write`**. Changes the `billable` flag of one of the caller's **own** entries. Body exactly
-`{"billable": true | false | null}`; no other field can be changed (a body with another key is refused, so a later
-version can accept more without ambiguity). No `Idempotency-Key`: the request is idempotent.
+`{"billable": true | false | null}`; a body with `billable` and another key is refused. Since 2.5 a body without
+`billable` is a correction ([PATCH entries/{id}: correction (2.5)](#patch-entriesid-correction-25)). No `Idempotency-Key`: the request is idempotent.
 
 | Answer | When |
 | --- | --- |
@@ -883,7 +1006,8 @@ the host `ClientCredentialStateInterface::isActive($token)`; deleting a credenti
 (`ClientAuthResult::success($user, $credentialId, $scopes)`, default the first four); a device grants what it asked for
 and the user approved. Tokens issued before 1.9 carry the first four. The 1.13 scopes and, since 1.14, `entries:write`,
 `suggestions:read`, `suggestions:write` and `meetings:read`, and since 1.26 `monitoring:write`, always need an explicit
-grant.
+grant. Since 2.5 `entries:write` also allows corrections, `void` and `unvoid` of own entries, and `entries:read` the
+history (`GET entries/{id}/revisions`).
 
 ## Errors
 
@@ -907,7 +1031,7 @@ grant.
 | 409 | `unavailable` + `code: CONFLICT_001` | Since 1.30 (was 503): a transient storage failure (deadlock, lock wait timeout) with `Retry-After` (seconds): retry the same request. `nowo_transaction_doctrine.conflict_response.status: 503` keeps 503 |
 | 409 | `unavailable` + `code: CONFLICT_002` (no `Retry-After`) | Since 1.30 (the `code` since 1.31): the failed write may have been partly saved (`ConcurrencyConflict` with `committed: true`); the message asks to reload. Never retry it blindly |
 | 500 | — | Since 1.31 a unique-key violation is no longer answered `409 conflict`; the bundle resolves its own "only one" races (`timer_running`, `duplicate`, …) |
-| 409 | `timer_running` | `timer/start` while a timer runs; `timer/discard-idle` `split` / `reassign` when a concurrent start took the slot first (1.9.1) |
+| 409 | `timer_running` | `timer/start` while a timer runs; `timer/discard-idle` `split` / `reassign` when a concurrent start took the slot first (1.9.1); since 2.5 `void` / `unvoid` with the id of the caller's running timer |
 | 429 | `rate_limited` | Rate limit hit (`Retry-After` seconds) |
 | 503 | `meetings_unavailable` | Since 1.14: the host meeting provider failed (`Retry-After: 60`) |
 | 400 / 403 / 409 / 413 / 415 / 422 / 503 | `invalid_request`, `invalid_signature`, `policy_changed`, `duplicate`, `too_large`, `unsupported_media_type`, `notice_mismatch`, `monitoring_refused` (+ `reason`), `upload_mismatch` (+ `field`), `evidence_rejected`, `monitoring_unavailable` | Since 1.26: the monitoring routes ([Changes in 1.26](#changes-in-126-activity-monitoring-spec-199)) |

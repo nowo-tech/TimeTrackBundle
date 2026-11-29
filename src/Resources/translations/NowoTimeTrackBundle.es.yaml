@@ -3,6 +3,7 @@ nav:
   reports: Informes de tiempo
   board: Tablero
 page:
+  history: "Historial de la entrada"
   timer: Control de tiempo
   reports: Informes de tiempo
   device: "Conectar un dispositivo"
@@ -203,3 +204,41 @@ subjects:
 stop:
   activity_type: "Tipo de actividad"
   activity_type_placeholder: "Elige un tipo de actividad"
+entry:
+  corrected: "Corregida"
+  voided: "Anulada"
+  history: "Historial"
+  changed_notice: "%corrected% entradas corregidas y %voided% anuladas en este periodo: el tiempo anulado no cuenta."
+history:
+  intro: "%task% · %started% · %minutes% min"
+  seq: "#"
+  kind: "Cambio"
+  changes: "Qué cambió"
+  when: "Cuándo"
+  channel: "Canal"
+  who: "Quién"
+  reason: "Motivo"
+  empty: "Esta entrada no ha cambiado nunca."
+  kind_corrected: "Corregida"
+  kind_voided: "Anulada"
+  kind_unvoided: "Restaurada"
+  field_startedAt: "Inicio"
+  field_endedAt: "Fin"
+  field_durationSeconds: "Duración (s)"
+  field_note: "Nota"
+  field_description: "Descripción"
+  field_subject: "Destino"
+  field_activityTypeKey: "Tipo de actividad"
+  field_taskId: "Tarea"
+  field_voided: "Anulada"
+  text_length: "(texto de %length% caracteres)"
+  yes: "sí"
+  no: "no"
+  actor_erased: "(borrado)"
+  channel_web: "Web"
+  channel_desktop: "Escritorio"
+  channel_extension: "Extensión"
+  channel_api: "API"
+  channel_mcp: "MCP"
+  channel_cli: "Consola"
+  channel_system: "Sistema"

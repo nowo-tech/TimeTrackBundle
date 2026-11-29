@@ -189,6 +189,8 @@ final readonly class DoctrineOrmTimeEntryRepository implements FilteredImportedT
             ->innerJoin('e.user', 'u')
             ->where('u.id = :userId')
             ->andWhere('e.source <> :import')
+            // Since 2.5.0: a voided entry no longer clamps a backdated start.
+            ->andWhere('e.voidedAt IS NULL')
             ->setParameter('userId', $userId)
             ->setParameter('import', TimeEntrySource::Import->value)
             ->orderBy('e.endedAt', SortDirection::Descending)
@@ -570,7 +572,7 @@ final readonly class DoctrineOrmTimeEntryRepository implements FilteredImportedT
 
     /**
      * Since 1.13: total closed seconds per task (of one user, or every user), the ids bound
-     * {@see self::TASK_IDS_PER_QUERY} at a time.
+     * {@see self::TASK_IDS_PER_QUERY} at a time. Since 2.5.0 voided entries add nothing.
      */
     public function loggedSecondsByTask(array $taskIds, ?string $userId = null): array
     {
@@ -580,6 +582,7 @@ final readonly class DoctrineOrmTimeEntryRepository implements FilteredImportedT
                 ->select('e.taskId AS taskId', 'SUM(e.durationSeconds) AS seconds')
                 ->from(TimeEntry::class, 'e')
                 ->where('e.taskId IN (:ids)')
+                ->andWhere('e.voidedAt IS NULL')
                 ->setParameter('ids', $chunk)
                 ->groupBy('e.taskId');
             if ($userId !== null) {

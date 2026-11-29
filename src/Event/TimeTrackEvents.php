@@ -110,4 +110,10 @@ final class TimeTrackEvents
 
     /** Since 2.1.0: {@see TimeEntryUnallocatedEvent} — a system stop stored an entry with neither task nor subject while `entries.require_allocation` is on. */
     public const TIME_ENTRY_UNALLOCATED = 'nowo_time_track.time_entry.unallocated';
+
+    /** Since 2.5.0: {@see TimeEntryVoidedEvent} — an entry was voided (kept, excluded from totals; ids, scalars and the ChangeSet). */
+    public const TIME_ENTRY_VOIDED = 'nowo_time_track.time_entry.voided';
+
+    /** Since 2.5.0: {@see TimeEntryUnvoidedEvent} — a voided entry was unvoided (it counts again). */
+    public const TIME_ENTRY_UNVOIDED = 'nowo_time_track.time_entry.unvoided';
 }

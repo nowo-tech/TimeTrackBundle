@@ -28,7 +28,7 @@ use const DATE_ATOM;
 final class TimeEntryCsv
 {
     /** Header row. */
-    public const HEADER = ['id', 'taskId', 'taskTitle', 'boardId', 'startedAt', 'endedAt', 'durationSeconds', 'source', 'note', 'billable', 'description', 'imported', 'scope_key', 'locked', 'channel', 'service_account', 'subject_type', 'subject_id', 'subject_label', 'activity_type_key', 'activity_type_label'];
+    public const HEADER = ['id', 'taskId', 'taskTitle', 'boardId', 'startedAt', 'endedAt', 'durationSeconds', 'source', 'note', 'billable', 'description', 'imported', 'scope_key', 'locked', 'channel', 'service_account', 'subject_type', 'subject_id', 'subject_label', 'activity_type_key', 'activity_type_label', 'voided', 'voided_at', 'void_reason', 'corrected', 'correction_count', 'corrected_at'];
 
     /**
      * CSV text of the entries (header first, RFC 4180 quoting). Since 1.11 the columns `billable`, `description` and
@@ -38,7 +38,9 @@ final class TimeEntryCsv
      * appended (the agent mark: `yes` / `no`). Since 2.1.0 (Beacon spec 256) `subject_type`, `subject_id`, `subject_label`,
      * `activity_type_key` and `activity_type_label` are appended at the end (the order of the earlier columns is
      * unchanged): labels resolved per page with the viewer; a subject the viewer may not read has an empty id and the
-     * masked label; every cell keeps the formula neutralisation.
+     * masked label; every cell keeps the formula neutralisation. Since 2.5.0 `voided` (`yes` / `no`), `voided_at`,
+     * `void_reason`, `corrected` (`yes` / `no`), `correction_count` and `corrected_at` are appended: a voided entry is
+     * exported with its state (it counts in no total).
      *
      * @param list<TimeEntry> $entries
      * @param array<string, true> $hiddenTaskEntryIds entry id => true ({@see TimerService::hiddenTaskEntryIds()})
@@ -76,6 +78,12 @@ final class TimeEntryCsv
                 $entry->channel() ?? '',
                 $entry->isServiceAccount() ? 'yes' : 'no',
                 ...self::allocationCells($entry, $allocations),
+                $entry->isVoided() ? 'yes' : 'no',
+                $entry->getVoidedAt()?->format(DATE_ATOM) ?? '',
+                self::cell($entry->getVoidReason() ?? ''),
+                $entry->isCorrected() ? 'yes' : 'no',
+                (string) $entry->getCorrectionCount(),
+                $entry->getCorrectedAt()?->format(DATE_ATOM) ?? '',
             ], ',', '"', '');
         }
         rewind($stream);

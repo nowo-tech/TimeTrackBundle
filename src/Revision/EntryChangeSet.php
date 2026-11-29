@@ -1,0 +1,85 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Nowo\TimeTrackBundle\Revision;
+
+use Nowo\TimeTrackBundle\Query\TimeEntryRecord;
+use Nowo\TimeTrackBundle\Subject\TimeSubjectRef;
+use Nowo\TimeTrackBundle\Support\StorageTime;
+
+use function is_string;
+use function mb_strlen;
+
+/**
+ * Since 2.5.0: the change of one entry in the ChangeSet shape `{field: {from, to}}` (the shape audit logs take), for the
+ * revision rows and the correction / void events. Fields: `startedAt`, `endedAt` (RFC 3339, UTC), `durationSeconds`,
+ * `note`, `description`, `subject` (`type:id` or null), `activityTypeKey`, `taskId`, and `voided` (booleans). Only the
+ * fields that changed are present. A note or description longer than {@see self::TEXT_LIMIT} characters is given as
+ * `{"length": N}` instead of its text. Stateless.
+ */
+final class EntryChangeSet
+{
+    /** Longest note or description given as text; a longer one is given as its length. */
+    public const TEXT_LIMIT = 500;
+
+    /**
+     * The fields that differ between the two records of one entry.
+     *
+     * @return array<string, array{from: mixed, to: mixed}>
+     */
+    public static function between(TimeEntryRecord $before, TimeEntryRecord $after): array
+    {
+        $from = self::values($before);
+        $to   = self::values($after);
+        $set  = [];
+        foreach ($from as $field => $value) {
+            if ($value !== $to[$field]) {
+                $set[$field] = ['from' => self::shown($field, $value), 'to' => self::shown($field, $to[$field])];
+            }
+        }
+
+        return $set;
+    }
+
+    /**
+     * The change set of a void (`true`) or an unvoid (`false`).
+     *
+     * @return array<string, array{from: bool, to: bool}>
+     */
+    public static function voided(bool $voided): array
+    {
+        return ['voided' => ['from' => !$voided, 'to' => $voided]];
+    }
+
+    /**
+     * @return array<string, int|string|null>
+     */
+    private static function values(TimeEntryRecord $record): array
+    {
+        $entry = $record->entry;
+
+        return [
+            'startedAt'       => StorageTime::utc($entry->startedAt),
+            'endedAt'         => StorageTime::utc($entry->endedAt),
+            'durationSeconds' => $entry->durationSeconds,
+            'note'            => $record->note,
+            'description'     => $record->description,
+            'subject'         => $entry->subject instanceof TimeSubjectRef ? $entry->subject->type . ':' . $entry->subject->id : null,
+            'activityTypeKey' => $entry->activityTypeKey,
+            'taskId'          => $entry->taskIdOrNull(),
+        ];
+    }
+
+    /**
+     * @return array{length: int}|int|string|null
+     */
+    private static function shown(string $field, int|string|null $value): int|string|array|null
+    {
+        if (($field === 'note' || $field === 'description') && is_string($value) && mb_strlen($value) > self::TEXT_LIMIT) {
+            return ['length' => mb_strlen($value)];
+        }
+
+        return $value;
+    }
+}

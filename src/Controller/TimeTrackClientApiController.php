@@ -55,6 +55,7 @@ use Nowo\TimeTrackBundle\Port\Internal\ClientUserPrivacyProviderInterface;
 use Nowo\TimeTrackBundle\Port\Internal\ClientUserProfileProviderInterface;
 use Nowo\TimeTrackBundle\Port\Internal\TaskAccessCheckerInterface;
 use Nowo\TimeTrackBundle\Port\Ports;
+use Nowo\TimeTrackBundle\Query\TimeEntryRecord;
 use Nowo\TimeTrackBundle\Routing\TimeTrackRouteLoader;
 use Nowo\TimeTrackBundle\Service\ClientAuthService;
 use Nowo\TimeTrackBundle\Service\ManualEntryService;
@@ -757,7 +758,7 @@ final readonly class TimeTrackClientApiController
         $labels = $this->allocations?->labelsFor($user, $list) ?? AllocationLabels::none();
 
         return $this->responseFactory->json([
-            'entries' => array_map(fn (TimeEntry $entry): array => $entry->toArray(!isset($hidden[$entry->getId()]), $hiddenTitle) + ['locked' => isset($locked[$entry->getId()])] + $this->allocationFields($entry, $labels, $request), $list),
+            'entries' => array_map(fn (TimeEntry $entry): array => $entry->toArray(!isset($hidden[$entry->getId()]), $hiddenTitle) + ['locked' => isset($locked[$entry->getId()]), 'version' => TimeEntryRecord::fromEntry($entry)->version()] + $this->allocationFields($entry, $labels, $request), $list),
             'limit'   => $limit,
             'offset'  => $offset,
         ], Response::HTTP_OK, $request);
@@ -1240,7 +1241,8 @@ final readonly class TimeTrackClientApiController
      */
     private function entryBody(TimeEntry $entry, UserInterface $user, Request $request): array
     {
-        return $entry->toArray() + ($this->allocations?->single($user, $entry, $request) ?? $this->allocationFields($entry, AllocationLabels::none(), null));
+        // Since 2.5.0: the version a correction (PATCH entries/{id}) passes back.
+        return $entry->toArray() + ['version' => TimeEntryRecord::fromEntry($entry)->version()] + ($this->allocations?->single($user, $entry, $request) ?? $this->allocationFields($entry, AllocationLabels::none(), null));
     }
 
     /**

@@ -79,14 +79,16 @@ final readonly class TimesheetViewBuilder
             throw new TimesheetException('not_found');
         }
         $resolver = new OptionsResolver();
-        $resolver->setDefaults(['labels' => [], 'actions' => TimesheetFormHandler::ACTIONS, 'action_urls' => [], 'dialog_urls' => [], 'density' => 'comfortable', 'show_expected' => true, 'show_diff' => true, 'read_only' => null]);
+        $resolver->setDefaults(['labels' => [], 'actions' => TimesheetFormHandler::ACTIONS, 'action_urls' => [], 'dialog_urls' => [], 'density' => 'comfortable', 'show_expected' => true, 'show_diff' => true, 'read_only' => null, 'history_url' => null]);
+        // Since 2.5.0: the page of an entry's history (`?entry=<id>` is added), e.g. the bundle's nowo_time_track_entry_history.
+        $resolver->setAllowedTypes('history_url', ['null', 'string']);
         $resolver->setAllowedValues('density', self::DENSITIES);
         $resolver->setAllowedTypes('labels', 'array');
         $resolver->setAllowedTypes('actions', 'array');
         $resolver->setAllowedTypes('action_urls', 'array');
         $resolver->setAllowedTypes('dialog_urls', 'array');
         $resolver->setAllowedTypes('read_only', ['null', 'bool']);
-        /** @var array{labels: array<string, string>, actions: list<string>, action_urls: array<string, string>, dialog_urls: array<string, string>, density: string, show_expected: bool, show_diff: bool, read_only: bool|null} $options */
+        /** @var array{labels: array<string, string>, actions: list<string>, action_urls: array<string, string>, dialog_urls: array<string, string>, density: string, show_expected: bool, show_diff: bool, read_only: bool|null, history_url: string|null} $options */
         $options = $resolver->resolve($options);
         $this->refuseInlineDialogs('weekGrid', $options, TimesheetFormHandler::COMMENT_ACTIONS);
 
@@ -102,8 +104,16 @@ final readonly class TimesheetViewBuilder
             // Since 1.36.0: entries without a task share one "No task" row (task id '').
             $taskId = $entry->getTaskId();
             $date   = StorageTime::localDate($entry->getStartedAt(), $timesheet->getTimezone());
-            $rows[$taskId] ??= ['taskId' => $taskId, 'title' => isset($hidden[$entry->getId()]) ? null : $this->title($entry, $viewer, $owner), 'masked' => false, 'imported' => !$entry->getSource()->isLive(), 'days' => array_combine($dates, array_fill(0, count($dates), 0)), 'total' => 0, 'notes' => [], 'withoutTask' => !$entry->hasTask()];
+            $rows[$taskId] ??= ['taskId' => $taskId, 'title' => isset($hidden[$entry->getId()]) ? null : $this->title($entry, $viewer, $owner), 'masked' => false, 'imported' => !$entry->getSource()->isLive(), 'days' => array_combine($dates, array_fill(0, count($dates), 0)), 'total' => 0, 'notes' => [], 'withoutTask' => !$entry->hasTask(), 'changes' => []];
             $rows[$taskId]['masked'] = $rows[$taskId]['title'] === null;
+            // Since 2.5.0: corrected and voided entries are marked (with a link to their history); a voided entry adds
+            // nothing to any total.
+            if ($entry->isCorrected() || $entry->isVoided()) {
+                $rows[$taskId]['changes'][] = ['id' => $entry->getId(), 'date' => $date, 'corrected' => $entry->isCorrected(), 'correctionCount' => $entry->getCorrectionCount(), 'voided' => $entry->isVoided(), 'seconds' => $entry->getDurationSeconds(), 'historyUrl' => $options['history_url'] === null ? null : $this->withQuery($options['history_url'], 'entry', $entry->getId())];
+            }
+            if ($entry->isVoided()) {
+                continue;
+            }
             $rows[$taskId]['days'][$date] += $entry->getDurationSeconds();
             $rows[$taskId]['total'] += $entry->getDurationSeconds();
             $daily[$date] += $entry->getDurationSeconds();
@@ -156,6 +166,9 @@ final readonly class TimesheetViewBuilder
             'labels'          => $options['labels'],
             'density'         => $options['density'],
             'readOnly'        => $readOnly,
+            // Since 2.5.0: how many entries of the period were corrected or voided (for the approver's attention).
+            'correctedEntries' => $snapshot->totals['correctedEntries'] ?? 0,
+            'voidedEntries'    => $snapshot->totals['voidedEntries'] ?? 0,
         ];
     }
 

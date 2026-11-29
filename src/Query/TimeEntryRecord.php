@@ -46,7 +46,19 @@ final readonly class TimeEntryRecord
         public ?bool $billable,
         public array $metadata,
         public DateTimeImmutable $createdAt,
+        // Since 2.5.0: the void and correction marks (null / 0 = never voided or corrected).
+        public ?DateTimeImmutable $voidedAt = null,
+        public ?DateTimeImmutable $correctedAt = null,
+        public int $correctionCount = 0,
     ) {
+    }
+
+    /**
+     * Since 2.5.0: whether the entry is voided (kept and listed, excluded from every total).
+     */
+    public function isVoided(): bool
+    {
+        return $this->voidedAt instanceof DateTimeImmutable;
     }
 
     /**
@@ -67,13 +79,16 @@ final readonly class TimeEntryRecord
             $entry->getBillable(),
             $metadata,
             $entry->getCreatedAt(),
+            $entry->getVoidedAt(),
+            $entry->getCorrectedAt(),
+            $entry->getCorrectionCount(),
         );
     }
 
     /**
      * Since 1.40.0: the optimistic-concurrency version of the entry as read: an opaque token (64 hexadecimal characters)
      * that changes whenever its owner, task, board, scope, times, duration, source, billable flag, description or
-     * metadata change, and since 2.1.0 its subject or activity type. The two 2.1 values are hashed only when set, so the
+     * metadata change, and since 2.1.0 its subject or activity type, and since 2.5.0 whether it is voided. The two 2.1 values are hashed only when set, so the
      * token of an entry that has neither is byte-identical to 2.0 (no wave of spurious `conflict`s after the upgrade). Pass it back to {@see TimeEntryOperationsInterface::correct()}: when the entry changed since it was
      * read, the correction is refused with `conflict` instead of overwriting the other change. Not a secret and not
      * stored: it is computed from the row (seconds precision, metadata keys in any order).
@@ -102,6 +117,10 @@ final readonly class TimeEntryRecord
         }
         if ($entry->activityTypeKey !== null) {
             $values[] = ['activity_type', $entry->activityTypeKey];
+        }
+        // Since 2.5.0: hashed only while voided, so the token of an entry that was never voided is unchanged.
+        if ($this->isVoided()) {
+            $values[] = ['voided'];
         }
 
         return hash('sha256', json_encode($values, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));

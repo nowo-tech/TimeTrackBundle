@@ -18,7 +18,7 @@ use function usort;
 /**
  * Since 1.13: the default worked-time source: **live** task time of the scope (imported entries excluded), by local
  * start date in the scope's zone. Overlapping live entries of a day are merged (union of intervals), so two parallel
- * timers never double-count. Not a working-time register: `legalRecord` is false (contract §4.3, §12.1).
+ * timers never double-count. Since 2.5.0 voided entries are left out. Not a working-time register: `legalRecord` is false (contract §4.3, §12.1).
  */
 final readonly class TaskTimeWorkedTimeSource implements WorkedTimeSourceInterface
 {
@@ -51,7 +51,8 @@ final readonly class TaskTimeWorkedTimeSource implements WorkedTimeSourceInterfa
         /** @var array<string, list<array{int, int}>> $intervals */
         $intervals = [];
         foreach ($this->entries->findByUserAndPeriod(UserIdResolver::getId($user), $start, $end) as $entry) {
-            if (!$entry->getSource()->isLive() || $entry->getScopeKey() !== $scopeKey) {
+            // Since 2.5.0 a voided entry is no worked time.
+            if (!$entry->getSource()->isLive() || $entry->isVoided() || $entry->getScopeKey() !== $scopeKey) {
                 continue;
             }
             $intervals[StorageTime::localDate($entry->getStartedAt(), $timezone)][] = [$entry->getStartedAt()->getTimestamp(), $entry->getEndedAt()->getTimestamp()];

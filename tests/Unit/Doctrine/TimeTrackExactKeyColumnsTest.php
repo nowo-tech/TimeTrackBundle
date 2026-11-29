@@ -16,6 +16,7 @@ use Nowo\TimeTrackBundle\Entity\CalendarSuggestion;
 use Nowo\TimeTrackBundle\Entity\ClientToken;
 use Nowo\TimeTrackBundle\Entity\DeviceAuthorization;
 use Nowo\TimeTrackBundle\Entity\TimeEntry;
+use Nowo\TimeTrackBundle\Entity\TimeEntryRevision;
 use Nowo\TimeTrackBundle\Entity\Timesheet;
 use Nowo\TimeTrackBundle\Entity\TimesheetEvent;
 use Nowo\TimeTrackBundle\UserRef\Entity\HostUser;
@@ -64,6 +65,7 @@ final class TimeTrackExactKeyColumnsTest extends TestCase
             'time_track_balance_ledger.actor_ref',
             'time_track_timesheet_events.actor_ref',
             'time_track_entries.person_ref',
+            'time_track_entry_revisions.actor_ref',
             'time_track_host_users.id',
             'time_track_entries.user_id',
             'time_track_active_timers.user_id',
@@ -91,7 +93,7 @@ final class TimeTrackExactKeyColumnsTest extends TestCase
     public function testTheDefaultPrefixYieldsTheMappedTableNames(): void
     {
         $mapped = [];
-        foreach ([Timesheet::class, TimesheetEvent::class, BalanceLedgerLine::class, TimeEntry::class, ActiveTimer::class, CalendarConnection::class, CalendarRule::class, ClientToken::class, DeviceAuthorization::class, CalendarSuggestion::class, HostUser::class] as $entity) {
+        foreach ([Timesheet::class, TimesheetEvent::class, BalanceLedgerLine::class, TimeEntry::class, ActiveTimer::class, CalendarConnection::class, CalendarRule::class, ClientToken::class, DeviceAuthorization::class, CalendarSuggestion::class, HostUser::class, TimeEntryRevision::class] as $entity) {
             $attributes = (new ReflectionClass($entity))->getAttributes(Table::class);
             self::assertCount(1, $attributes, $entity);
             $mapped[] = (string) $attributes[0]->newInstance()->name;

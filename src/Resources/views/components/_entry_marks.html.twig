@@ -1,0 +1,11 @@
+{#
+  Since 2.5.0: the "Corrected" / "Voided" badges of one entry, and its history link. Variables: entry (corrected,
+  voided, seconds, id), url (the history page, or null), date (optional), bundle.
+#}
+{% trans_default_domain 'NowoTimeTrackBundle' %}
+<span data-testid="time-track-entry-marks" data-entry="{{ entry.id }}">
+    {%- if date ?? null %}<small class="{{ nowo_ui_class('muted', bundle) }}"><time datetime="{{ date }}">{{ date|date('d') }}</time></small> {% endif -%}
+    {%- if entry.voided %}<span class="{{ nowo_ui_class('badge_warning', bundle) }}" data-testid="time-track-entry-voided">{{ 'entry.voided'|trans }}</span> <s class="{{ nowo_ui_class('muted', bundle) }}">{{ entry.seconds|nowo_time_track_duration }}</s>{% endif -%}
+    {%- if entry.corrected %} <span class="{{ nowo_ui_class('badge_info', bundle) }}" data-testid="time-track-entry-corrected">{{ 'entry.corrected'|trans }}</span>{% endif -%}
+    {%- if url %} <a href="{{ url }}" class="{{ nowo_ui_class('btn_link', bundle) }}" data-testid="time-track-entry-history-link">{{ 'entry.history'|trans }}</a>{% endif -%}
+</span>

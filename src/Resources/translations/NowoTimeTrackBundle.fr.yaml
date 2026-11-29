@@ -3,6 +3,7 @@ nav:
   reports: Rapports de temps
   board: Tableau des tâches
 page:
+  history: "Historique de l'entrée"
   timer: Suivi du temps
   reports: Rapports de temps
   device: "Connecter un appareil"
@@ -203,3 +204,41 @@ subjects:
 stop:
   activity_type: "Type d’activité"
   activity_type_placeholder: "Choisissez un type d’activité"
+entry:
+  corrected: "Corrigée"
+  voided: "Annulée"
+  history: "Historique"
+  changed_notice: "%corrected% entrées corrigées et %voided% annulées sur cette période : le temps annulé n'est pas compté."
+history:
+  intro: "%task% · %started% · %minutes% min"
+  seq: "#"
+  kind: "Modification"
+  changes: "Ce qui a changé"
+  when: "Quand"
+  channel: "Canal"
+  who: "Qui"
+  reason: "Motif"
+  empty: "Cette entrée n'a jamais été modifiée."
+  kind_corrected: "Corrigée"
+  kind_voided: "Annulée"
+  kind_unvoided: "Rétablie"
+  field_startedAt: "Début"
+  field_endedAt: "Fin"
+  field_durationSeconds: "Durée (s)"
+  field_note: "Note"
+  field_description: "Description"
+  field_subject: "Objet"
+  field_activityTypeKey: "Type d'activité"
+  field_taskId: "Tâche"
+  field_voided: "Annulée"
+  text_length: "(texte de %length% caractères)"
+  yes: "oui"
+  no: "non"
+  actor_erased: "(effacé)"
+  channel_web: "Web"
+  channel_desktop: "Bureau"
+  channel_extension: "Extension"
+  channel_api: "API"
+  channel_mcp: "MCP"
+  channel_cli: "Console"
+  channel_system: "Système"

@@ -89,7 +89,7 @@ final class ConfigurationTest extends TestCase
         $config = (new Processor())->processConfiguration(new Configuration(), [['user_class' => User::class]]);
 
         self::assertNull($config['web_ui']['layout_template']);
-        self::assertSame(['index' => Configuration::DEFAULT_INDEX_TEMPLATE, 'reports' => Configuration::DEFAULT_REPORTS_TEMPLATE], $config['web_ui']['templates']);
+        self::assertSame(['index' => Configuration::DEFAULT_INDEX_TEMPLATE, 'reports' => Configuration::DEFAULT_REPORTS_TEMPLATE, 'entry_history' => Configuration::DEFAULT_ENTRY_HISTORY_TEMPLATE], $config['web_ui']['templates']);
     }
 
     public function testReportsPageSizeDefaultsTo50(): void

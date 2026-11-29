@@ -52,12 +52,12 @@ interface TimeEntryQueryInterface
     public function listAfter(TimeEntryCriteria $criteria, string $afterEntryId = '', int $limit = 500): array;
 
     /**
-     * How many entries match.
+     * How many entries match (since 2.5.0 voided entries included: they are listed).
      */
     public function count(TimeEntryCriteria $criteria): int;
 
     /**
-     * The seconds of the matching entries, summed.
+     * The seconds of the matching entries, summed (since 2.5.0 voided entries add nothing).
      */
     public function totalSeconds(TimeEntryCriteria $criteria): int;
 }

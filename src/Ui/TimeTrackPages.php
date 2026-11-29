@@ -12,6 +12,8 @@ use Nowo\TimeTrackBundle\Dto\TaskReference;
 use Nowo\TimeTrackBundle\Dto\TimeEntryPage;
 use Nowo\TimeTrackBundle\Entity\ActiveTimer;
 use Nowo\TimeTrackBundle\Entity\DeviceAuthorization;
+use Nowo\TimeTrackBundle\Entity\TimeEntry;
+use Nowo\TimeTrackBundle\Entity\TimeEntryRevision;
 use Nowo\TimeTrackBundle\Enum\ClientScope;
 use Nowo\TimeTrackBundle\TimeTrackBundle;
 use Nowo\UiKitBundle\View\Action;
@@ -32,6 +34,7 @@ use Twig\Error\Error as TwigError;
 
 use function implode;
 use function in_array;
+use function round;
 use function sprintf;
 
 /**
@@ -140,6 +143,45 @@ final readonly class TimeTrackPages
             bundle: self::BUNDLE,
             layout: $this->layout(),
             attributes: ['data-testid' => 'time-track-reports'],
+        );
+    }
+
+    /**
+     * Since 2.5.0: the history of one entry — its corrections, voids and unvoids in timeline order. The header names the
+     * entry (task or description, start, duration) and its marks; each row is one revision (`TimeEntryRevision`).
+     *
+     * @param list<TimeEntryRevision> $revisions
+     */
+    public function historyPage(TimeEntry $entry, array $revisions): ListPage
+    {
+        $intro = self::label('history.intro', [
+            '%task%'    => $entry->hasTask() ? $entry->getTaskTitleSnapshot() : $entry->getDescription() ?? '',
+            '%started%' => $entry->getStartedAt()->format('Y-m-d H:i'),
+            '%minutes%' => (string) round($entry->getDurationSeconds() / 60, 1),
+        ]);
+        $status = match (true) {
+            $entry->isVoided()    => new PageStatus(self::label('entry.voided'), 'warning'),
+            $entry->isCorrected() => new PageStatus(self::label('entry.corrected'), 'info'),
+            default               => null,
+        };
+
+        return new ListPage(
+            new PageHeader(self::label('page.history'), $intro, status: $status),
+            [
+                new Column('seq', self::label('history.seq'), required: true),
+                new Column('kind', self::label('history.kind'), required: true),
+                new Column('changes', self::label('history.changes')),
+                new Column('occurredAt', self::label('history.when')),
+                new Column('channel', self::label('history.channel'), priority: 2),
+                new Column('actorRef', self::label('history.who'), priority: 2),
+                new Column('reason', self::label('history.reason'), priority: 2),
+            ],
+            $revisions,
+            empty: new EmptyState(self::label('history.empty')),
+            caption: self::label('page.history'),
+            bundle: self::BUNDLE,
+            layout: $this->layout(),
+            attributes: ['data-testid' => 'time-track-entry-history'],
         );
     }
 

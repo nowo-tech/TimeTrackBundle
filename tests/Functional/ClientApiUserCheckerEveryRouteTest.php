@@ -62,7 +62,7 @@ final class ClientApiUserCheckerEveryRouteTest extends FunctionalTestCase
                 }
             }
         }
-        self::assertSame(108, $refused, '27 Bearer routes x 2 paths x 2 phases (since 2.1.0: timer/allocate, subjects/search, activity-types; since 2.4.0: me/capabilities)');
+        self::assertSame(120, $refused, '30 Bearer routes x 2 paths x 2 phases (since 2.1.0: timer/allocate, subjects/search, activity-types; since 2.4.0: me/capabilities; since 2.5.0: entries void, unvoid, revisions)');
     }
 
     public function testADisabledAccountGetsNoTokenAtLogin(): void

@@ -46,18 +46,18 @@ final class TimeEntryCsvAllocationTest extends TestCase
 
         $rows = $this->rows(TimeEntryCsv::render([$readable, $hidden, $formula, $plain], [], TimeEntry::HIDDEN_TASK_TITLE, [], $labels));
 
-        self::assertSame(['subject_type', 'subject_id', 'subject_label', 'activity_type_key', 'activity_type_label'], array_slice($rows[0], -5));
-        self::assertSame(['client', 'c-1', 'Acme', 'dev', "'+Development"], array_slice($rows[1], -5));
-        self::assertSame(['client', '', 'Not visible', 'gone', 'gone'], array_slice($rows[2], -5), 'masked: no id, hidden label, key as label');
-        self::assertSame(['client', 'c-3', "'=cmd|calc", '', ''], array_slice($rows[3], -5));
-        self::assertSame(['', '', '', '', ''], array_slice($rows[4], -5));
+        self::assertSame(['subject_type', 'subject_id', 'subject_label', 'activity_type_key', 'activity_type_label'], array_slice($rows[0], -11, 5));
+        self::assertSame(['client', 'c-1', 'Acme', 'dev', "'+Development"], array_slice($rows[1], -11, 5));
+        self::assertSame(['client', '', 'Not visible', 'gone', 'gone'], array_slice($rows[2], -11, 5), 'masked: no id, hidden label, key as label');
+        self::assertSame(['client', 'c-3', "'=cmd|calc", '', ''], array_slice($rows[3], -11, 5));
+        self::assertSame(['', '', '', '', ''], array_slice($rows[4], -11, 5));
     }
 
     public function testWithoutLabelsEverySubjectIsMasked(): void
     {
         $rows = $this->rows(TimeEntryCsv::render([$this->entry()->allocate(new TimeSubjectRef('client', 'c-1'), 'dev')]));
 
-        self::assertSame(['client', '', AllocationLabeler::HIDDEN_SUBJECT_LABEL, 'dev', 'dev'], array_slice($rows[1], -5));
+        self::assertSame(['client', '', AllocationLabeler::HIDDEN_SUBJECT_LABEL, 'dev', 'dev'], array_slice($rows[1], -11, 5));
     }
 
     /**

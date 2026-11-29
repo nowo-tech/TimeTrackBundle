@@ -29,6 +29,7 @@
 - [Calendar suggestions (1.14)](#calendar-suggestions-114)
 - [Calendar OAuth apps at runtime (1.20)](#calendar-oauth-apps-at-runtime-120)
 - [Billable entries (1.21)](#billable-entries-121)
+- [Corrected and voided entries (2.5)](#corrected-and-voided-entries-25)
 - [Leave on the clients (1.22, spec 204)](#leave-on-the-clients-122-spec-204)
 - [Timer for token principals and service accounts (1.25)](#timer-for-token-principals-and-service-accounts-125)
 - [Activity monitoring ports (1.26)](#activity-monitoring-ports-126)
@@ -1510,6 +1511,60 @@ A listener that throws is logged and does not undo the change. A refusal by the 
 `billable` is read on `GET entries` / `GET export` (since 1.11), accepted on `POST entries` (`true`, `false`, or absent /
 null for the host default) and changed with `PATCH entries/{id}` `{"billable": true|false|null}` (scope
 `entries:write`, own entries only, same rules as above). See [CLIENT-API.md](CLIENT-API.md#patch-entriesid-121).
+
+## Corrected and voided entries (2.5)
+
+Tracked time is never deleted. An entry is **corrected** (`TimeEntryOperationsInterface::correct()`) or **voided**
+(`Service\TimeEntryVoidService`, public); both are marked on the entry and recorded as an immutable revision
+(`time_track_entry_revisions`), one timeline per entry.
+
+```php
+// A correction from your web page (channel web), an MCP tool (mcp) or a console command (cli):
+$operations->correct($ownerId, $entryId, $version, TimeEntryCorrection::times($start, $end)->withNote('Review')->by(EntryChangeChannel::Web, $actorId, 'forgot to stop'));
+
+// A void and an unvoid (same grant as an edit: the owner, a manager with security.manager_can_edit_entries, an admin
+// role, or your `edit` access-check listener):
+$voids->void($this->getUser(), $entry, EntryChangeChannel::Web, 'duplicate');
+$voids->unvoid($this->getUser(), $entry, EntryChangeChannel::Web);
+```
+
+| Refusal | When |
+|---|---|
+| `TimeEntryVoidRefusedException` `read_only` / `anonymised` / `forbidden` | imported entry / anonymised or ownerless entry / the edit grant said no |
+| `TimeEntryVoidRefusedException` `already_voided` / `not_voided` | void of a voided entry / unvoid of a counting one |
+| `TimeEntryVoidRefusedException` `overlap` | unvoid: the entry would overlap another counting entry or the running timer (not for a service account) |
+| `TimeEntryVoidRefusedException` `not_found` / `timer_running` | owner path (`voidOwn()`, `unvoidOwn()`): unknown or another user's entry / the running timer's id |
+| `PeriodLockedException` / `PeriodSubmittedException` (409) | the entry's period is locked, approved or submitted: a void never re-opens an approval |
+| `TimeEntryCorrectionException` `voided` (409) | a correction of a voided entry: unvoid it first |
+
+**What a void changes.** A voided entry stays in the data, in lists and in exports (with `voided`, `voided_at`,
+`void_reason`), and adds nothing to any total: timesheet snapshot (`voidedEntries`, `voidedSeconds`,
+`correctedEntries` are reported), the week grid, worked time and the balance, task effort, the read port's
+`totalSeconds()` and `totals()`. It no longer takes its span (overlap check, backdate clamp), and with activity
+monitoring its span's evidence is discarded (`MonitoringSpanDiscardedEvent` reason `entry_voided`) and no new evidence
+is accepted for it.
+
+**History.** `Service\TimeEntryHistory::forViewer($viewer, $entryId)` returns the entry and its revisions in order for
+whoever may see the entry (`TeamAccessGuard::canViewEntry()`) or its timesheet (`TimesheetAccessGuard::canView()`: the
+approvers), else null. The bundle's page is `nowo_time_track_entry_history` (`?entry=<id>`); the week grid links to any
+page you give as `history_url`:
+
+```twig
+{{ nowo_time_track_component('TimesheetWeekGrid', {timesheet: sheet, viewer: app.user, options: {history_url: path('nowo_time_track_entry_history')}}) }}
+```
+
+Each revision carries the ChangeSet (`{field: {from, to}}`: start, end, duration, note, description, subject, activity
+type, task, voided; a text over 500 characters as its length), the actor (an opaque user id), the channel (`web`,
+`desktop`, `extension`, `api`, `mcp`, `cli`, `system`), the reason and the correlation id (`correlation_id_provider`, or
+your binding of `Nowo\CorrelationContract\CorrelationIdProviderInterface`). Rows are never updated or deleted; erasure
+clears only the actor (`actor_erased`), and the rows go with their entry (retention purge).
+
+**Events.** `TimeEntryCorrectedEvent` (with `changeSet`, `actorId`, `channel`, `reason`, `correlationId`),
+`TimeEntryVoidedEvent` and `TimeEntryUnvoidedEvent` (ids, scalars, the ChangeSet, the times, seconds and task for hosts
+that keep task totals), dispatched after the unit; a listener that throws is logged.
+
+The client API routes are `PATCH entries/{id}` (correction), `POST entries/{id}/void`, `POST entries/{id}/unvoid` and
+`GET entries/{id}/revisions`; see [CLIENT-API.md](CLIENT-API.md#changes-in-25-correct-void-and-history).
 
 ## Leave on the clients (1.22, spec 204)
 

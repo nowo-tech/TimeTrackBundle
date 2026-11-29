@@ -27,6 +27,8 @@ final readonly class TimeEntryCorrectionResult
         public TimeEntryRecord $before,
         public TimeEntryRecord $after,
         public array $changedFields,
+        // Since 2.5.0: the correlation id the revision row carries (null = none).
+        public ?string $correlationId = null,
     ) {
         $this->changed = $changedFields !== [];
     }

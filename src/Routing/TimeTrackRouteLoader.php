@@ -50,6 +50,8 @@ final class TimeTrackRouteLoader extends Loader
     private const MANAGE_ROUTES = [
         'index'   => TimeTrackManageController::class . '::index',
         'reports' => TimeTrackManageController::class . '::reports',
+        // Since 2.5.0: the history of one entry.
+        'entry_history' => TimeTrackManageController::class . '::history',
     ];
 
     /** The default device verification page (client API, device flow and default page enabled). */
@@ -104,6 +106,10 @@ final class TimeTrackRouteLoader extends Loader
         'activity_types'  => TimeTrackClientAllocationApiController::class . '::activityTypes',
         // Since 2.4.0 (Beacon spec 262 block B): the modules the person may use (a token of any scope family).
         'me_capabilities' => TimeTrackClientApiController::class . '::capabilities',
+        // Since 2.5.0 (UXA-20): void / unvoid an own entry and read an entry's history (tracked time is never deleted).
+        'entries_void'      => TimeTrackCalendarApiController::class . '::voidEntry',
+        'entries_unvoid'    => TimeTrackCalendarApiController::class . '::unvoidEntry',
+        'entries_revisions' => TimeTrackCalendarApiController::class . '::entryRevisions',
     ];
 
     /** Device flow routes of the client API (client_api.device_flow.enabled), after the other client routes. */
@@ -214,6 +220,8 @@ final class TimeTrackRouteLoader extends Loader
         'timesheet_submit' => ['timesheet_withdraw'],
         // The CORS preflight of the POST (same path) is answered by the GET route.
         'entries_create' => ['entries'],
+        // Since 2.5.0: a voided entry can always be unvoided.
+        'entries_void' => ['entries_unvoid'],
     ];
 
     /**
