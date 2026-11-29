@@ -31,6 +31,7 @@ class MonitoringRateLimitTest extends MonitoringTestCase
 
     public function testEveryBucketAnswers429WithRetryAfter(): void
     {
+        $this->freezeRateLimitClock();
         $token = $this->token();
         $this->acknowledge($token);
         $timer = $this->startTimer($token);

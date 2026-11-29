@@ -94,6 +94,7 @@ final class BillableClientApiTest extends FunctionalTestCase
 
     public function testTheOwnerReadsAndChangesTheFlag(): void
     {
+        $this->freezeRateLimitClock();
         $token = $this->token(ClientScope::EntriesWrite, ClientScope::EntriesRead);
         $entry = $this->create($token, 3, 'p-1');
         $id    = (string) $entry['id'];

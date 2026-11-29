@@ -311,6 +311,7 @@ final class EntryVoidCorrectClientApiTest extends FunctionalTestCase
 
     public function testBadBodiesScopesAndBudgets(): void
     {
+        $this->freezeRateLimitClock();
         $entry   = $this->entry((new DateTimeImmutable('today -1 day'))->setTime(9, 0), 600);
         $token   = $this->token(ClientScope::EntriesWrite);
         $version = $this->versionOf($entry->getId());
