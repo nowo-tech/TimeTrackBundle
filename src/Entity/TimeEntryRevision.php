@@ -9,6 +9,7 @@ use DateTimeInterface;
 use Doctrine\ORM\Mapping as ORM;
 use Nowo\TimeTrackBundle\Enum\EntryChangeChannel;
 use Nowo\TimeTrackBundle\Enum\EntryRevisionKind;
+use Nowo\TimeTrackBundle\Revision\EntryChangeSet;
 use Nowo\TimeTrackBundle\Support\StorageTime;
 use Nowo\TimeTrackBundle\ValueObject\Uuid;
 
@@ -101,7 +102,8 @@ class TimeEntryRevision
      */
     public function getChanges(): array
     {
-        return $this->changes;
+        // In the canonical order whatever the database kept (MySQL sorts JSON object keys).
+        return EntryChangeSet::normalised($this->changes);
     }
 
     /** Opaque id of who made the change (null = erased or system). */
@@ -150,7 +152,7 @@ class TimeEntryRevision
         return [
             'seq'           => $this->seq,
             'kind'          => $this->kind->value,
-            'changes'       => $this->changes,
+            'changes'       => $this->getChanges(),
             'actorId'       => $this->actorRef,
             'actorErased'   => $this->actorErased,
             'channel'       => $this->channel->value,

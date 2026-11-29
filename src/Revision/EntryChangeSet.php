@@ -23,6 +23,28 @@ final class EntryChangeSet
     /** Longest note or description given as text; a longer one is given as its length. */
     public const TEXT_LIMIT = 500;
 
+    /** The fields in their order (a JSON column may store the keys in another order: MySQL sorts them). */
+    public const FIELDS = ['startedAt', 'endedAt', 'durationSeconds', 'note', 'description', 'subject', 'activityTypeKey', 'taskId', 'voided'];
+
+    /**
+     * A stored change set in the canonical order: the fields in {@see self::FIELDS} order, each `{from, to}`.
+     *
+     * @param array<string, array{from: mixed, to: mixed}> $changes
+     *
+     * @return array<string, array{from: mixed, to: mixed}>
+     */
+    public static function normalised(array $changes): array
+    {
+        $ordered = [];
+        foreach (self::FIELDS as $field) {
+            if (isset($changes[$field])) {
+                $ordered[$field] = ['from' => $changes[$field]['from'] ?? null, 'to' => $changes[$field]['to'] ?? null];
+            }
+        }
+
+        return $ordered;
+    }
+
     /**
      * The fields that differ between the two records of one entry.
      *

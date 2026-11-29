@@ -86,6 +86,7 @@ final class ExactKeyColumnsGateTest extends ExactKeyColumnsTestCase
             hostUsersTableName: $prefix . '_host_users',
             monitoringAcknowledgementsTableName: $prefix . '_monitoring_acknowledgements',
             monitoringUploadIntentsTableName: $prefix . '_monitoring_upload_intents',
+            entryRevisionsTableName: $prefix . '_entry_revisions',
         ));
 
         $manager = new EntityManager($connection, $config, $events);
