@@ -196,6 +196,7 @@ final readonly class DoctrineTimeTrackPersonalData implements TimeTrackPersonalD
             'entriesCleared'             => $result->entriesCleared,
             'revisionActorsErased'       => $result->revisionActorsErased,
             'revisionTextsErased'        => $result->revisionTextsErased,
+            'revisionReasonsErased'      => $result->revisionReasonsErased,
         ]);
         if ($result->calendarConnectionsKept > 0) {
             // Owner decision 4: calendar grants are revoked by the host (provider tokens are revoked over HTTP).
@@ -224,6 +225,9 @@ final readonly class DoctrineTimeTrackPersonalData implements TimeTrackPersonalD
         // Since 2.5.0 (audit ZEL-TT-M2): both modes clear the entry's note and description, so the copies its revisions
         // keep (note / description values, reasons) and its void reason go too, first (the owner is still on the rows).
         $revisionTexts = RevisionTexts::erase($this->entityManager, OwnedRows::ids($this->entityManager, TimeEntry::class, $userId));
+        // Since 2.5.1 (audit ZEL-v-I1): the reasons the user wrote on revisions of anyone's entries (counted before the
+        // anonymisation below, which clears them too).
+        $revisionReasons = RevisionTexts::eraseReasonsBy($this->entityManager, $userId);
 
         return new TimeTrackErasureResult(
             $this->deleteOwned(ClientToken::class, $userId),
@@ -245,6 +249,7 @@ final readonly class DoctrineTimeTrackPersonalData implements TimeTrackPersonalD
             // Since 2.5.0 (owner decision 2026-11-29): the revisions of entries are kept; only who made them is cleared.
             $this->eraseActor($userId),
             $revisionTexts,
+            $revisionReasons,
         );
     }
 

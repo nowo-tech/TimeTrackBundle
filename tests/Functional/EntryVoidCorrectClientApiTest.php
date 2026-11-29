@@ -401,6 +401,63 @@ final class EntryVoidCorrectClientApiTest extends FunctionalTestCase
     }
 
     /**
+     * Audit ZEL-v-I1 (2.5.1): erasing a person who corrected someone else's entry clears the actor and also the reason
+     * they wrote (both modes); the revision, its change set and the owner's note stay.
+     */
+    #[DataProvider('erasureModes')]
+    public function testErasureClearsTheReasonsThePersonWroteOnOthersEntries(TimeEntryErasure $mode): void
+    {
+        $entry      = $this->entry((new DateTimeImmutable('today -1 day'))->setTime(9, 0), 600);
+        $manager    = $this->createUser('manager@example.com', ['ROLE_USER', 'ROLE_ADMIN']);
+        $operations = $this->service(TimeEntryOperationsInterface::class, TimeEntryOperationsInterface::class);
+        $operations->correct((string) $this->user->getId(), $entry->getId(), $this->versionOf($entry->getId()), (new TimeEntryCorrection())->withNote('Client meeting')->by(EntryChangeChannel::Web, (string) $manager->getId(), 'Ana asked me, see her mail'));
+        $operations->correct((string) $this->user->getId(), $entry->getId(), $this->versionOf($entry->getId()), (new TimeEntryCorrection())->withNote('Client meeting 2')->by(EntryChangeChannel::Web, (string) $this->user->getId(), 'my own words'));
+        $conn = $this->entityManager()->getConnection();
+        $conn->executeStatement('UPDATE time_track_entries SET voided_at = ?, voided_by = ?, void_reason = ?', ['2026-11-28 10:00:00', (string) $manager->getId(), 'voided for Ana']);
+
+        $result = $this->service(TimeTrackPersonalDataInterface::class, TimeTrackPersonalDataInterface::class)->erase((string) $manager->getId(), $mode);
+
+        self::assertSame([1, 0, 1], [$result->revisionActorsErased, $result->revisionTextsErased, $result->revisionReasonsErased]);
+        self::assertSame([null, null], array_values($conn->fetchAssociative('SELECT voided_by, void_reason FROM time_track_entries') ?: []), 'the void reason they wrote goes too');
+        self::assertSame([[1, null, null], [2, (string) $this->user->getId(), 'my own words']], array_map(static fn (array $r): array => [(int) $r['seq'], $r['actor_ref'] === null ? null : (string) $r['actor_ref'], $r['reason']], $conn->fetchAllAssociative('SELECT seq, actor_ref, reason FROM time_track_entry_revisions ORDER BY seq')));
+        self::assertStringContainsString('Client meeting 2', (string) $conn->fetchOne('SELECT metadata FROM time_track_entries'), 'the owner\'s entry is not touched');
+        self::assertStringContainsString('Client meeting', (string) $conn->fetchOne('SELECT changes FROM time_track_entry_revisions WHERE seq = 1'), 'the change set stays');
+        self::assertSame(0, $this->service(TimeTrackPersonalDataInterface::class, TimeTrackPersonalDataInterface::class)->erase((string) $manager->getId(), $mode)->revisionReasonsErased, 'idempotent');
+    }
+
+    /**
+     * Audit ZEL-v-I1 (2.5.1): anonymising a person's entries (as an owner, or under a deleted user's reference) also
+     * clears the reasons that person wrote on others' entries; a reference that names no user clears none.
+     */
+    public function testAnonymisingAPersonClearsTheReasonsTheyWroteOnOthersEntries(): void
+    {
+        $entry      = $this->entry((new DateTimeImmutable('today -1 day'))->setTime(9, 0), 600);
+        $manager    = $this->createUser('manager@example.com', ['ROLE_USER', 'ROLE_ADMIN']);
+        $operations = $this->service(TimeEntryOperationsInterface::class, TimeEntryOperationsInterface::class);
+        $correct    = function (string $reason) use ($operations, $entry, $manager): void {
+            $operations->correct((string) $this->user->getId(), $entry->getId(), $this->versionOf($entry->getId()), (new TimeEntryCorrection())->withNote($reason)->by(EntryChangeChannel::Web, (string) $manager->getId(), $reason));
+        };
+        $conn    = $this->entityManager()->getConnection();
+        $reasons = static fn (): array => array_map(static fn (mixed $reason): ?string => $reason === null ? null : (string) $reason, $conn->fetchFirstColumn('SELECT reason FROM time_track_entry_revisions ORDER BY seq'));
+        $store   = $this->service(TimeEntryRepositoryInterface::class, DoctrineOrmTimeEntryRepository::class);
+
+        $correct('first');
+        $conn->executeStatement('UPDATE time_track_entries SET voided_at = ?, voided_by = ?, void_reason = ?', ['2026-11-28 10:00:00', (string) $manager->getId(), 'voided for Ana']);
+        $store->anonymiseOwner((string) $manager->getId(), new DateTimeImmutable());
+        self::assertSame([null], $reasons());
+        self::assertNull($conn->fetchOne('SELECT void_reason FROM time_track_entries'));
+        $conn->executeStatement('UPDATE time_track_entries SET voided_at = NULL, voided_by = NULL');
+
+        $correct('second');
+        $store->anonymisePerson('user:', new DateTimeImmutable());
+        $store->anonymisePerson('former:' . $manager->getId(), new DateTimeImmutable());
+        self::assertSame([null, 'second'], $reasons(), 'no user named');
+        $store->anonymisePerson(TimeEntry::USER_REF_PREFIX . $manager->getId(), new DateTimeImmutable());
+        self::assertSame([null, null], $reasons());
+        self::assertStringContainsString('second', (string) $conn->fetchOne('SELECT metadata FROM time_track_entries'), 'the owner\'s entry is not touched');
+    }
+
+    /**
      * Audit ZEL-TT-L4: the art. 15 export lists the history of the user's own entries, also changes others made, and the
      * changes the user made to others' entries with their texts as lengths only.
      */

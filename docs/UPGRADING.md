@@ -2,6 +2,7 @@
 
 ## Table of contents
 
+- [To 2.5.1](#to-251)
 - [To 2.5.0](#to-250)
   - [Schema](#schema)
   - [What changes](#what-changes)
@@ -132,6 +133,19 @@
 - [To 1.3.0](#to-130)
   - [Twig Extra Bundle (REQ-TWIG-004)](#twig-extra-bundle-req-twig-004)
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
+
+## To 2.5.1
+
+From **2.5.0** (a patch: no schema change, no code change needed).
+
+- **Optional, hosts with Desktop notifications:** implement `ClientNotificationCapabilitiesProviderInterface` and set
+  `client_api.capabilities.notifications_provider` to add `notifications: {chatPreviewMax, tasksPreviewMax}` to
+  `GET me/capabilities` ([CLIENT-API](CLIENT-API.md#changes-in-251-notification-preview-maximums)). Answer per usable
+  module `none` / `sender` / `text`, or `null` for no maximum; keep it to one read per request and keep no request data
+  in the service. Your preview endpoints must still clamp to the same maximum. Without it nothing changes.
+- **Erasure:** the reasons a person wrote on revisions of other people's entries are now cleared with them (audit
+  ZEL-v-I1). A host that reads `TimeTrackErasureResult` positionally gets one more trailing argument
+  (`revisionReasonsErased`, default 0).
 
 ## To 2.5.0
 

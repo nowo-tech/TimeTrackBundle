@@ -12,6 +12,7 @@ use Nowo\TimeTrackBundle\Client\ConfigDeviceScopeFamilyProvider;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyRegistry;
 use Nowo\TimeTrackBundle\Tests\Stub\StubClientCapabilitiesProvider;
 use Nowo\TimeTrackBundle\Tests\Stub\StubClientContextPolicy;
+use Nowo\TimeTrackBundle\Tests\Stub\StubClientNotificationCapabilitiesProvider;
 use Nowo\TimeTrackBundle\Tests\Stub\TestUser;
 use Nowo\TimeTrackBundle\ValueObject\TimeTrackUserRef;
 use PHPUnit\Framework\TestCase;
@@ -139,6 +140,55 @@ final class ClientCapabilitiesResolverTest extends TestCase
         self::assertSame(['module' => 'chat'], ClientFamilyAuthentication::refused('module_forbidden', 0, 'chat')->body());
         self::assertSame(403, ClientFamilyAuthentication::refused('module_forbidden', 0, 'chat')->status());
         self::assertSame([], ClientFamilyAuthentication::refused('invalid_token')->body());
+    }
+
+    /**
+     * Since 2.5.1 (Beacon spec 267 C-1): no provider = no `notifications`; keys only for the usable modules; null = text.
+     */
+    public function testNotificationFieldsComeFromTheProviderForUsableModulesOnly(): void
+    {
+        $user = new TestUser('1', 'a');
+        self::assertNull((new ClientCapabilitiesResolver())->notificationsOf($user, null, ['time' => true, 'chat' => true, 'tasks' => true]));
+
+        $notifications = new StubClientNotificationCapabilitiesProvider();
+        $resolver      = new ClientCapabilitiesResolver(notifications: $notifications);
+        self::assertSame(['chatPreviewMax' => 'sender', 'tasksPreviewMax' => 'text'], $resolver->notificationsOf($user, 'org:acme', ['time' => true, 'chat' => true, 'tasks' => true]));
+        self::assertSame(['tasksPreviewMax' => 'text'], $resolver->notificationsOf($user, null, ['time' => true, 'chat' => false, 'tasks' => true]));
+        self::assertSame([['a', 'org:acme', ['chat', 'tasks']], ['a', null, ['tasks']]], $notifications->asked);
+
+        // Nothing usable: an empty object, the provider is not asked.
+        self::assertSame([], $resolver->notificationsOf($user, null, ['time' => true, 'chat' => false]));
+        self::assertCount(2, $notifications->asked);
+    }
+
+    /**
+     * Fail closed: a missing module, an unknown value or an exception (logged) is `none`.
+     */
+    public function testAMissingOrUnknownAnswerOrAFailureIsNone(): void
+    {
+        $user          = new TestUser('1', 'a');
+        $notifications = new StubClientNotificationCapabilitiesProvider();
+        $logger        = new class extends AbstractLogger {
+            /** @var list<string> */
+            public array $messages = [];
+
+            public function log($level, string|Stringable $message, array $context = []): void
+            {
+                $this->messages[] = (string) $message;
+            }
+        };
+        $resolver = new ClientCapabilitiesResolver(logger: $logger, notifications: $notifications);
+        $modules  = ['chat' => true, 'tasks' => true];
+
+        $notifications->answer = ['chat' => 'TEXT'];
+        self::assertSame(['chatPreviewMax' => 'none', 'tasksPreviewMax' => 'none'], $resolver->notificationsOf($user, null, $modules));
+        $notifications->answer = ['chat' => 'text', 'tasks' => 'none'];
+        self::assertSame(['chatPreviewMax' => 'text', 'tasksPreviewMax' => 'none'], $resolver->notificationsOf($user, null, $modules));
+        self::assertSame([], $logger->messages);
+
+        $notifications->fail = true;
+        self::assertSame(['chatPreviewMax' => 'none', 'tasksPreviewMax' => 'none'], $resolver->notificationsOf($user, null, $modules));
+        self::assertSame(['TimeTrack client notification capabilities provider failed.'], $logger->messages);
     }
 
     private function families(): DeviceScopeFamilyRegistry

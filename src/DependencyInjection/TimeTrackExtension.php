@@ -1528,7 +1528,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
      */
     private function registerClientApi(ContainerBuilder $container, array $config): void
     {
-        /** @var array{routes: array{include: list<string>}, allowed_origins: list<string>, allow_tauri_webview_origins: bool|null, allow_metadata: bool, settings_provider: string|null, credential_state: string|null, credential_issuer: string|null, task_access_checker: string|null, profile_provider: string|null, backdate: array{max_seconds: int, clock_skew_seconds: int}, idle: array{allow_reassign: bool}, idle_check: array{enabled: bool, threshold_minutes: int, answer_timeout_minutes: int, user_can_disable: bool, provider: string|null}, task_url: array{origin: string|null}, rate_limit: array{cache_pool: string, per_token: int, per_ip: int, device_per_ip: int, window_seconds: int}, audit: array{denial_interval_seconds: int}, device_flow: array{enabled: bool, default_page: bool, verification_uri: string|null, code_ttl: int, interval: int, lookup_limit: int, lookup_window_seconds: int, max_pending_per_prefix: int, max_pending: int, scope_families: array<string, array{label: string, scopes: array<string, string>}>}, prefix: string, user_checker: array{enabled: bool, service: string|null, firewall: string|null, revoke_tokens: bool, required: bool}, context: array{policy: string|null, header: string, required: bool}, capabilities: array{provider: string|null}, corrections: array{enabled: bool}} $api */
+        /** @var array{routes: array{include: list<string>}, allowed_origins: list<string>, allow_tauri_webview_origins: bool|null, allow_metadata: bool, settings_provider: string|null, credential_state: string|null, credential_issuer: string|null, task_access_checker: string|null, profile_provider: string|null, backdate: array{max_seconds: int, clock_skew_seconds: int}, idle: array{allow_reassign: bool}, idle_check: array{enabled: bool, threshold_minutes: int, answer_timeout_minutes: int, user_can_disable: bool, provider: string|null}, task_url: array{origin: string|null}, rate_limit: array{cache_pool: string, per_token: int, per_ip: int, device_per_ip: int, window_seconds: int}, audit: array{denial_interval_seconds: int}, device_flow: array{enabled: bool, default_page: bool, verification_uri: string|null, code_ttl: int, interval: int, lookup_limit: int, lookup_window_seconds: int, max_pending_per_prefix: int, max_pending: int, scope_families: array<string, array{label: string, scopes: array<string, string>}>}, prefix: string, user_checker: array{enabled: bool, service: string|null, firewall: string|null, revoke_tokens: bool, required: bool}, context: array{policy: string|null, header: string, required: bool}, capabilities: array{provider: string|null, notifications_provider: string|null}, corrections: array{enabled: bool}} $api */
         $api = $config['client_api'];
         /** @var array{provider: string|null, extension: array<string, string|null>, desktop: array<string, string|null>, min_supported_version: array{provider: string|null, extension: string|null, desktop: string|null, web: string|null}} $distribution */
         $distribution = $config['client_distribution'];
@@ -1618,7 +1618,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
             ->addTag('monolog.logger', ['channel' => 'time_track']));
 
         $container->setParameter(ScopeFamilyMinterPass::ISSUER_PARAMETER, $api['credential_issuer']);
-        $this->registerScopeFamilies($container, $api['device_flow']['scope_families'], $api['context'], $loggerRef, $api['capabilities']['provider']);
+        $this->registerScopeFamilies($container, $api['device_flow']['scope_families'], $api['context'], $loggerRef, $api['capabilities']['provider'], $api['capabilities']['notifications_provider']);
 
         $container->setDefinition(DeviceAuthorizationService::class, (new Definition(DeviceAuthorizationService::class))
             ->setAutowired(true)
@@ -1680,8 +1680,9 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
      * @param array<string, array{label: string, scopes: array<string, string>}> $families
      * @param array{policy: string|null, header: string, required: bool} $context
      * @param string|null $capabilitiesProvider Since 2.4.0: `client_api.capabilities.provider` (null = off)
+     * @param string|null $notificationsProvider Since 2.5.1: `client_api.capabilities.notifications_provider` (null = off)
      */
-    private function registerScopeFamilies(ContainerBuilder $container, array $families, array $context, Reference $loggerRef, ?string $capabilitiesProvider = null): void
+    private function registerScopeFamilies(ContainerBuilder $container, array $families, array $context, Reference $loggerRef, ?string $capabilitiesProvider = null, ?string $notificationsProvider = null): void
     {
         $container->registerForAutoconfiguration(DeviceScopeFamilyProviderInterface::class)->addTag(self::SCOPE_FAMILY_PROVIDER_TAG);
         $container->setDefinition(ConfigDeviceScopeFamilyProvider::class, (new Definition(ConfigDeviceScopeFamilyProvider::class))
@@ -1713,10 +1714,11 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
         $container->setDefinition(ClientCapabilitiesResolver::class, (new Definition(ClientCapabilitiesResolver::class))
             ->setAutowired(false)
             ->setArguments([
-                '$provider' => is_string($capabilitiesProvider) && $capabilitiesProvider !== '' ? new Reference($capabilitiesProvider) : null,
-                '$families' => new Reference(DeviceScopeFamilyRegistry::class),
-                '$logger'   => $loggerRef,
-                '$contexts' => new Reference(ClientContextResolver::class),
+                '$provider'      => is_string($capabilitiesProvider) && $capabilitiesProvider !== '' ? new Reference($capabilitiesProvider) : null,
+                '$families'      => new Reference(DeviceScopeFamilyRegistry::class),
+                '$logger'        => $loggerRef,
+                '$contexts'      => new Reference(ClientContextResolver::class),
+                '$notifications' => is_string($notificationsProvider) && $notificationsProvider !== '' ? new Reference($notificationsProvider) : null,
             ])
             ->addTag('monolog.logger', ['channel' => 'time_track']));
         $container->getDefinition(ClientApiGuard::class)->setArgument('$capabilities', new Reference(ClientCapabilitiesResolver::class));

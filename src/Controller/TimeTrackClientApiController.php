@@ -21,6 +21,7 @@ use Nowo\TimeTrackBundle\Client\ClientContextResolver;
 use Nowo\TimeTrackBundle\Client\ClientDaysOffNormalizer;
 use Nowo\TimeTrackBundle\Client\ClientLoginRateLimiter;
 use Nowo\TimeTrackBundle\Client\ClientMinSupportedVersionProviderInterface;
+use Nowo\TimeTrackBundle\Client\ClientNotificationCapabilitiesProviderInterface;
 use Nowo\TimeTrackBundle\Client\ClientPrivacyNormalizer;
 use Nowo\TimeTrackBundle\Client\ClientResponseFactory;
 use Nowo\TimeTrackBundle\Client\ClientTaskPresenter;
@@ -414,7 +415,8 @@ final readonly class TimeTrackClientApiController
      * use); every other check of the client API applies (`401 invalid_token`, `403 context_forbidden`, `429`).
      *
      * `200 {"userId", "scopeFamily", "scopes", "context", "modules": {"time": bool, "chat": bool, "tasks": bool, …},
-     * "grantableScopes": {"<family>": [scope, …]}}`, `Cache-Control: no-store, private`.
+     * "grantableScopes": {"<family>": [scope, …]}}`, `Cache-Control: no-store, private`. Since 2.5.1, with a host
+     * {@see ClientNotificationCapabilitiesProviderInterface}: `"notifications": {"chatPreviewMax"?, "tasksPreviewMax"?}`.
      */
     #[Route('/api/time-track/me/capabilities', name: 'nowo_time_track_api_me_capabilities', methods: ['GET', 'OPTIONS'])]
     public function capabilities(Request $request): Response
@@ -427,15 +429,22 @@ final readonly class TimeTrackClientApiController
             return $principal;
         }
 
-        $capabilities = ($this->capabilities ?? new ClientCapabilitiesResolver())->capabilitiesOf($principal->user, $principal->token->getScopeFamily(), $principal->contextKey);
-        $response     = $this->responseFactory->json([
+        $resolver     = $this->capabilities ?? new ClientCapabilitiesResolver();
+        $capabilities = $resolver->capabilitiesOf($principal->user, $principal->token->getScopeFamily(), $principal->contextKey);
+        $body         = [
             'userId'          => UserIdResolver::getId($principal->user),
             'scopeFamily'     => $principal->token->getScopeFamily(),
             'scopes'          => $principal->token->getScopeValues(),
             'context'         => $capabilities['context'],
             'modules'         => $capabilities['modules'],
             'grantableScopes' => (object) $capabilities['grantableScopes'],
-        ], Response::HTTP_OK, $request);
+        ];
+        // Since 2.5.1 (Beacon spec 267 C-1): only with a host notifications provider.
+        $notifications = $resolver->notificationsOf($principal->user, $capabilities['context'], $capabilities['modules']);
+        if ($notifications !== null) {
+            $body['notifications'] = (object) $notifications;
+        }
+        $response = $this->responseFactory->json($body, Response::HTTP_OK, $request);
         // @igor-ignore - Request-scoped value or I/O delegate (response, clock value, repository call); no worker state.
         $response->headers->set('Cache-Control', 'no-store, private');
 

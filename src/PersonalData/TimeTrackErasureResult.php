@@ -19,6 +19,7 @@ final readonly class TimeTrackErasureResult
      * @param int $calendarConnectionsKept Calendar connections left for `CalendarConnectionService::revokeAllFor()` (it revokes the host grant first)
      * @param int $revisionActorsErased Since 2.5.0: entry revisions whose actor (the user) was cleared; the rows are kept
      * @param int $revisionTextsErased Since 2.5.0 (audit ZEL-TT-M2): revisions of the user's entries whose note / description texts and reason were erased (the void reasons of those entries are cleared too)
+     * @param int $revisionReasonsErased Since 2.5.1 (audit ZEL-v-I1): revisions the user made (on anyone's entry) whose reason was cleared; counted before the texts above, so a revision of the user's own entry may be in both
      */
     public function __construct(
         public int $clientSessions,
@@ -30,6 +31,7 @@ final readonly class TimeTrackErasureResult
         public int $calendarConnectionsKept,
         public int $revisionActorsErased = 0,
         public int $revisionTextsErased = 0,
+        public int $revisionReasonsErased = 0,
     ) {
     }
 }

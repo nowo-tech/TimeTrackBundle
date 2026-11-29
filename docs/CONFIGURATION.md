@@ -304,12 +304,14 @@ Since 2.4.0 (Beacon spec 262 block B). Off by default: every registered scope fa
 | Key | Default | Description |
 |---|---|---|
 | `client_api.capabilities.provider` | `null` | Service id implementing `ClientCapabilitiesProviderInterface`: asked before a family is granted (device flow approval and exchange, `POST login` for `time`), on every client API request of a family token (`403 module_forbidden`) and by `GET me/capabilities` |
+| `client_api.capabilities.notifications_provider` | `null` | Since 2.5.1: service id implementing `ClientNotificationCapabilitiesProviderInterface`: the `notifications` fields of `GET me/capabilities` (preview maximum per usable module, [CLIENT-API](CLIENT-API.md#changes-in-251-notification-preview-maximums)). Unset: no `notifications` key |
 
 ```yaml
 nowo_time_track:
     client_api:
         capabilities:
             provider: App\TimeTrack\Client\WebPermissionCapabilities
+            notifications_provider: App\TimeTrack\Client\PreviewMaximums   # since 2.5.1
 ```
 
 ## Client API 1.10

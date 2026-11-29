@@ -41,12 +41,14 @@ interface FormerPersonTimeEntryRepositoryInterface
 
     /**
      * Anonymises the user's entries: no user, name, reference, description or task title, the external id hashed, the
-     * metadata down to the {@see TimeEntry::CLOSED_BY_USER_DELETION} mark. Returns the entries changed.
+     * metadata down to the {@see TimeEntry::CLOSED_BY_USER_DELETION} mark. Since 2.5.1 (audit ZEL-v-I1) also clears the
+     * `reason` of the revisions the user made on anyone's entry. Returns the entries changed.
      */
     public function anonymiseOwner(string $userId, DateTimeImmutable $at): int;
 
     /**
-     * Anonymises the ownerless entries of a person reference. Returns the entries changed.
+     * Anonymises the ownerless entries of a person reference. Since 2.5.1 (audit ZEL-v-I1), for a deleted user's reference
+     * (`user:<id>`), also clears the `reason` of the revisions that user made on anyone's entry. Returns the entries changed.
      */
     public function anonymisePerson(string $personRef, DateTimeImmutable $at): int;
 

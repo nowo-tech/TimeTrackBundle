@@ -10,6 +10,7 @@ defaults (`clients.routes.*`, `route_prefix`). Host wiring: [USAGE](USAGE.md#hos
 
 - [Paths and versions (1.29)](#paths-and-versions-129)
 - [Account check on every token use (1.29)](#account-check-on-every-token-use-129)
+- [Changes in 2.5.1 (notification preview maximums)](#changes-in-251-notification-preview-maximums)
 - [Changes in 2.5 (correct, void and history)](#changes-in-25-correct-void-and-history)
   - [Entry fields (2.5)](#entry-fields-25)
   - [PATCH entries/{id}: correction (2.5)](#patch-entriesid-correction-25)
@@ -180,6 +181,33 @@ signs in again. With `revoke_tokens: false` the token works again as soon as the
 after the token lookup and before the last-used update, `ClientCredentialStateInterface`, the rate limit and the scope
 check. Options:
 [CONFIGURATION](CONFIGURATION.md#client-api-129).
+
+## Changes in 2.5.1 (notification preview maximums)
+
+Additive (Beacon spec 267 C-1). `GET me/capabilities` ([2.4](#get-mecapabilities)) gains a `notifications` object when
+the host sets `client_api.capabilities.notifications_provider` (a `ClientNotificationCapabilitiesProviderInterface`).
+Every other field is unchanged; without a provider the response has no `notifications` key (2.5.0 shape).
+
+```json
+{"userId": "42", "scopeFamily": "chat", "scopes": ["chat:read"], "context": "org:7f9c…",
+ "modules": {"time": true, "chat": true, "tasks": true},
+ "grantableScopes": {"time": ["time:read"], "chat": ["chat:read"], "tasks": ["tasks:read"]},
+ "notifications": {"chatPreviewMax": "sender", "tasksPreviewMax": "sender"}}
+```
+
+- `notifications.chatPreviewMax` / `notifications.tasksPreviewMax`: `"none"` | `"sender"` | `"text"` (ordered
+  `none` < `sender` < `text`) — the most a notification preview of that module may show for the person **in the
+  context of this request** (the response's `context`). `"text"` = no maximum.
+- A key is **absent when its module is not usable** (`modules.chat` / `modules.tasks` false); `notifications` is then
+  `{}` when neither is usable. A client that does not read `notifications` (or gets a response without it) keeps
+  working: treat an absent `tasksPreviewMax` as `"none"` and an absent `chatPreviewMax` as the device's own choice.
+- Resolved on every request, never cached by the bundle (send the context header and refresh after a context switch).
+- Informative only (grey out the levels the person cannot pick): the preview endpoints of each module clamp to the
+  same maximum on the server.
+- A host answer that is missing a usable module, an unknown value or a provider failure is reported as `"none"` (fail
+  closed).
+
+JSON Schema: [`schemas/capabilities.v1.json`](schemas/capabilities.v1.json) (`notifications` optional).
 
 ## Changes in 2.5 (correct, void and history)
 
