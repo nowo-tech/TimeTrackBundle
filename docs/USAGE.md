@@ -1561,11 +1561,12 @@ purge); their only changes are personal-data erasure and anonymisation:
 
 | Path | Revisions of the person's own entries | Revisions the person made on others' entries |
 |---|---|---|
-| `erase($userId, TimeEntryErasure::Anonymise)` (default) | `note` / `description` values become `{"erased": true}`, `reason` NULL, the entry's `void_reason` NULL (the entry's own note and description are cleared too), actor cleared | actor cleared (`actor_ref` NULL, `actor_erased` true) |
-| `erase($userId, TimeEntryErasure::FreeText)` | the same texts erased as above (the entry keeps its owner), actor cleared | actor cleared |
-| Anonymisation of entries (`FormerPersonTimeEntries`, the user-deletion listener, retention of ownerless entries) | texts erased as above | — |
+| `erase($userId, TimeEntryErasure::Anonymise)` (default) | `note` / `description` values become `{"erased": true}`, `reason` NULL, the entry's `void_reason` NULL (the entry's own note and description are cleared too), actor cleared | actor cleared (`actor_ref` NULL, `actor_erased` true); since 2.5.1 `reason` NULL, and the `void_reason` of the entries they voided |
+| `erase($userId, TimeEntryErasure::FreeText)` | the same texts erased as above (the entry keeps its owner), actor cleared | actor cleared; since 2.5.1 `reason` and `void_reason` NULL |
+| Anonymisation of a person's entries (`FormerPersonTimeEntries::anonymiseUser()`, `anonymiseDeleted()` and `anonymisePerson()` with a deleted user's `user:<id>` reference) | texts erased as above | since 2.5.1 `reason` and `void_reason` NULL (the actor stays) |
+| Anonymisation of entries with no person known (retention of ownerless entries, `anonymiseUnidentified()`) | texts erased as above | — |
 
-`TimeTrackErasureResult` counts `revisionActorsErased` and `revisionTextsErased`. The art. 15 export (`entryRevisions`)
+`TimeTrackErasureResult` counts `revisionActorsErased`, `revisionTextsErased` and (since 2.5.1) `revisionReasonsErased`. The art. 15 export (`entryRevisions`)
 lists the history of the person's own entries, also changes others made (`ownEntry: true`), and the changes the person
 made to others' entries with their texts as lengths only (`ownEntry: false`).
 

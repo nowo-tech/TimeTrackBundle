@@ -42,6 +42,9 @@ use function in_array;
 use function is_scalar;
 use function max;
 use function sprintf;
+use function str_starts_with;
+use function strlen;
+use function substr;
 
 /**
  * Doctrine ORM store of the closed time entries (pages in the database, REQ-PERF-001).
@@ -958,11 +961,15 @@ final readonly class DoctrineOrmTimeEntryRepository implements FilteredImportedT
     {
         // Since 1.35.0 (audit YI L1): the owner is matched again in PHP, byte for byte; a case-insensitive collation of a
         // host's string user ids must never anonymise a look-alike's entries.
-        return $this->anonymiseWhere(
+        $changed = $this->anonymiseWhere(
             static fn (QueryBuilder $query): QueryBuilder => $query->andWhere('IDENTITY(e.user) = :owner')->setParameter('owner', $userId),
             $at,
             static fn (array $row): bool => is_scalar($row['ownerId']) && (string) $row['ownerId'] === $userId,
         );
+        // Since 2.5.1 (audit ZEL-v-I1): the reasons the person wrote on revisions of other people's entries go too.
+        RevisionTexts::eraseReasonsBy($this->entityManager, $userId);
+
+        return $changed;
     }
 
     /**
@@ -970,11 +977,17 @@ final readonly class DoctrineOrmTimeEntryRepository implements FilteredImportedT
      */
     public function anonymisePerson(string $personRef, DateTimeImmutable $at): int
     {
-        return $this->anonymiseWhere(
+        $changed = $this->anonymiseWhere(
             static fn (QueryBuilder $query): QueryBuilder => $query->andWhere('e.personRef = :ref')->andWhere('e.user IS NULL')->setParameter('ref', $personRef),
             $at,
             static fn (array $row): bool => $row['personRef'] === $personRef,
         );
+        // Since 2.5.1 (audit ZEL-v-I1): a deleted user's reference (`user:<id>`) names the person who made revisions.
+        if (str_starts_with($personRef, TimeEntry::USER_REF_PREFIX) && $personRef !== TimeEntry::USER_REF_PREFIX) {
+            RevisionTexts::eraseReasonsBy($this->entityManager, substr($personRef, strlen(TimeEntry::USER_REF_PREFIX)));
+        }
+
+        return $changed;
     }
 
     /**
