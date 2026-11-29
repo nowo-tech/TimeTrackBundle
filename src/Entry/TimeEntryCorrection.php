@@ -24,8 +24,10 @@ use function mb_strlen;
  * {@see EntryMetadataRules::MAX_ENCODED_BYTES} bytes (`metadata_too_large`).
  *
  * Since 1.40.1 (audit ZAN-2) a new start may be at most `$maxAgeDays` days old (null = `manual_entries.max_age_days`),
- * like a manual entry; the age is checked only when the start changes, so an old entry can still get a note or duration
- * fix. Your own correction window, if stricter, stays in your code.
+ * like a manual entry. Since 2.6.0 (audit ZER-TT-L1) the entry's current start must be within that age too whenever the
+ * times, the duration or the allocation change; a text-only fix (note, description, other metadata) of an old entry is
+ * never refused for its age. Precedence: this value, else a window an `edit` listener set for the client API, else
+ * `manual_entries.max_age_days`.
  *
  * Since 2.1.0 (Beacon spec 256) `$allocation` changes the subject and the activity type (tri-state: keep, set, clear;
  * null = keep).

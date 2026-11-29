@@ -40,7 +40,8 @@ interface TimeEntryRevisionTextsEraserInterface
     public function erase(array $entryIds): int;
 
     /**
-     * {@see self::erase()} for every entry this user owns; returns the number of revisions changed.
+     * {@see self::erase()} for every entry this user owns; returns the number of revisions changed. One transaction for
+     * the whole owner (every owned id read first): for bulk retention, call {@see self::erase()} in your own batches.
      *
      * @param string $ownerId The owner's user id (as `TimeTrackUserRef::$id`), compared byte for byte
      *

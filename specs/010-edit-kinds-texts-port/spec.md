@@ -36,8 +36,9 @@ others; (2) the revision-text erasure is internal, so a host with its own retent
    `setMaxAgeDays()` replaces `manual_entries.max_age_days` — looser or stricter.
 3. Otherwise `manual_entries.max_age_days` applies (unchanged default). A listener that only grants or denies keeps it.
 
-The age is checked against the new start only when the start changes (unchanged since 1.40.1); a host that also wants to
-refuse corrections of old entries denies the `correct` check from `getEntryView()`.
+The age bounds a new start and, since 2.6.0 (pre-tag audit ZER-TT-L1, affected 2.5.0–2.5.1), the entry's current start
+whenever the times, the duration or the allocation change; text-only fixes stay allowed. A listener's window out of
+range is clamped (ZER-TT-I3). The events carry the kind, not the channel (ZER-TT-I2).
 
 ### 2. `TimeEntryRevisionTextsEraserInterface` (public service)
 

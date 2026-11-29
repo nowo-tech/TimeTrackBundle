@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Nowo\TimeTrackBundle\Tests\Unit\Service;
 
 use DateTimeImmutable;
-use InvalidArgumentException;
 use Nowo\TimeTrackBundle\Access\TimeEntryEditGrant;
 use Nowo\TimeTrackBundle\Entity\TimeEntry;
 use Nowo\TimeTrackBundle\Enum\TimeEntryChangeKind;
@@ -20,6 +19,8 @@ use Nowo\TimeTrackBundle\Tests\Stub\TestUser;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\EventDispatcher\EventDispatcher;
+
+use const PHP_INT_MAX;
 
 /**
  * Since 2.6.0: the `edit` / `edit_billable` checks carry the change they guard, and a listener answering a correction may
@@ -120,26 +121,27 @@ final class TeamAccessGuardChangeKindTest extends TestCase
         self::assertSame([], $this->seen);
     }
 
-    public function testTheWindowIsBounded(): void
+    /** Audit ZER-TT-I3: a listener's out-of-range window is clamped, never an error from the access check. */
+    public function testTheWindowIsClamped(): void
     {
         $event = new TimeEntryAccessCheckEvent($this->owner, $this->entry(), 'edit', true, TimeEntryChangeKind::Correct);
         $event->setMaxAgeDays(3650);
         self::assertSame(3650, $event->getMaxAgeDays());
-        $ids = new TimeEntryIdAccessCheckEvent('7', 'e', '7', null, null, 'edit', true, TimeEntryChangeKind::Correct, 3650);
-        self::assertSame([3650, TimeEntryChangeKind::Correct], [$ids->getMaxAgeDays(), $ids->getChange()]);
+        $event->setMaxAgeDays(-1);
+        self::assertSame(0, $event->getMaxAgeDays());
+        $event->setMaxAgeDays(10_000);
+        self::assertSame(3650, $event->getMaxAgeDays());
 
-        try {
-            $event->setMaxAgeDays(-1);
-            self::fail('a negative window is refused');
-        } catch (InvalidArgumentException) {
-        }
-        try {
-            $ids->setMaxAgeDays(3651);
-            self::fail('a window above the cap is refused');
-        } catch (InvalidArgumentException) {
-        }
-        $this->expectException(InvalidArgumentException::class);
-        new TimeEntryIdAccessCheckEvent('7', 'e', '7', null, null, 'edit', true, TimeEntryChangeKind::Correct, 3651);
+        $ids = new TimeEntryIdAccessCheckEvent('7', 'e', '7', null, null, 'edit', true, TimeEntryChangeKind::Correct, 9999);
+        self::assertSame([3650, TimeEntryChangeKind::Correct], [$ids->getMaxAgeDays(), $ids->getChange()]);
+        $ids->setMaxAgeDays(-5);
+        self::assertSame(0, $ids->getMaxAgeDays());
+        self::assertNull((new TimeEntryIdAccessCheckEvent('7', 'e', '7', null, null, 'edit', true))->getMaxAgeDays());
+
+        $this->dispatcher->addListener(TimeTrackEvents::TIME_ENTRY_ACCESS_CHECK, static function (TimeEntryAccessCheckEvent $event): void {
+            $event->setMaxAgeDays(PHP_INT_MAX);
+        });
+        self::assertSame(3650, $this->guard()->editGrant($this->owner, $this->entry(), TimeEntryChangeKind::Correct)->maxAgeDays);
     }
 
     private function guard(): TeamAccessGuard

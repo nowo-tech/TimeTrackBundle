@@ -1043,7 +1043,8 @@ final class OwnEntryCorrector
   times change (a duration-only correction keeps the times). Refused: `invalid_range` (end not after start),
   `entry_too_long` (more than 24 h; since 1.40.1 only when the times change, so a forgotten timer's long entry still gets
   a note or duration fix), `entry_in_future` (a changed end beyond the 2-minute skew), `entry_too_old` (since 1.40.1: a
-  changed start older than `TimeEntryCorrection::$maxAgeDays`, default `manual_entries.max_age_days`; 0 to 3650),
+  changed start older than `TimeEntryCorrection::$maxAgeDays`, default `manual_entries.max_age_days`; 0 to 3650; since
+  2.6.0 also any change of the times, duration or allocation of an entry whose current start is older than that),
   `invalid_duration` (longer than the span), `overlap` (another live entry of the owner or the running timer; not for a
   service account). Your own stricter rules (a correction window, a reason) stay in your code, before the call; since
   2.6.0 the client API follows the window your `edit` listener sets ([The change an edit check guards](#the-change-an-edit-check-guards-26)).
@@ -1553,8 +1554,18 @@ public function onAccessCheck(TimeEntryAccessCheckEvent $event): void
   2. otherwise, on a path that asks the `edit` check with `Correct` (the client API), the window a listener set;
   3. otherwise `manual_entries.max_age_days`.
 
-  The age is checked only when the start changes (a note or duration fix of an old entry is never refused for its age);
-  deny the `Correct` check, as above, to refuse any correction of old entries.
+  The age bounds a new start, and since 2.6.0 (audit ZER-TT-L1) also the entry's current start whenever the times, the
+  duration or the allocation (subject, activity type) change: an entry older than the window keeps its time and
+  attribution. A text-only fix (note, description, other metadata) of an old entry is never refused for its age; deny the
+  `Correct` check, as above, to refuse those too.
+- **Kind, not channel.** The events carry the change kind, not the channel: a window you widen applies to every path
+  that asks the check (the client API for every token type, and your own pages using `editGrant()`). When the window
+  must differ per channel, read the request or the token from your own context in the listener.
+- **Out-of-range values** are clamped (below 0 → 0, above 3650 → 3650), so a listener's mistake never turns the access
+  check into an error. An ids-only listener cannot reset an inherited window to "none", only replace it with a number.
+- **Read before the lock.** The grant and the window are decided on the entry as read before the owner's lock and are
+  not asked again under it (as for every `edit` check); the version check, the period lock and the age are re-checked
+  under the lock. Base the window on settings, not on mutable entry state.
 - **Your own checks.** `TeamAccessGuard::isEditGranted($user, $entry, TimeEntryChangeKind::Void)` and
   `canEditEntry(…, $kind)` pass the kind on; `editGrant($user, $entry, TimeEntryChangeKind::Correct)` returns
   `Access\TimeEntryEditGrant` (`granted`, `maxAgeDays`): pass `maxAgeDays` to `TimeEntryCorrection::withMaxAgeDays()`
@@ -1580,11 +1591,13 @@ $this->revisionTexts->eraseActor($userId);                   // actor_ref NULL +
 - Each call is one unit of statements on the bundle's entity manager: a savepoint inside a transaction you opened on
   that connection, its own transaction otherwise. Batches of at most 500 ids; nothing is flushed; no entity manager —
   yours in particular — is cleared, reset or closed (rows of the bundle's manager the call changed are detached).
-- References are compared byte for byte (a case-folding collation never reaches a look-alike); an empty or inexact id
+- Entry ids and references are compared byte for byte (a case-folding collation never reaches a look-alike); an empty or inexact id
   (padding, invisible characters, over 128 characters) is `InvalidArgumentException`. Unknown entry ids are ignored.
 - Idempotent: a replay changes nothing more. A lock wait is `TransientStorageFailure` with nothing of the call committed.
 - The counts are revisions changed (void reasons are cleared but not counted). Call `eraseActor()` after
   `eraseReasonsBy()`: the latter matches by the actor reference the former clears.
+- `eraseOwnedBy()` runs as one transaction for the whole owner (every owned id in memory, then 500 entries at a time):
+  fine for one person's erasure; a bulk retention job should call `erase()` with its own batches instead.
 - `TimeTrackPersonalDataInterface::erase()` still does all of this for one user; use the port only for your own
   retention or anonymisation.
 

@@ -263,7 +263,7 @@ All keys but `version` are optional: `startedAt`, `endedAt` (RFC 3339; the durat
 | `409 read_only` | an imported entry |
 | `409 overlap` | the new span overlaps another counting entry or the running timer |
 | `409 period_locked` (+ `lockedThrough`) / `period_submitted` | the old or the new start is in a locked, approved or submitted period: a correction never re-opens an approval |
-| `422 invalid_range`, `entry_too_long`, `entry_in_future`, `entry_too_old`, `invalid_duration`, `metadata_too_large` | the new values (`entry_too_old`: a changed start older than the host's correction window, by default `manual_entries.max_age_days`; since 2.6.0 the host may set its own) |
+| `422 invalid_range`, `entry_too_long`, `entry_in_future`, `entry_too_old`, `invalid_duration`, `metadata_too_large` | the new values (`entry_too_old`: a changed start older than the host's correction window, by default `manual_entries.max_age_days`, or — since 2.6.0 — any change of the times, duration, subject or activity type of an entry that is itself older than that window; a note or description fix is never refused for its age; since 2.6.0 the host may set its own window) |
 | `409 unavailable` + `code: CONFLICT_001` + `Retry-After` | a lock wait: nothing was written, retry |
 | `429 rate_limited` + `Retry-After` | more than 120 `PATCH` calls per hour per token (billable and corrections share it) |
 

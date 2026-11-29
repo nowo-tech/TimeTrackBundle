@@ -150,6 +150,12 @@ From **2.5.x** (a minor: no schema change, no code change needed).
   erasure (reading `time_track_entry_revisions`, erasing note / description values, clearing reasons, actors, `voided_by`
   / `corrected_by`) with `Retention\TimeEntryRevisionTextsEraserInterface` (`erase()`, `eraseOwnedBy()`,
   `eraseReasonsBy()`, `eraseActor()`; [USAGE](USAGE.md#erasing-revision-texts-from-your-own-retention-26)).
+- **Behaviour change (audit ZER-TT-L1):** a correction that changes the times, the duration or the allocation of an
+  entry whose current start is older than the allowed age is now `entry_too_old` (2.5 checked only a new start). Text-only
+  fixes (note, description, other metadata) are unaffected. If your own code corrects older entries on purpose (e.g. an
+  administrator's tool), pass `TimeEntryCorrection::$maxAgeDays` explicitly.
+- The access-check events carry the change kind, not the channel: a window you widen applies to every client token
+  and every path asking the check. A window out of 0–3650 is clamped.
 - Code that builds `TimeEntryAccessCheckEvent` or `TimeEntryIdAccessCheckEvent` itself (tests) is unaffected: the new
   constructor arguments are optional and trailing.
 

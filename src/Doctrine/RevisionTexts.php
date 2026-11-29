@@ -12,8 +12,10 @@ use Nowo\TimeTrackBundle\Revision\EntryChangeSet;
 use SortDirection;
 
 use function array_chunk;
+use function array_fill_keys;
 use function count;
 use function is_array;
+use function is_scalar;
 
 /**
  * Since 2.5.0 (audit ZEL-TT-M2): erases the free text an entry's revisions copied — the `note` and `description`
@@ -39,15 +41,24 @@ final class RevisionTexts
         $changed    = 0;
         $unitOfWork = $entityManager->getUnitOfWork();
         foreach (array_chunk($entryIds, self::BATCH) as $chunk) {
-            /** @var list<array{id: string, changes: mixed, reason: string|null}> $rows */
+            // Since 2.6.0 (audit ZER-TT-I1): entry ids are compared again byte for byte (a folding collation never
+            // reaches a look-alike's rows).
+            $wanted = array_fill_keys($chunk, true);
+            /** @var list<array{id: string, entryId: string, changes: mixed, reason: string|null}> $rows */
             $rows = $entityManager->createQueryBuilder()
-                ->select('r.id AS id', 'r.changes AS changes', 'r.reason AS reason')
+                ->select('r.id AS id', 'IDENTITY(r.entry) AS entryId', 'r.changes AS changes', 'r.reason AS reason')
                 ->from(TimeEntryRevision::class, 'r')
                 ->where('IDENTITY(r.entry) IN (:ids)')
                 ->setParameter('ids', $chunk)
                 ->getQuery()
                 ->getArrayResult();
             foreach ($rows as $row) {
+                if (!self::isWanted($wanted, $row['entryId'])) {
+                    // Needs a case-insensitive collation (MySQL in CI).
+                    // @codeCoverageIgnoreStart
+                    continue;
+                    // @codeCoverageIgnoreEnd
+                }
                 /** @var array<string, array{from: mixed, to: mixed}> $changes */
                 $changes = is_array($row['changes']) ? $row['changes'] : [];
                 $erased  = EntryChangeSet::withoutTexts($changes);
@@ -66,16 +77,43 @@ final class RevisionTexts
                     $entityManager->detach($loaded);
                 }
             }
-            TimeTrackSavepoint::execute($entityManager->createQueryBuilder()
-                ->update(TimeEntry::class, 'e')
-                ->set('e.voidReason', 'NULL')
+            /** @var list<array{id: string}> $voided */
+            $voided = $entityManager->createQueryBuilder()
+                ->select('e.id AS id')
+                ->from(TimeEntry::class, 'e')
                 ->where('e.id IN (:ids)')
                 ->andWhere('e.voidReason IS NOT NULL')
                 ->setParameter('ids', $chunk)
-                ->getQuery(), $entityManager);
+                ->getQuery()
+                ->getArrayResult();
+            foreach ($voided as $row) {
+                if (!self::isWanted($wanted, $row['id'])) {
+                    // Needs a case-insensitive collation (MySQL in CI).
+                    // @codeCoverageIgnoreStart
+                    continue;
+                    // @codeCoverageIgnoreEnd
+                }
+                TimeTrackSavepoint::execute($entityManager->createQueryBuilder()
+                    ->update(TimeEntry::class, 'e')
+                    ->set('e.voidReason', 'NULL')
+                    ->where('e.id = :id')
+                    ->setParameter('id', $row['id'])
+                    ->getQuery(), $entityManager);
+            }
         }
 
         return $changed;
+    }
+
+    /**
+     * Whether the id read back is, byte for byte, one of those asked for (array keys compare strings exactly; only a
+     * canonical integer string becomes an integer key, on both sides alike).
+     *
+     * @param array<array-key, true> $wanted
+     */
+    private static function isWanted(array $wanted, mixed $id): bool
+    {
+        return is_scalar($id) && isset($wanted[(string) $id]);
     }
 
     /**

@@ -204,7 +204,8 @@ final readonly class TimeEntryOperations implements TimeEntryOperationsInterface
         $span         = $end->getTimestamp() - $start->getTimestamp();
         $this->assertTimes($end, $span, $timesChanged);
         // Audit ZAN-2: a new start no older than the allowed age (the correction's, else `manual_entries.max_age_days`).
-        if ($startChanged && $start->getTimestamp() < $this->clock->now()->getTimestamp() - ($correction->maxAgeDays ?? $this->maxAgeDays) * 86_400) {
+        $oldest = $this->clock->now()->getTimestamp() - ($correction->maxAgeDays ?? $this->maxAgeDays) * 86_400;
+        if ($startChanged && $start->getTimestamp() < $oldest) {
             throw new TimeEntryCorrectionException(TimeEntryCorrectionException::TOO_OLD);
         }
         $duration = $correction->durationSeconds ?? ($timesChanged ? $span : $current->getDurationSeconds());
@@ -222,6 +223,11 @@ final readonly class TimeEntryOperations implements TimeEntryOperationsInterface
         $subjectChanged  = $patch->changesSubjectOf($current->subject());
         $activityChanged = $patch->changesActivityTypeOf($current->getActivityTypeKey());
         $subject         = $patch->subjectAfter($current->subject());
+        // Since 2.6.0 (audit ZER-TT-L1; 2.5.0–2.5.1 checked only a new start): an entry older than the allowed age keeps
+        // its times, duration and allocation; only its texts (note, description, other metadata) may still be fixed.
+        if (($timesChanged || $duration !== $current->getDurationSeconds() || $subjectChanged || $activityChanged) && $oldStart->getTimestamp() < $oldest) {
+            throw new TimeEntryCorrectionException(TimeEntryCorrectionException::TOO_OLD);
+        }
         // Audit ZBQ-I5: with an effective `require_activity_type` a correction never clears the activity type.
         if ($activityChanged && $patch->activityTypeAfter($current->getActivityTypeKey()) === null && $this->manualEntries->allocationGuard()->requiresActivityType()) {
             throw new TimeAllocationException(TimeAllocationException::ACTIVITY_TYPE_REQUIRED);

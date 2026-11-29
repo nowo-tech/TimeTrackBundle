@@ -124,6 +124,15 @@ final class EntryWritesHardeningTest extends TestCase
         $this->refused(TimeEntryCorrectionException::TOO_OLD, fn (): TimeEntryCorrectionResult => $this->ops(maxAgeDays: 60)->correct('7', $entry->getId(), $this->version($entry), new TimeEntryCorrection(new DateTimeImmutable('2026-11-10 08:00 UTC'), maxAgeDays: 1)));
         self::assertTrue($this->ops(maxAgeDays: 60)->correct('7', $entry->getId(), $this->version($entry), $back)->changed, 'the configured age');
         self::assertTrue($this->ops()->correct('7', $entry->getId(), $this->version($entry), (new TimeEntryCorrection(metadata: [], maxAgeDays: 31))->withNote('old but fixable'))->changed, 'no start change: no age check');
+
+        // Since 2.6.0 (audit ZER-TT-L1): an entry older than the allowed age keeps its end and duration too; its texts
+        // stay fixable, and an explicit host age still wins.
+        $old = $this->entry('2026-09-01 09:00', '2026-09-01 10:00');
+        $this->refused(TimeEntryCorrectionException::TOO_OLD, fn (): TimeEntryCorrectionResult => $this->ops()->correct('7', $old->getId(), $this->version($old), new TimeEntryCorrection(endedAt: new DateTimeImmutable('2026-09-01 11:00 UTC'))));
+        $this->refused(TimeEntryCorrectionException::TOO_OLD, fn (): TimeEntryCorrectionResult => $this->ops()->correct('7', $old->getId(), $this->version($old), new TimeEntryCorrection(durationSeconds: 1800)));
+        self::assertSame(3600, $old->getDurationSeconds(), 'nothing written');
+        self::assertTrue($this->ops()->correct('7', $old->getId(), $this->version($old), (new TimeEntryCorrection())->withNote('typo')->withDescription('Spec review'))->changed, 'a text-only fix of an old entry');
+        self::assertTrue($this->ops()->correct('7', $old->getId(), $this->version($old), new TimeEntryCorrection(durationSeconds: 1800, maxAgeDays: 90))->changed, 'an explicit host age');
         self::assertSame(31, (new TimeEntryCorrection(maxAgeDays: 31))->withNote('x')->maxAgeDays);
 
         $this->expectException(InvalidArgumentException::class);

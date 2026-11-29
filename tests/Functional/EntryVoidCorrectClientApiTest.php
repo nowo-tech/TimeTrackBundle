@@ -336,6 +336,12 @@ final class EntryVoidCorrectClientApiTest extends FunctionalTestCase
         self::assertResponseStatusCodeSame(422);
         self::assertSame([['entity', 'correct'], ['ids', 'correct']], $seen);
 
+        // Audit ZER-TT-L1: an entry older than the window keeps its end too; a text-only fix stays allowed.
+        self::assertSame('entry_too_old', $this->api('PATCH', '/api/time-track/entries/' . $entry->getId(), ['version' => $this->versionOf($entry->getId()), 'endedAt' => $start->modify('+30 minutes')->format(DATE_ATOM)], $token)['error'] ?? null);
+        self::assertResponseStatusCodeSame(422);
+        $this->api('PATCH', '/api/time-track/entries/' . $entry->getId(), ['version' => $this->versionOf($entry->getId()), 'note' => 'typo fixed', 'description' => 'Spec review'], $token);
+        self::assertResponseIsSuccessful();
+
         // The host's window governs once a listener answers it (looser here)…
         $window = static function (TimeEntryAccessCheckEvent $event): void {
             if ($event->getChange() === TimeEntryChangeKind::Correct) {

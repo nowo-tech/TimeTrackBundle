@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Nowo\TimeTrackBundle\Event;
 
-use InvalidArgumentException;
 use Nowo\TimeTrackBundle\Dto\TimeEntryView;
 use Nowo\TimeTrackBundle\Entity\TimeEntry;
 use Nowo\TimeTrackBundle\Entry\EntryMetadataRules;
@@ -15,13 +14,18 @@ use Nowo\TimeTrackBundle\ValueObject\TimeTrackUserRef;
 use Symfony\Component\Security\Core\User\UserInterface;
 use Symfony\Contracts\EventDispatcher\Event;
 
+use function max;
+use function min;
+
 /**
  * Lets listeners grant or deny an action on a time entry (fine-grained ACL).
  *
  * Since 2.6.0 an `edit` / `edit_billable` check of the bundle's own write paths says which change it guards
  * ({@see self::getChange()}: correct, billable, void, unvoid; null = a generic edit check), and a listener answering a
  * correction may set the correction window ({@see self::setMaxAgeDays()}), which then replaces
- * `manual_entries.max_age_days` for that correction. A listener that ignores both behaves as before.
+ * `manual_entries.max_age_days` for that correction. A listener that ignores both behaves as before. The event carries
+ * the change kind, not the channel: a widened window applies to every path that asks the check (read the request or
+ * token from your own context when it must differ per channel).
  */
 final class TimeEntryAccessCheckEvent extends Event
 {
@@ -57,14 +61,14 @@ final class TimeEntryAccessCheckEvent extends Event
      * now (0 to {@see EntryMetadataRules::MAX_AGE_DAYS_CAP}); it replaces `manual_entries.max_age_days` for this
      * correction (the last value set wins; the ids-only check starts from it). Ignored for other changes. A start that
      * does not change is never checked against an age.
-     *
-     * @throws InvalidArgumentException When the value is negative or above the cap
+     * A value out of range is clamped (below 0 → 0, above the cap → the cap), so a listener's mistake never turns the
+     * access check into an error.
      */
     public function setMaxAgeDays(int $days): void
     {
-        EntryMetadataRules::assertMaxAgeDays($days, 'a correction');
+        // Audit ZER-TT-I3: clamped, never an exception from the access check (a 500 on the route).
         // @igor-ignore - Request-scoped Event DTO; not a shared worker service.
-        $this->maxAgeDays = $days;
+        $this->maxAgeDays = $this->clamped($days);
     }
 
     /**
@@ -148,5 +152,13 @@ final class TimeEntryAccessCheckEvent extends Event
     public function getTaskId(): ?string
     {
         return $this->entry->taskIdOrNull();
+    }
+
+    /**
+     * The window bounded to 0 – {@see EntryMetadataRules::MAX_AGE_DAYS_CAP} days.
+     */
+    private function clamped(int $days): int
+    {
+        return max(0, min(EntryMetadataRules::MAX_AGE_DAYS_CAP, $days));
     }
 }

@@ -12,11 +12,13 @@ use Nowo\TimeTrackBundle\Entry\TimeEntryCorrection;
 use Nowo\TimeTrackBundle\Entry\TimeEntryOperations;
 use Nowo\TimeTrackBundle\Enum\TimeEntrySource;
 use Nowo\TimeTrackBundle\Exception\TimeAllocationException;
+use Nowo\TimeTrackBundle\Exception\TimeEntryCorrectionException;
 use Nowo\TimeTrackBundle\Query\TimeEntryRecord;
 use Nowo\TimeTrackBundle\Security\TaskProviderTaskAccessChecker;
 use Nowo\TimeTrackBundle\Service\ManualEntryService;
 use Nowo\TimeTrackBundle\Service\TimerService;
 use Nowo\TimeTrackBundle\Subject\TimeAllocationPatch;
+use Nowo\TimeTrackBundle\Subject\TimeSubjectRef;
 use Nowo\TimeTrackBundle\Tests\Stub\TestUser;
 use Nowo\TimeTrackBundle\Tests\Support\AllocationFixtures;
 use Nowo\TimeTrackBundle\Tests\Support\CorrectableInMemoryTimeEntryRepository;
@@ -92,12 +94,43 @@ final class TimeEntryOperationsActivityTypeTest extends TestCase
         }
     }
 
-    private function operations(bool $requireActivityType, bool $provider): TimeEntryOperations
+    /**
+     * Since 2.6.0 (audit ZER-TT-L1): the allocation of an entry older than the allowed age stays as it is (subject or
+     * activity type), unless the host gives an explicit age; a text-only fix stays allowed.
+     */
+    public function testTheAllocationOfAnOldEntryIsRefused(): void
     {
-        $tasks  = new StubTaskProvider();
-        $guard  = AllocationFixtures::guard([new CustomerTestSubjectProvider()], $provider ? new FixedActivityTypeProvider() : null, requireActivityType: $requireActivityType, allowWithoutTask: true);
-        $timers = new TimerService($tasks, $this->timers, $this->entries, new EventDispatcher(), $this->clock, scopeProvider: new FixedScopeProvider(['7' => ['org-a']]), allowWithoutTask: true, allocationGuard: $guard);
-        $manual = new ManualEntryService($timers, $this->entries, $this->timers, new TaskProviderTaskAccessChecker($tasks), clock: $this->clock);
+        $entry = $this->entry('dev');
+        $this->clock->modify('+100 days');
+        $ops = $this->operations(requireActivityType: false, provider: true, loggable: ['c-1']);
+
+        foreach ([TimeAllocationPatch::keep()->withActivityType('support'), TimeAllocationPatch::keep()->withSubject(new TimeSubjectRef('customer', 'c-1'))] as $patch) {
+            try {
+                $ops->correct('7', $entry->getId(), TimeEntryRecord::fromEntry($entry)->version(), TimeEntryCorrection::allocation($patch));
+                self::fail('expected entry_too_old');
+            } catch (TimeEntryCorrectionException $exception) {
+                self::assertSame(TimeEntryCorrectionException::TOO_OLD, $exception->errorCode);
+            }
+        }
+        self::assertSame(['dev', null], [$entry->getActivityTypeKey(), $entry->subject()], 'nothing written');
+
+        $note = $ops->correct('7', $entry->getId(), TimeEntryRecord::fromEntry($entry)->version(), (new TimeEntryCorrection())->withNote('old but fixable')->withDescription('still fixable'));
+        self::assertSame(['metadata', 'description'], $note->changedFields);
+        $explicit = $ops->correct('7', $entry->getId(), $note->after->version(), new TimeEntryCorrection(maxAgeDays: 200, allocation: TimeAllocationPatch::keep()->withActivityType('support')));
+        self::assertSame(['activity_type_key'], $explicit->changedFields, 'an explicit host age wins');
+    }
+
+    /**
+     * @param list<string> $loggable Customer ids the owner may log on
+     */
+    private function operations(bool $requireActivityType, bool $provider, array $loggable = []): TimeEntryOperations
+    {
+        $tasks               = new StubTaskProvider();
+        $customers           = new CustomerTestSubjectProvider();
+        $customers->loggable = $loggable;
+        $guard               = AllocationFixtures::guard([$customers], $provider ? new FixedActivityTypeProvider() : null, requireActivityType: $requireActivityType, allowWithoutTask: true);
+        $timers              = new TimerService($tasks, $this->timers, $this->entries, new EventDispatcher(), $this->clock, scopeProvider: new FixedScopeProvider(['7' => ['org-a']]), allowWithoutTask: true, allocationGuard: $guard);
+        $manual              = new ManualEntryService($timers, $this->entries, $this->timers, new TaskProviderTaskAccessChecker($tasks), clock: $this->clock);
 
         return new TimeEntryOperations($this->entries, $this->timers, $manual, $this->createStub(EntityManagerInterface::class), TestUser::class, clock: $this->clock);
     }

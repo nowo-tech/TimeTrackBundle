@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace Nowo\TimeTrackBundle\Event;
 
-use InvalidArgumentException;
 use Nowo\TimeTrackBundle\Entry\EntryMetadataRules;
 use Nowo\TimeTrackBundle\Enum\TimeEntryChangeKind;
 use Nowo\TimeTrackBundle\Service\TeamAccessGuard;
 use Symfony\Contracts\EventDispatcher\Event;
+
+use function max;
+use function min;
 
 /**
  * Since 1.37.0 (DDD-host checklist B8, REQ-ARCH-001 rule 3): the ids-only twin of {@see TimeEntryAccessCheckEvent}.
@@ -21,7 +23,8 @@ use Symfony\Contracts\EventDispatcher\Event;
  * entry in a locked or submitted period stays refused (the period lock is checked last).
  *
  * Since 2.6.0 it carries the change an `edit` / `edit_billable` check guards ({@see self::getChange()}) and the
- * correction window ({@see self::setMaxAgeDays()}), starting from what the entity-based event's listeners set.
+ * correction window ({@see self::setMaxAgeDays()}), starting from what the entity-based event's listeners set. It
+ * carries the change kind, not the channel: a widened window applies to every path that asks the check.
  */
 final class TimeEntryIdAccessCheckEvent extends Event
 {
@@ -34,9 +37,7 @@ final class TimeEntryIdAccessCheckEvent extends Event
      * @param string $action `view`, `edit`, `edit_billable` or `delete_imported`
      * @param bool $granted the decision so far
      * @param TimeEntryChangeKind|null $change Since 2.6.0: the change an `edit` / `edit_billable` check guards (null = generic)
-     * @param int|null $maxAgeDays Since 2.6.0: the correction window set so far (null = none)
-     *
-     * @throws InvalidArgumentException When `$maxAgeDays` is negative or above the cap
+     * @param int|null $maxAgeDays Since 2.6.0: the correction window set so far (null = none; clamped like {@see self::setMaxAgeDays()})
      */
     public function __construct(
         private readonly string $userId,
@@ -49,7 +50,8 @@ final class TimeEntryIdAccessCheckEvent extends Event
         private readonly ?TimeEntryChangeKind $change = null,
         private ?int $maxAgeDays = null,
     ) {
-        EntryMetadataRules::assertMaxAgeDays($maxAgeDays, 'a correction');
+        // @igor-ignore - Request-scoped Event DTO; not a shared worker service.
+        $this->maxAgeDays = $maxAgeDays === null ? null : $this->clamped($maxAgeDays);
     }
 
     /**
@@ -64,14 +66,14 @@ final class TimeEntryIdAccessCheckEvent extends Event
     /**
      * Since 2.6.0: for a correction, the oldest new start allowed in days (0 to {@see EntryMetadataRules::MAX_AGE_DAYS_CAP});
      * it replaces `manual_entries.max_age_days` for this correction (the last value set wins). Ignored for other changes.
-     *
-     * @throws InvalidArgumentException When the value is negative or above the cap
+     * A value out of range is clamped (below 0 → 0, above the cap → the cap), so a listener's mistake never turns the
+     * access check into an error.
      */
     public function setMaxAgeDays(int $days): void
     {
-        EntryMetadataRules::assertMaxAgeDays($days, 'a correction');
+        // Audit ZER-TT-I3: clamped, never an exception from the access check (a 500 on the route).
         // @igor-ignore - Request-scoped Event DTO; not a shared worker service.
-        $this->maxAgeDays = $days;
+        $this->maxAgeDays = $this->clamped($days);
     }
 
     /**
@@ -154,5 +156,13 @@ final class TimeEntryIdAccessCheckEvent extends Event
     {
         // @igor-ignore - Request-scoped Event DTO; not a shared worker service.
         $this->granted = false;
+    }
+
+    /**
+     * The window bounded to 0 – {@see EntryMetadataRules::MAX_AGE_DAYS_CAP} days.
+     */
+    private function clamped(int $days): int
+    {
+        return max(0, min(EntryMetadataRules::MAX_AGE_DAYS_CAP, $days));
     }
 }

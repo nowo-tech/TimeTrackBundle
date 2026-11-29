@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [[Unreleased]](#unreleased)
   - [Added (2.6.0)](#added-260)
   - [Changed (2.6.0)](#changed-260)
+  - [Security (2.6.0)](#security-260)
 - [[2.5.1] - 2026-11-29](#251---2026-11-29)
   - [Added (2.5.1)](#added-251)
   - [Security (2.5.1)](#security-251)
@@ -313,6 +314,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The personal-data erasure clears revision actors through the same code as the new port (by keyset in batches of 500;
   revisions the bundle's manager had loaded are now detached too). Same result.
+- A listener's correction window out of range is clamped to 0–3650 days (audit ZER-TT-I3), never an error from the
+  access check. `RevisionTexts::erase()` (and so the port's `erase()`) re-compares entry ids byte for byte (ZER-TT-I1).
+
+### Security (2.6.0)
+
+- **ZER-TT-L1 (Low, affected 2.5.0–2.5.1):** the correction age window bounded only a new *start*, so a correction
+  (an `entries:write` client token, or host code without an explicit age) could move the end, change the duration, or
+  re-allocate the subject / activity type of an own entry of any age, as long as its period was not locked. Now the
+  entry's current start must be within the window too whenever the times, the duration or the allocation change; a
+  text-only fix (note, description, other metadata) stays allowed. Same precedence: an explicit
+  `TimeEntryCorrection::$maxAgeDays` > a listener's window on the `correct` check > `manual_entries.max_age_days`. Every
+  such correction was already marked, kept in the revision history and refused in locked periods.
 
 ## [2.5.1] - 2026-11-29
 
