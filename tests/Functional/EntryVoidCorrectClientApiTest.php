@@ -396,7 +396,7 @@ final class EntryVoidCorrectClientApiTest extends FunctionalTestCase
         self::assertSame([2, 0, 0], [(int) $conn->fetchOne('SELECT COUNT(*) FROM time_track_entry_revisions'), (int) $conn->fetchOne('SELECT COUNT(*) FROM time_track_entry_revisions WHERE actor_ref IS NOT NULL OR reason IS NOT NULL'), (int) $conn->fetchOne('SELECT COUNT(*) FROM time_track_entries WHERE voided_by IS NOT NULL OR void_reason IS NOT NULL')]);
         self::assertNotNull($conn->fetchOne('SELECT voided_at FROM time_track_entries'), 'the entry stays voided');
         $changes = json_decode((string) $conn->fetchOne('SELECT changes FROM time_track_entry_revisions WHERE seq = 1'), true);
-        self::assertSame(['from' => null, 'to' => ['erased' => true]], $changes['note'] ?? null);
+        self::assertEquals(['from' => null, 'to' => ['erased' => true]], $changes['note'] ?? null, 'MySQL may reorder the JSON keys');
         self::assertStringNotContainsString('Dr. Example', (string) json_encode($conn->fetchAllAssociative('SELECT * FROM time_track_entry_revisions')));
     }
 
