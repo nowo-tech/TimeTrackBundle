@@ -128,6 +128,7 @@ class MeetingsApiTest extends FunctionalTestCase
 
     public function testUnknownParametersAndRateLimit(): void
     {
+        $this->freezeRateLimitClock();
         $token = $this->token();
         $this->api('GET', self::URI . '?user=2', null, $token);
         self::assertResponseStatusCodeSame(400);

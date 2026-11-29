@@ -32,6 +32,7 @@ final class EntryRevisionCorrelationTest extends FunctionalTestCase
 
     public function testTheCorrelationIdOfTheRequestIsKeptAndCorrectionsShareThePatchBudget(): void
     {
+        $this->freezeRateLimitClock();
         $provider = self::getContainer()->get(StubCorrelationIdProvider::class);
         self::assertInstanceOf(StubCorrelationIdProvider::class, $provider);
         $provider->current = 'trace-0af7651916cd43dd';

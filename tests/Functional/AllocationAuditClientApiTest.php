@@ -183,6 +183,7 @@ final class AllocationAuditClientApiTest extends FunctionalTestCase
      */
     public function testActivityTypesAreRateLimitedPerToken(): void
     {
+        $this->freezeRateLimitClock();
         $token = $this->token(ClientScope::TasksRead);
         for ($i = 0; $i < 2; ++$i) {
             $this->api('GET', '/api/time-track/activity-types', null, $token);

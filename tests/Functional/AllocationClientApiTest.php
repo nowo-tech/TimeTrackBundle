@@ -285,6 +285,7 @@ final class AllocationClientApiTest extends FunctionalTestCase
 
     public function testSubjectSearchIsBoundedAndRateLimited(): void
     {
+        $this->freezeRateLimitClock();
         $token = $this->token(ClientScope::TasksRead);
         $c1    = new TimeSubjectRef('customer', 'c-1');
 

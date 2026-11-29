@@ -244,6 +244,7 @@ class CalendarClientApiTest extends FunctionalTestCase
 
     public function testAGroupCanBeDismissedAndRefreshIsRateLimited(): void
     {
+        $this->freezeRateLimitClock();
         $connection = $this->connect();
         $this->suggestion($connection, 'task-1', $this->day(2, 8), 900, 'rule:abc:W');
         $this->suggestion($connection, 'task-1', $this->day(1, 8), 900, 'rule:abc:W');
@@ -290,6 +291,7 @@ class CalendarClientApiTest extends FunctionalTestCase
 
     public function testPostEntries(): void
     {
+        $this->freezeRateLimitClock();
         $token = $this->token(ClientScope::EntriesWrite);
         $start = $this->day(4, 9);
         $body  = ['taskId' => 'task-1', 'startedAt' => $start->format(DATE_ATOM), 'endedAt' => $start->modify('+90 minutes')->format('Y-m-d\TH:i:s.uP'), 'source' => 'manual', 'note' => "  Fixed\u{202E} it  "];

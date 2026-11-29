@@ -6,12 +6,14 @@ namespace Nowo\TimeTrackBundle\Tests\Functional;
 
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
+use Nowo\TimeTrackBundle\Client\ClientApiRateLimiter;
 use Nowo\TimeTrackBundle\Doctrine\TimeTrackEntityManager;
 use Nowo\TimeTrackBundle\Tests\Fixtures\FunctionalEntity\AppUser;
 use Nowo\TimeTrackBundle\Tests\Support\FunctionalKernel;
 use Psr\Cache\CacheItemPoolInterface;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
+use Symfony\Component\Clock\MockClock;
 use Symfony\Component\HttpKernel\KernelInterface;
 
 use function json_decode;
@@ -66,6 +68,18 @@ abstract class FunctionalTestCase extends WebTestCase
         $tool->createSchema($em->getMetadataFactory()->getAllMetadata());
 
         $this->user = $this->createUser('person@example.com');
+    }
+
+    /**
+     * Since 2.5.2: runs the client API rate limiter on a frozen clock one second into a window. The limiter counts in
+     * fixed windows aligned to the epoch (60 s, 600 s, 3600 s), so on the real clock a slow run that crosses a window edge
+     * between two calls starts a fresh counter and misses its 429 (a flaky test). Call it before the first request.
+     */
+    protected function freezeRateLimitClock(string $at = '2026-11-02 10:00:01 UTC'): void
+    {
+        /** @var CacheItemPoolInterface $pool */
+        $pool = static::getContainer()->get('cache.time_track_test');
+        static::getContainer()->set(ClientApiRateLimiter::class, new ClientApiRateLimiter($pool, new MockClock($at)));
     }
 
     protected function entityManager(): EntityManagerInterface
