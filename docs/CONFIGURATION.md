@@ -545,9 +545,7 @@ nowo_time_track:
   (`/api/time-track/calendar/connections/{id}`, DELETE), `suggestions`, `suggestions_accept`, `suggestions_dismiss`,
   `suggestions_resolve_keys`, `entries_create` (`POST /api/time-track/entries`); they answer 404 while their feature is
   off. Since 1.21 also `entries_update` (`PATCH /api/time-track/entries/{id}`, name
-  `nowo_time_track_api_entries_update`: the `billable` flag of an own entry; always on with the client API), and since
-  2.5.0 `entries_delete` (`DELETE /api/time-track/entries/{id}`, name `nowo_time_track_api_entries_delete`: delete an own
-  entry; always on with the client API, not tied to `manual_entries.enabled`).
+  `nowo_time_track_api_entries_update`: the `billable` flag of an own entry; always on with the client API).
 
 ## Meetings API (1.14)
 

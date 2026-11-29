@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Nowo\TimeTrackBundle\Tests\Functional;
 
-use Nowo\TimeTrackBundle\Enum\ClientScope;
 use Nowo\TimeTrackBundle\Event\MonitoringSpanDiscardedEvent;
 use Nowo\TimeTrackBundle\Event\TimeTrackEvents;
 use Nowo\TimeTrackBundle\Monitoring\ActivityItem;
@@ -271,16 +270,6 @@ class MonitoringAuditPmTest extends MonitoringTestCase
         $this->api('POST', '/api/time-track/timer/start', ['taskId' => 'task-1', 'clientType' => 'desktop', 'startedAt' => gmdate('Y-m-d\\TH:i:s\\Z', $this->now() - 3600)], $token);
         $this->api('POST', '/api/time-track/timer/discard-idle', ['from' => gmdate('Y-m-d\\TH:i:s\\Z', $this->now() - 1800), 'to' => gmdate('Y-m-d\\TH:i:s\\Z', $this->now() - 600), 'action' => 'split'], $token);
         self::assertSame(['backdated_stop', 'idle_split'], array_map(static fn (MonitoringSpanDiscardedEvent $event): string => $event->reason, $events->list), 'a split never reports [from, now): the timer continues');
-    }
-
-    /** Since 2.5.0 (UXA-20): a deleted entry gives up its whole span [startedAt, endedAt). */
-    public function testADeletedEntryEmitsItsSpan(): void
-    {
-        $events = $this->spanEvents();
-        $id     = $this->recordedEntry($this->at('-3600 seconds'), $this->at('-3540 seconds'));
-        $this->api('DELETE', '/api/time-track/entries/' . $id, null, $this->token(null, ClientScope::EntriesWrite));
-        self::assertResponseStatusCodeSame(204);
-        self::assertSame([['entry_deleted', (string) $this->user->getId(), $this->now() - 3600, $this->now() - 3540]], array_map(static fn (MonitoringSpanDiscardedEvent $event): array => [$event->reason, $event->user->id, $event->from->getTimestamp(), $event->to->getTimestamp()], $events->list));
     }
 
     /** Delta D1-L2 / P12: a host listener that throws never turns a committed discard into a 500. */

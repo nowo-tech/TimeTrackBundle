@@ -110,7 +110,4 @@ final class TimeTrackEvents
 
     /** Since 2.1.0: {@see TimeEntryUnallocatedEvent} — a system stop stored an entry with neither task nor subject while `entries.require_allocation` is on. */
     public const TIME_ENTRY_UNALLOCATED = 'nowo_time_track.time_entry.unallocated';
-
-    /** Since 2.5.0: {@see TimeEntryDeletedEvent} — a live entry was deleted (client API `DELETE entries/{id}` or host code; audit record, ids only). */
-    public const TIME_ENTRY_DELETED = 'nowo_time_track.time_entry.deleted';
 }

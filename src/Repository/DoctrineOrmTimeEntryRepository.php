@@ -45,7 +45,7 @@ use function sprintf;
 /**
  * Doctrine ORM store of the closed time entries (pages in the database, REQ-PERF-001).
  */
-final readonly class DoctrineOrmTimeEntryRepository implements FilteredImportedTimeEntryRepositoryInterface, LatestTimeEntryRepositoryInterface, ScopeBackfillRepositoryInterface, EntryOwnersRepositoryInterface, TaskEffortRepositoryInterface, LockingOverlappingTimeEntryRepositoryInterface, UserSerialisedTimeEntryRepositoryInterface, FormerPersonTimeEntryRepositoryInterface, ImportedTimeEntryOwnerRepositoryInterface, TaskTimeMoveRepositoryInterface, DeletableTimeEntryRepositoryInterface, OriginFilteredTimeEntryRepositoryInterface, TasklessScopedTimeEntryRepositoryInterface
+final readonly class DoctrineOrmTimeEntryRepository implements FilteredImportedTimeEntryRepositoryInterface, LatestTimeEntryRepositoryInterface, ScopeBackfillRepositoryInterface, EntryOwnersRepositoryInterface, TaskEffortRepositoryInterface, LockingOverlappingTimeEntryRepositoryInterface, UserSerialisedTimeEntryRepositoryInterface, FormerPersonTimeEntryRepositoryInterface, ImportedTimeEntryOwnerRepositoryInterface, TaskTimeMoveRepositoryInterface, LockingFindableTimeEntryRepositoryInterface, OriginFilteredTimeEntryRepositoryInterface, TasklessScopedTimeEntryRepositoryInterface
 {
     /** Since 1.12: task ids bound in one `IN (...)` of a task-scope removal (below every driver's parameter limit). */
     public const TASK_IDS_PER_QUERY = 1000;
@@ -109,23 +109,6 @@ final readonly class DoctrineOrmTimeEntryRepository implements FilteredImportedT
         $this->entityManager->refresh($entry, LockMode::PESSIMISTIC_WRITE);
 
         return $entry;
-    }
-
-    /**
-     * Since 2.5.0: deletes one live entry by id (a bulk DQL statement in a savepoint of the caller's unit, like the
-     * imported removals), then detaches the entity the manager may hold. Imported rows are never matched.
-     */
-    public function deleteLive(string $id): bool
-    {
-        $deleted = TimeTrackSavepoint::execute($this->entityManager->createQueryBuilder()
-            ->delete(TimeEntry::class, 'e')
-            ->where('e.id = :id')
-            ->andWhere('e.externalSource IS NULL')
-            ->setParameter('id', $id)
-            ->getQuery(), $this->entityManager);
-        $this->detachRemoved([$id]);
-
-        return (int) $deleted > 0;
     }
 
     /**

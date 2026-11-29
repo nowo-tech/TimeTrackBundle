@@ -167,7 +167,6 @@ use Nowo\TimeTrackBundle\Service\DeviceAuthorizationService;
 use Nowo\TimeTrackBundle\Service\ManualEntryService;
 use Nowo\TimeTrackBundle\Service\TeamAccessGuard;
 use Nowo\TimeTrackBundle\Service\TimeEntryBillableService;
-use Nowo\TimeTrackBundle\Service\TimeEntryDeletionService;
 use Nowo\TimeTrackBundle\Service\TimerService;
 use Nowo\TimeTrackBundle\Subject\ActivityTypeCatalog;
 use Nowo\TimeTrackBundle\Subject\AllocationGuard;
@@ -580,8 +579,6 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
                 ->setArguments(['$eventDispatcher' => new Reference('event_dispatcher'), '$clock' => $clockRef, '$logger' => $loggerRef])
                 ->addTag('kernel.event_listener', ['event' => TimeTrackEvents::IDLE_RESOLVED, 'method' => 'onIdleResolved'])
                 ->addTag('kernel.event_listener', ['event' => TimeTrackEvents::TIMER_STOP, 'method' => 'onTimerStop'])
-                // Since 2.5.0: a deleted entry gives up its span too.
-                ->addTag('kernel.event_listener', ['event' => TimeTrackEvents::TIME_ENTRY_DELETED, 'method' => 'onTimeEntryDeleted'])
                 ->addTag('monolog.logger', ['channel' => 'time_track']));
         }
         $container->setDefinition(MonitoringContext::class, (new Definition(MonitoringContext::class))
@@ -645,8 +642,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
     /**
      * Since 1.21 (Beacon D-20261111-12): the {@see TimeEntryBillableDefaultProviderInterface} port (default
      * {@see NullTimeEntryBillableDefaultProvider}; hosts override the alias), injected into the services that store new
-     * live entries, and the audited {@see TimeEntryBillableService} (public, for host controllers). Since 2.5.0 also the
-     * audited {@see TimeEntryDeletionService} (public).
+     * live entries, and the audited {@see TimeEntryBillableService} (public, for host controllers).
      */
     private function registerBillable(ContainerBuilder $container): void
     {
@@ -681,19 +677,6 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
                 '$clock'           => new Reference(ClockInterface::class, ContainerInterface::NULL_ON_INVALID_REFERENCE),
                 '$logger'          => new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE),
                 '$entryAccess'     => new Reference(TimeEntryAccessInterface::class),
-            ])
-            ->addTag('monolog.logger', ['channel' => 'time_track']));
-        // Since 2.5.0 (UXA-20): the audited deletion of a live entry (`DELETE entries/{id}`; public, for host controllers).
-        $container->setDefinition(TimeEntryDeletionService::class, (new Definition(TimeEntryDeletionService::class))
-            ->setPublic(true)
-            ->setArguments([
-                '$entries'         => new Reference(TimeEntryRepositoryInterface::class),
-                '$timers'          => new Reference(ActiveTimerRepositoryInterface::class),
-                '$accessGuard'     => new Reference(TeamAccessGuard::class),
-                '$periodLockGuard' => new Reference(PeriodLockGuard::class, ContainerInterface::NULL_ON_INVALID_REFERENCE),
-                '$eventDispatcher' => new Reference('event_dispatcher', ContainerInterface::NULL_ON_INVALID_REFERENCE),
-                '$clock'           => new Reference(ClockInterface::class, ContainerInterface::NULL_ON_INVALID_REFERENCE),
-                '$logger'          => new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE),
             ])
             ->addTag('monolog.logger', ['channel' => 'time_track']));
     }

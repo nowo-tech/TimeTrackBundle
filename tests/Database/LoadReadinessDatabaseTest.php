@@ -65,8 +65,6 @@ use const PHP_BINARY;
  * - 1.40.0: two processes correcting one entry by id with the version they read never lose an update (every lost race
  *   is `conflict`); a correction behind the owner's lock fails with nothing committed and the retry corrects; two
  *   processes revoking the same sessions through `revokeSession()` revoke each once.
- * - 2.5.0: a `DELETE entries/{id}` behind the owner's lock answers 409 + `CONFLICT_001` with nothing deleted; the retry
- *   deletes.
  */
 final class LoadReadinessDatabaseTest extends FunctionalTestCase
 {
@@ -118,45 +116,6 @@ final class LoadReadinessDatabaseTest extends FunctionalTestCase
 
         $this->api('POST', '/api/time-track/entries', $payload, $token, ['HTTP_IDEMPOTENCY_KEY' => 'lock-1']);
         self::assertResponseStatusCodeSame(201, 'the retry succeeds');
-    }
-
-    /**
-     * 2.5.0 (UXA-20, REQ-RUNTIME-003 rule 6): `DELETE entries/{id}` waiting on the owner's lock answers 409 +
-     * `CONFLICT_001` + Retry-After with nothing deleted, the connection back at its entry level and the application's
-     * user still managed (the entity manager is never cleared, reset or closed); the retry deletes.
-     */
-    public function testADeleteBehindTheOwnersLockAnswers409AndTheRetryDeletes(): void
-    {
-        $auth = self::getContainer()->get(ClientAuthService::class);
-        self::assertInstanceOf(ClientAuthService::class, $auth);
-        $token = (string) $auth->issueToken($this->user, ClientType::Desktop, null, [ClientScope::EntriesWrite])['token'];
-        $start = (new DateTimeImmutable('today -2 days'))->setTime(9, 0);
-        $entry = new TimeEntry($this->user, 'task-1', 'Task', null, $start, $start->modify('+40 seconds'), 40, TimeEntrySource::Desktop);
-        $this->entityManager()->persist($entry);
-        $this->entityManager()->flush();
-        $this->shortLockWait($this->entityManager()->getConnection());
-
-        $blocker = $this->otherConnection();
-        $blocker->beginTransaction();
-        $blocker->executeQuery('SELECT id FROM app_user WHERE id = ? FOR UPDATE', [$this->user->getId()]);
-        try {
-            $body = $this->api('DELETE', '/api/time-track/entries/' . $entry->getId(), null, $token);
-        } finally {
-            $blocker->rollBack(); // @phpstan-ignore frankenphp.worker.noRollbackAfterNestedBegin (the test plays another request's transaction)
-            $blocker->close();
-        }
-
-        self::assertResponseStatusCodeSame(409);
-        self::assertResponseHeaderSame('Retry-After', '1');
-        self::assertSame(['unavailable', 'CONFLICT_001'], [$body['error'] ?? null, $body['code'] ?? null]);
-        self::assertFalse($this->entityManager()->getConnection()->isTransactionActive(), 'the connection is back at its entry level');
-        self::assertTrue($this->entityManager()->isOpen());
-        self::assertTrue($this->entityManager()->contains($this->user), 'the application\'s user stays managed');
-        self::assertSame(1, (int) $this->entityManager()->getConnection()->fetchOne('SELECT COUNT(*) FROM time_track_entries'), 'nothing deleted');
-
-        $this->api('DELETE', '/api/time-track/entries/' . $entry->getId(), null, $token);
-        self::assertResponseStatusCodeSame(204, 'the retry deletes');
-        self::assertSame(0, (int) $this->entityManager()->getConnection()->fetchOne('SELECT COUNT(*) FROM time_track_entries'));
     }
 
     /**

@@ -24,18 +24,15 @@ use Nowo\TimeTrackBundle\Entity\TimeEntry;
 use Nowo\TimeTrackBundle\Enum\ClientApiAuditAction;
 use Nowo\TimeTrackBundle\Enum\ClientScope;
 use Nowo\TimeTrackBundle\Enum\TimeEntrySource;
-use Nowo\TimeTrackBundle\Event\TimeEntryDeletedEvent;
 use Nowo\TimeTrackBundle\Exception\BillableChangeRefusedException;
 use Nowo\TimeTrackBundle\Exception\IdempotentReplayException;
 use Nowo\TimeTrackBundle\Exception\ManualEntryException;
 use Nowo\TimeTrackBundle\Exception\PeriodLockedException;
 use Nowo\TimeTrackBundle\Exception\PeriodWriteRefusedException;
 use Nowo\TimeTrackBundle\Exception\TimeAllocationException;
-use Nowo\TimeTrackBundle\Exception\TimeEntryDeletionRefusedException;
 use Nowo\TimeTrackBundle\Routing\TimeTrackRouteLoader;
 use Nowo\TimeTrackBundle\Service\ManualEntryService;
 use Nowo\TimeTrackBundle\Service\TimeEntryBillableService;
-use Nowo\TimeTrackBundle\Service\TimeEntryDeletionService;
 use Nowo\TimeTrackBundle\Subject\AllocationLabels;
 use Nowo\TimeTrackBundle\Subject\TimeAllocation;
 use Nowo\TimeTrackBundle\Subject\TimeSubjectRef;
@@ -76,7 +73,7 @@ use const DATE_ATOM;
  * Since 1.14 (contract §6.6, §10.3): calendar suggestions and entries without a timer on the client API — `GET
  * calendar/connections`, `DELETE calendar/connections/{id}`, `GET suggestions` (`refresh=1` at most once per 5 minutes),
  * `POST suggestions/accept`, `POST suggestions/dismiss`, `POST suggestions/resolve-keys` (60 / min) and `POST entries`
- * (`manual_entries.enabled`, `Idempotency-Key`, 120 / h); since 2.5.0 `DELETE entries/{id}` (own entries, 120 / h). Same guard as every client route; the 1.14 scopes need an
+ * (`manual_entries.enabled`, `Idempotency-Key`, 120 / h). Same guard as every client route; the 1.14 scopes need an
  * explicit grant. A feature that is off, a scope that is not the user's and other users' resources answer 404. No event
  * title ever reaches a response: only task ids, times and keyed ids.
  */
@@ -91,9 +88,6 @@ final readonly class TimeTrackCalendarApiController
 
     /** `POST entries` calls per hour per token. */
     public const ENTRIES_PER_HOUR = 120;
-
-    /** Since 2.5.0: `DELETE entries/{id}` calls per hour per token. */
-    public const ENTRIES_DELETE_PER_HOUR = 120;
 
     /** `Idempotency-Key` characters. */
     public const IDEMPOTENCY_KEY_PATTERN = '/^[\x21-\x7E]{1,64}$/D';
@@ -120,8 +114,6 @@ final readonly class TimeTrackCalendarApiController
         private ?ClientAllocationPresenter $allocations = null,
         // Since 2.1.0 (§9): `subject_allocated` (the subject type, never the id) and `subject_forbidden` denials.
         private ?ClientApiAuditor $auditor = null,
-        // Since 2.5.0 (UXA-20): `DELETE entries/{id}` (null = the route answers 404).
-        private ?TimeEntryDeletionService $deletion = null,
     ) {
         $this->clock = $clock ?? new NativeClock();
     }
@@ -538,56 +530,6 @@ final readonly class TimeTrackCalendarApiController
         }
 
         return $this->responseFactory->json(['entry' => $this->entryBody($principal, $entry, $request)], Response::HTTP_OK, $request);
-    }
-
-    /**
-     * Since 2.5.0 (UXA-20, "Discard" of a too-short timer entry): DELETE entries/{id} — deletes one of the caller's own
-     * live entries (scope `entries:write`, 120 per hour per token): 204; 404 `not_found` (no such entry, or another
-     * user's: they look alike); 409 `timer_running` (the id is the caller's running timer: stop it first), `read_only`
-     * (imported), `period_locked` (+ `lockedThrough`; a locked or approved period) / `period_submitted`; 403 `forbidden`
-     * (a host `edit` or `delete` access-check listener said no); 409 `unavailable` + `CONFLICT_001` + `Retry-After` on a
-     * lock wait (nothing deleted). Not tied to `manual_entries.enabled`: timer entries are deleted too. Audited by
-     * {@see TimeEntryDeletionService} ({@see TimeEntryDeletedEvent}, `via: api`).
-     */
-    #[Route('/api/time-track/entries/{id}', name: 'nowo_time_track_api_entries_delete', methods: ['DELETE'])]
-    public function deleteEntry(Request $request, string $id): Response
-    {
-        return $this->noStore($this->doDeleteEntry($request, $id));
-    }
-
-    /**
-     * Answer of {@see self::deleteEntry()}.
-     */
-    private function doDeleteEntry(Request $request, string $id): Response
-    {
-        $principal = $this->authorize($request, ClientScope::EntriesWrite);
-        if ($principal instanceof Response) {
-            return $principal;
-        }
-        if (!$this->deletion instanceof TimeEntryDeletionService) {
-            return $this->notFound($request);
-        }
-        // Before the lookup, so the budget also bounds id probing.
-        $retry = $this->rateLimiter->hit('entries_delete', $principal->token->getTokenHash(), self::ENTRIES_DELETE_PER_HOUR, 3600);
-        if ($retry > 0) {
-            return $this->tooManyRequests($request, $retry);
-        }
-
-        try {
-            $this->deletion->deleteOwn($principal->user, $id, 'api');
-        } catch (TimeEntryDeletionRefusedException $e) {
-            return $this->responseFactory->error($e->errorCode, match ($e->errorCode) {
-                TimeEntryDeletionRefusedException::NOT_FOUND     => 'Not found.',
-                TimeEntryDeletionRefusedException::TIMER_RUNNING => 'This is the running timer. Stop it first, then delete the entry the stop returned.',
-                default                                          => 'This entry cannot be deleted.',
-            }, $e->httpStatus(), $request);
-        } catch (PeriodWriteRefusedException $e) {
-            $extra = $e instanceof PeriodLockedException ? ['lockedThrough' => $e->getLockedThrough()] : [];
-
-            return $this->responseFactory->json(['error' => $e->errorCode(), 'message' => 'The period is locked or submitted.'] + $extra, Response::HTTP_CONFLICT, $request);
-        }
-
-        return $this->responseFactory->empty(Response::HTTP_NO_CONTENT, $request);
     }
 
     /**

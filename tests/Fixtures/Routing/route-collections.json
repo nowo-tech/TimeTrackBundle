@@ -980,30 +980,6 @@
                 "condition": ""
             },
             {
-                "name": "nowo_time_track_api_entries_delete",
-                "path": "/api/time-track/entries/{id}",
-                "host": "",
-                "schemes": [],
-                "methods": [
-                    "DELETE"
-                ],
-                "defaults": {
-                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::deleteEntry"
-                },
-                "requirements": {
-                    "action": "clock-in|break-start|break-end|clock-out",
-                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
-                    "id": "[A-Za-z0-9-]{1,36}",
-                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
-                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
-                },
-                "options": {
-                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
-                    "utf8": true
-                },
-                "condition": ""
-            },
-            {
                 "name": "nowo_time_track_api_v1_login",
                 "path": "/api/time-track/v1/login",
                 "host": "",
@@ -1888,30 +1864,6 @@
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientApiController::capabilities"
-                },
-                "requirements": {
-                    "action": "clock-in|break-start|break-end|clock-out",
-                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
-                    "id": "[A-Za-z0-9-]{1,36}",
-                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
-                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
-                },
-                "options": {
-                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
-                    "utf8": true
-                },
-                "condition": ""
-            },
-            {
-                "name": "nowo_time_track_api_v1_entries_delete",
-                "path": "/api/time-track/v1/entries/{id}",
-                "host": "",
-                "schemes": [],
-                "methods": [
-                    "DELETE"
-                ],
-                "defaults": {
-                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::deleteEntry"
                 },
                 "requirements": {
                     "action": "clock-in|break-start|break-end|clock-out",
@@ -2887,30 +2839,6 @@
                 "condition": ""
             },
             {
-                "name": "nowo_time_track_api_entries_delete",
-                "path": "/api/time-track/entries/{id}",
-                "host": "",
-                "schemes": [],
-                "methods": [
-                    "DELETE"
-                ],
-                "defaults": {
-                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::deleteEntry"
-                },
-                "requirements": {
-                    "action": "clock-in|break-start|break-end|clock-out",
-                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
-                    "id": "[A-Za-z0-9-]{1,36}",
-                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
-                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
-                },
-                "options": {
-                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
-                    "utf8": true
-                },
-                "condition": ""
-            },
-            {
                 "name": "nowo_time_track_api_device_code",
                 "path": "/api/time-track/device/code",
                 "host": "",
@@ -3845,30 +3773,6 @@
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientApiController::capabilities"
-                },
-                "requirements": {
-                    "action": "clock-in|break-start|break-end|clock-out",
-                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
-                    "id": "[A-Za-z0-9-]{1,36}",
-                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
-                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
-                },
-                "options": {
-                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
-                    "utf8": true
-                },
-                "condition": ""
-            },
-            {
-                "name": "nowo_time_track_api_v1_entries_delete",
-                "path": "/api/time-track/v1/entries/{id}",
-                "host": "",
-                "schemes": [],
-                "methods": [
-                    "DELETE"
-                ],
-                "defaults": {
-                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::deleteEntry"
                 },
                 "requirements": {
                     "action": "clock-in|break-start|break-end|clock-out",
@@ -4875,30 +4779,6 @@
                 "condition": ""
             },
             {
-                "name": "nowo_time_track_api_entries_delete",
-                "path": "/acme/api/time-track/entries/{id}",
-                "host": "",
-                "schemes": [],
-                "methods": [
-                    "DELETE"
-                ],
-                "defaults": {
-                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::deleteEntry"
-                },
-                "requirements": {
-                    "action": "clock-in|break-start|break-end|clock-out",
-                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
-                    "id": "[A-Za-z0-9-]{1,36}",
-                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
-                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
-                },
-                "options": {
-                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
-                    "utf8": true
-                },
-                "condition": ""
-            },
-            {
                 "name": "nowo_time_track_api_device_code",
                 "path": "/acme/api/time-track/device/code",
                 "host": "",
@@ -5833,30 +5713,6 @@
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientApiController::capabilities"
-                },
-                "requirements": {
-                    "action": "clock-in|break-start|break-end|clock-out",
-                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
-                    "id": "[A-Za-z0-9-]{1,36}",
-                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
-                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
-                },
-                "options": {
-                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
-                    "utf8": true
-                },
-                "condition": ""
-            },
-            {
-                "name": "nowo_time_track_api_v1_entries_delete",
-                "path": "/acme/api/time-track/v1/entries/{id}",
-                "host": "",
-                "schemes": [],
-                "methods": [
-                    "DELETE"
-                ],
-                "defaults": {
-                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::deleteEntry"
                 },
                 "requirements": {
                     "action": "clock-in|break-start|break-end|clock-out",
@@ -6882,30 +6738,6 @@
                 "condition": ""
             },
             {
-                "name": "nowo_time_track_api_entries_delete",
-                "path": "/tenant//api/time-track/entries/{id}",
-                "host": "",
-                "schemes": [],
-                "methods": [
-                    "DELETE"
-                ],
-                "defaults": {
-                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::deleteEntry"
-                },
-                "requirements": {
-                    "action": "clock-in|break-start|break-end|clock-out",
-                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
-                    "id": "[A-Za-z0-9-]{1,36}",
-                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
-                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
-                },
-                "options": {
-                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
-                    "utf8": true
-                },
-                "condition": ""
-            },
-            {
                 "name": "nowo_time_track_api_device_code",
                 "path": "/tenant//api/time-track/device/code",
                 "host": "",
@@ -7840,30 +7672,6 @@
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientApiController::capabilities"
-                },
-                "requirements": {
-                    "action": "clock-in|break-start|break-end|clock-out",
-                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
-                    "id": "[A-Za-z0-9-]{1,36}",
-                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
-                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
-                },
-                "options": {
-                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
-                    "utf8": true
-                },
-                "condition": ""
-            },
-            {
-                "name": "nowo_time_track_api_v1_entries_delete",
-                "path": "/tenant//api/time-track/v1/entries/{id}",
-                "host": "",
-                "schemes": [],
-                "methods": [
-                    "DELETE"
-                ],
-                "defaults": {
-                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::deleteEntry"
                 },
                 "requirements": {
                     "action": "clock-in|break-start|break-end|clock-out",
@@ -8870,30 +8678,6 @@
                 "condition": ""
             },
             {
-                "name": "nowo_time_track_api_entries_delete",
-                "path": "/api/time-track/entries/{id}",
-                "host": "",
-                "schemes": [],
-                "methods": [
-                    "DELETE"
-                ],
-                "defaults": {
-                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::deleteEntry"
-                },
-                "requirements": {
-                    "action": "clock-in|break-start|break-end|clock-out",
-                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
-                    "id": "[A-Za-z0-9-]{1,36}",
-                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
-                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
-                },
-                "options": {
-                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
-                    "utf8": true
-                },
-                "condition": ""
-            },
-            {
                 "name": "nowo_time_track_api_v1_login",
                 "path": "/api/time-track/v1/login",
                 "host": "",
@@ -9778,30 +9562,6 @@
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientApiController::capabilities"
-                },
-                "requirements": {
-                    "action": "clock-in|break-start|break-end|clock-out",
-                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
-                    "id": "[A-Za-z0-9-]{1,36}",
-                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
-                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
-                },
-                "options": {
-                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
-                    "utf8": true
-                },
-                "condition": ""
-            },
-            {
-                "name": "nowo_time_track_api_v1_entries_delete",
-                "path": "/api/time-track/v1/entries/{id}",
-                "host": "",
-                "schemes": [],
-                "methods": [
-                    "DELETE"
-                ],
-                "defaults": {
-                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::deleteEntry"
                 },
                 "requirements": {
                     "action": "clock-in|break-start|break-end|clock-out",
@@ -10724,30 +10484,6 @@
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientApiController::capabilities"
-                },
-                "requirements": {
-                    "action": "clock-in|break-start|break-end|clock-out",
-                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
-                    "id": "[A-Za-z0-9-]{1,36}",
-                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
-                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
-                },
-                "options": {
-                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
-                    "utf8": true
-                },
-                "condition": ""
-            },
-            {
-                "name": "nowo_time_track_api_entries_delete",
-                "path": "/api/time-track/entries/{id}",
-                "host": "",
-                "schemes": [],
-                "methods": [
-                    "DELETE"
-                ],
-                "defaults": {
-                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::deleteEntry"
                 },
                 "requirements": {
                     "action": "clock-in|break-start|break-end|clock-out",
@@ -11697,30 +11433,6 @@
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientApiController::capabilities"
-                },
-                "requirements": {
-                    "action": "clock-in|break-start|break-end|clock-out",
-                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
-                    "id": "[A-Za-z0-9-]{1,36}",
-                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
-                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
-                },
-                "options": {
-                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
-                    "utf8": true
-                },
-                "condition": ""
-            },
-            {
-                "name": "nowo_time_track_api_v1_entries_delete",
-                "path": "/api/time-track/v1/entries/{id}",
-                "host": "",
-                "schemes": [],
-                "methods": [
-                    "DELETE"
-                ],
-                "defaults": {
-                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::deleteEntry"
                 },
                 "requirements": {
                     "action": "clock-in|break-start|break-end|clock-out",
@@ -12727,30 +12439,6 @@
                 "condition": ""
             },
             {
-                "name": "nowo_time_track_api_entries_delete",
-                "path": "/api/time-track/entries/{id}",
-                "host": "",
-                "schemes": [],
-                "methods": [
-                    "DELETE"
-                ],
-                "defaults": {
-                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::deleteEntry"
-                },
-                "requirements": {
-                    "action": "clock-in|break-start|break-end|clock-out",
-                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
-                    "id": "[A-Za-z0-9-]{1,36}",
-                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
-                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
-                },
-                "options": {
-                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
-                    "utf8": true
-                },
-                "condition": ""
-            },
-            {
                 "name": "nowo_time_track_api_v1_login",
                 "path": "/edge/api/time-track/v1/login",
                 "host": "",
@@ -13635,30 +13323,6 @@
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientApiController::capabilities"
-                },
-                "requirements": {
-                    "action": "clock-in|break-start|break-end|clock-out",
-                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
-                    "id": "[A-Za-z0-9-]{1,36}",
-                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
-                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
-                },
-                "options": {
-                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
-                    "utf8": true
-                },
-                "condition": ""
-            },
-            {
-                "name": "nowo_time_track_api_v1_entries_delete",
-                "path": "/edge/api/time-track/v1/entries/{id}",
-                "host": "",
-                "schemes": [],
-                "methods": [
-                    "DELETE"
-                ],
-                "defaults": {
-                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::deleteEntry"
                 },
                 "requirements": {
                     "action": "clock-in|break-start|break-end|clock-out",

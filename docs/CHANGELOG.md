@@ -281,42 +281,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Planned as **2.5.0** (minor, no BC break, no schema change): delete an own entry from a client (request UXA-20, the
-"Discard" of a too-short timer entry). See [UPGRADING.md](UPGRADING.md#to-250) and
-[CLIENT-API.md](CLIENT-API.md#changes-in-25-delete-an-own-entry).
-
-### Added
-
-- **`DELETE entries/{id}`** (route key `entries_delete`, `nowo_time_track_api_entries_delete` and the v1 twin
-  `nowo_time_track_api_v1_entries_delete`, `clients.routes.entries_delete`): deletes one of the caller's own live entries.
-  Scope `entries:write`, 120 per hour per token (`429 rate_limited` + `Retry-After`), `Cache-Control: no-store, private`.
-  `204`; `404 not_found` for an unknown id and another user's entry alike; `409 timer_running` for the id of the
-  caller's running timer (refused, never stopped and deleted: stop it, then delete the entry the stop returned);
-  `409 read_only` (imported), `409 period_locked` (+ `lockedThrough`, a locked or approved period) /
-  `period_submitted`; `403 forbidden` when the host's access check refuses; `409 unavailable` + `CONFLICT_001` +
-  `Retry-After` on a lock wait (nothing deleted). Not tied to `manual_entries.enabled`. DELETE only: the `entries_update` route of the
-  same path answers the preflight, so `client_api.routes.include` needs both.
-- **`Service\TimeEntryDeletionService`** (public): `deleteOwn()` (owner path) and `delete()` (host path), refusing with
-  the new `Exception\TimeEntryDeletionRefusedException` (`not_found`, `timer_running`, `read_only`, `anonymised`,
-  `forbidden`) and `PeriodWriteRefusedException` (`WriteKind::Delete`). One unit under the owner's write lock: the entry
-  re-read with a row lock and checked again, the period lock read under a shared lock, one `DELETE` by id. The entity
-  manager is never cleared, reset or closed; nothing is memoised (worker mode).
-- **`TeamAccessGuard::isDeleteGranted()`** and the access-check action **`delete`** (`TeamAccessGuard::ACTION_DELETE`):
-  the edit grant, then your listener may grant or deny deletion alone.
-- **`Event\TimeEntryDeletedEvent`** (`TimeTrackEvents::TIME_ENTRY_DELETED`, `nowo_time_track.time_entry.deleted`): the
-  record of a deletion (entry, owner, actor, task, scope, times, seconds, source, when, `via`), after the unit. With
-  activity monitoring configured, it also becomes `MonitoringSpanDiscardedEvent` with the new reason
-  `entry_deleted` (`[startedAt, endedAt)`), so the host deletes the evidence of that span.
-- **`Repository\DeletableTimeEntryRepositoryInterface`** (`deleteLive()`), implemented by the Doctrine store.
-
-### Tests
-
-- `DeleteEntryClientApiTest` (owner, other user and look-alike ids, locked / approved / submitted periods, running
-  timer, scopes, imported entries, host denials, rate limit, v1 path, service without the route),
-  `TimeEntryDeletionServiceTest` (re-check under the lock, stores that cannot delete, failing listeners),
-  `MonitoringAuditPmTest::testADeletedEntryEmitsItsSpan`, and a lock-wait test in `LoadReadinessDatabaseTest`
-  (MySQL, MariaDB, PostgreSQL: `409` + `CONFLICT_001`, nothing deleted, the retry deletes).
-
 ### Changed
 
 - PHP 8.6: `composer.json` allows PHP below 8.7 (was below 8.6). CI adds a forward-compatibility workflow with a
