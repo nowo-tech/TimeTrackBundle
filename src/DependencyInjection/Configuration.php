@@ -1151,6 +1151,7 @@ final class Configuration implements ConfigurationInterface
                     ->addDefaultsIfNotSet()
                     ->children()
                         ->scalarNode('provider')->info('Service id implementing ClientCapabilitiesProviderInterface (null = off).')->defaultNull()->end()
+                        ->scalarNode('notifications_provider')->info('Since 2.5.1: service id implementing ClientNotificationCapabilitiesProviderInterface, the notifications fields of GET me/capabilities (preview maximum per usable module; null = no notifications key).')->defaultNull()->end()
                     ->end()
                 ->end()
             ->end();

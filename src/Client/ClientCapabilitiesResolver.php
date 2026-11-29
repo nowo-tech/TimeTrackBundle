@@ -9,6 +9,11 @@ use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Throwable;
 
+use function array_filter;
+use function array_key_exists;
+use function array_values;
+use function in_array;
+
 /**
  * Since 2.4.0 (Beacon spec 262 block B): the client modules a person may use, from the host
  * {@see ClientCapabilitiesProviderInterface} (`client_api.capabilities.provider`) over the registered scope families
@@ -42,12 +47,14 @@ final readonly class ClientCapabilitiesResolver
      * @param ClientCapabilitiesProviderInterface|null $provider `client_api.capabilities.provider` (null = nothing enforced)
      * @param DeviceScopeFamilyRegistry $families The registered families
      * @param ClientContextResolver|null $contexts The context policy, for the default context of a request that names none (null = no policy)
+     * @param ClientNotificationCapabilitiesProviderInterface|null $notifications Since 2.5.1: `client_api.capabilities.notifications_provider` (null = no `notifications` fields)
      */
     public function __construct(
         private ?ClientCapabilitiesProviderInterface $provider = null,
         private DeviceScopeFamilyRegistry $families = new DeviceScopeFamilyRegistry(),
         ?LoggerInterface $logger = null,
         private ?ClientContextResolver $contexts = null,
+        private ?ClientNotificationCapabilitiesProviderInterface $notifications = null,
     ) {
         $this->logger = $logger ?? new NullLogger();
     }
@@ -178,5 +185,49 @@ final readonly class ClientCapabilitiesResolver
         }
 
         return ['context' => $this->effectiveContext($user, $tokenFamily, $contextKey), 'modules' => $modules, 'grantableScopes' => $grantable];
+    }
+
+    /**
+     * Since 2.5.1 (Beacon spec 267 C-1): the `notifications` fields of `GET me/capabilities` — `<module>PreviewMax` for
+     * each usable module of {@see ClientNotificationCapabilitiesProviderInterface::MODULES}, from the host provider in
+     * the request's context. Null without a provider (no `notifications` key). A module that is not usable has no key;
+     * `null` from the provider (no maximum) is `text`; a missing module, an unknown value or an exception (logged) is
+     * `none` (fail closed). Asked on every call, nothing kept (FrankenPHP worker mode).
+     *
+     * @param object $user The person
+     * @param string|null $context The effective context the modules were evaluated in
+     * @param array<string, bool> $modules The modules of {@see self::capabilitiesOf()}
+     *
+     * @return array<string, string>|null `chatPreviewMax` / `tasksPreviewMax` => `none` | `sender` | `text`
+     */
+    public function notificationsOf(object $user, ?string $context, array $modules): ?array
+    {
+        if (!$this->notifications instanceof ClientNotificationCapabilitiesProviderInterface) {
+            return null;
+        }
+        $usable = array_values(array_filter(
+            ClientNotificationCapabilitiesProviderInterface::MODULES,
+            static fn (string $module): bool => ($modules[$module] ?? false) === true,
+        ));
+        if ($usable === []) {
+            return [];
+        }
+
+        try {
+            $answer = $this->notifications->previewMaximumsOf(TimeTrackUserRefs::fromUser($user), $context, $usable);
+        } catch (Throwable $exception) {
+            $this->logger->warning('TimeTrack client notification capabilities provider failed.', ['bundle' => 'time_track', 'action' => 'client_notification_capabilities', 'exception' => $exception::class]);
+            $answer = [];
+        }
+
+        $fields = [];
+        foreach ($usable as $module) {
+            $level                          = array_key_exists($module, $answer) ? ($answer[$module] ?? ClientNotificationCapabilitiesProviderInterface::TEXT) : ClientNotificationCapabilitiesProviderInterface::NONE;
+            $fields[$module . 'PreviewMax'] = in_array($level, [ClientNotificationCapabilitiesProviderInterface::NONE, ClientNotificationCapabilitiesProviderInterface::SENDER, ClientNotificationCapabilitiesProviderInterface::TEXT], true)
+                ? $level
+                : ClientNotificationCapabilitiesProviderInterface::NONE;
+        }
+
+        return $fields;
     }
 }
