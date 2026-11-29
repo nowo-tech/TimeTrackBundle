@@ -64,6 +64,50 @@ final class EntryChangeSet
         return $set;
     }
 
+    /** Since 2.5.0 (audit ZEL-TT-M2): what an erased note or description value becomes. */
+    public const ERASED = ['erased' => true];
+
+    /** The free-text fields. */
+    public const TEXT_FIELDS = ['note', 'description'];
+
+    /**
+     * The change set with every non-null `note` / `description` value replaced by {@see self::ERASED} (personal-data
+     * erasure and anonymisation: the field stays, its text goes).
+     *
+     * @param array<string, array{from: mixed, to: mixed}> $changes
+     *
+     * @return array<string, array{from: mixed, to: mixed}>
+     */
+    public static function withoutTexts(array $changes): array
+    {
+        foreach (self::TEXT_FIELDS as $field) {
+            if (isset($changes[$field])) {
+                $changes[$field] = ['from' => $changes[$field]['from'] === null ? null : self::ERASED, 'to' => $changes[$field]['to'] === null ? null : self::ERASED];
+            }
+        }
+
+        return $changes;
+    }
+
+    /**
+     * Since 2.5.0 (audit ZEL-TT-L1, L4): the change set with every non-null `note` / `description` text given as its
+     * length only (`{"length": N}`), for viewers who may not read the entry's texts.
+     *
+     * @param array<string, array{from: mixed, to: mixed}> $changes
+     *
+     * @return array<string, array{from: mixed, to: mixed}>
+     */
+    public static function textsAsLengths(array $changes): array
+    {
+        foreach (self::TEXT_FIELDS as $field) {
+            if (isset($changes[$field])) {
+                $changes[$field] = ['from' => self::lengthOf($changes[$field]['from']), 'to' => self::lengthOf($changes[$field]['to'])];
+            }
+        }
+
+        return $changes;
+    }
+
     /**
      * The change set of a void (`true`) or an unvoid (`false`).
      *
@@ -72,6 +116,14 @@ final class EntryChangeSet
     public static function voided(bool $voided): array
     {
         return ['voided' => ['from' => !$voided, 'to' => $voided]];
+    }
+
+    /**
+     * A text value as its length (a string, or an already reduced `{length}`); `{erased}` and null stay.
+     */
+    private static function lengthOf(mixed $value): mixed
+    {
+        return is_string($value) ? ['length' => mb_strlen($value)] : $value;
     }
 
     /**

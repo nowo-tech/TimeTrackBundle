@@ -5,10 +5,16 @@ declare(strict_types=1);
 namespace Nowo\TimeTrackBundle\Tests\Functional;
 
 use DateTimeImmutable;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use Exception;
 use Nowo\TimeTrackBundle\Controller\TimeTrackCalendarApiController;
 use Nowo\TimeTrackBundle\Entity\TimeEntry;
+use Nowo\TimeTrackBundle\Entry\TimeEntryCorrection;
+use Nowo\TimeTrackBundle\Entry\TimeEntryOperations;
+use Nowo\TimeTrackBundle\Entry\TimeEntryOperationsInterface;
 use Nowo\TimeTrackBundle\Enum\ClientScope;
 use Nowo\TimeTrackBundle\Enum\ClientType;
+use Nowo\TimeTrackBundle\Enum\EntryChangeChannel;
 use Nowo\TimeTrackBundle\Enum\TimeEntrySource;
 use Nowo\TimeTrackBundle\Enum\TimesheetLockReason;
 use Nowo\TimeTrackBundle\Event\TimeEntryAccessCheckEvent;
@@ -17,6 +23,7 @@ use Nowo\TimeTrackBundle\Event\TimeEntryUnvoidedEvent;
 use Nowo\TimeTrackBundle\Event\TimeEntryVoidedEvent;
 use Nowo\TimeTrackBundle\Event\TimeTrackEvents;
 use Nowo\TimeTrackBundle\Import\ImportedTimeEntryData;
+use Nowo\TimeTrackBundle\PersonalData\TimeEntryErasure;
 use Nowo\TimeTrackBundle\PersonalData\TimeTrackPersonalDataInterface;
 use Nowo\TimeTrackBundle\Query\DoctrineTimeTrackQuery;
 use Nowo\TimeTrackBundle\Query\TimeEntryCriteria;
@@ -24,11 +31,15 @@ use Nowo\TimeTrackBundle\Query\TimeEntryGrouping;
 use Nowo\TimeTrackBundle\Query\TimeEntryQueryInterface;
 use Nowo\TimeTrackBundle\Query\TimeEntryRecord;
 use Nowo\TimeTrackBundle\Query\TimeEntryTotal;
+use Nowo\TimeTrackBundle\Repository\DoctrineOrmTimeEntryRepository;
+use Nowo\TimeTrackBundle\Repository\LockingFindableTimeEntryRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\TaskEffortRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\TimeEntryRepositoryInterface;
+use Nowo\TimeTrackBundle\Repository\UserSerialisedTimeEntryRepositoryInterface;
 use Nowo\TimeTrackBundle\Service\ClientAuthService;
 use Nowo\TimeTrackBundle\Service\TeamAccessGuard;
 use Nowo\TimeTrackBundle\Service\TimeEntryHistory;
+use Nowo\TimeTrackBundle\Service\TimeEntryVoidService;
 use Nowo\TimeTrackBundle\Tests\Fixtures\FunctionalEntity\AppUser;
 use Nowo\TimeTrackBundle\Tests\Stub\StubTimesheetApproverProvider;
 use Nowo\TimeTrackBundle\Tests\Support\FixedScopeProvider;
@@ -37,6 +48,8 @@ use Nowo\TimeTrackBundle\Tests\Support\ServiceCopy;
 use Nowo\TimeTrackBundle\Tests\Support\TimesheetFixtures;
 use Nowo\TimeTrackBundle\Timesheet\TimesheetService;
 use Nowo\TimeTrackBundle\WorkingTime\WorkingTimeBalanceService;
+use Nowo\TransactionContract\TransientStorageFailure;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Security\Core\User\UserInterface;
@@ -48,6 +61,7 @@ use function array_map;
 use function array_slice;
 use function array_values;
 use function explode;
+use function json_decode;
 use function json_encode;
 use function str_getcsv;
 use function str_repeat;
@@ -213,7 +227,16 @@ final class EntryVoidCorrectClientApiTest extends FunctionalTestCase
         $this->dispatcher()->addListener(TimeTrackEvents::TIME_ENTRY_ACCESS_CHECK, $deny);
         self::assertSame('forbidden', $this->api('POST', '/api/time-track/entries/' . $entry->getId() . '/void', [], $token)['error'] ?? null);
         self::assertResponseStatusCodeSame(403);
+        // Audit ZEL-TT-M1: the correction honours the same edit denial.
+        self::assertSame('forbidden', $this->api('PATCH', '/api/time-track/entries/' . $entry->getId(), ['version' => $this->versionOf($entry->getId()), 'note' => 'x'], $token)['error'] ?? null);
+        self::assertResponseStatusCodeSame(403);
         $this->dispatcher()->removeListener(TimeTrackEvents::TIME_ENTRY_ACCESS_CHECK, $deny);
+        self::assertSame(0, (int) $this->entityManager()->getConnection()->fetchOne('SELECT COUNT(*) FROM time_track_entry_revisions'));
+
+        // Audit ZEL-TT-L3: an admin's token never reads another user's history on the client API.
+        $admin = $this->tokenFor($this->createUser('root@example.com', ['ROLE_USER', 'ROLE_ADMIN']), ClientScope::EntriesRead);
+        $this->api('GET', '/api/time-track/entries/' . $entry->getId() . '/revisions', null, $admin);
+        self::assertResponseStatusCodeSame(404);
         self::assertSame([], $this->events);
     }
 
@@ -340,22 +363,116 @@ final class EntryVoidCorrectClientApiTest extends FunctionalTestCase
         self::assertResponseIsSuccessful('another token has its own budget');
     }
 
-    public function testErasureKeepsTheHistoryAndClearsOnlyWhoAndExportListsIt(): void
+    /**
+     * @return iterable<string, array{0: TimeEntryErasure}>
+     */
+    public static function erasureModes(): iterable
+    {
+        yield 'anonymise' => [TimeEntryErasure::Anonymise];
+        yield 'free text' => [TimeEntryErasure::FreeText];
+    }
+
+    /**
+     * Audit ZEL-TT-M2: both modes clear the entry's note and description, so the copies in its revisions (note /
+     * description values become {"erased": true}, reasons NULL) and its void reason go too, in the same unit; the rows,
+     * their order and the time stay. Only the actor of a revision is cleared otherwise.
+     */
+    #[DataProvider('erasureModes')]
+    public function testErasureKeepsTheHistoryAndRemovesItsTexts(TimeEntryErasure $mode): void
     {
         $entry = $this->entry((new DateTimeImmutable('today -1 day'))->setTime(9, 0), 600);
-        $this->api('POST', '/api/time-track/entries/' . $entry->getId() . '/void', ['reason' => 'mistake'], $this->token(ClientScope::EntriesWrite));
+        $token = $this->token(ClientScope::EntriesWrite, ClientScope::EntriesRead);
+        $this->api('PATCH', '/api/time-track/entries/' . $entry->getId(), ['version' => $this->versionOf($entry->getId()), 'note' => 'Call with Dr. Example', 'reason' => 'my words'], $token);
+        self::assertResponseIsSuccessful();
+        $this->api('POST', '/api/time-track/entries/' . $entry->getId() . '/void', ['reason' => 'mistake'], $token);
         $data = $this->service(TimeTrackPersonalDataInterface::class, TimeTrackPersonalDataInterface::class);
 
         $export = $data->export((string) $this->user->getId());
-        self::assertSame([[$entry->getId(), 'voided', 'mistake']], array_map(static fn (array $r): array => [$r['entryId'], $r['kind'], $r['reason']], $export['entryRevisions']));
+        self::assertSame([[$entry->getId(), true, 'corrected', 'my words'], [$entry->getId(), true, 'voided', 'mistake']], array_map(static fn (array $r): array => [$r['entryId'], $r['ownEntry'], $r['kind'], $r['reason']], $export['entryRevisions']));
 
-        $result = $data->erase((string) $this->user->getId());
-        self::assertSame(1, $result->revisionActorsErased);
+        $result = $data->erase((string) $this->user->getId(), $mode);
+        self::assertSame([2, 2], [$result->revisionActorsErased, $result->revisionTextsErased]);
         $conn = $this->entityManager()->getConnection();
-        self::assertSame([1, null, null], [(int) $conn->fetchOne('SELECT COUNT(*) FROM time_track_entry_revisions'), $conn->fetchOne('SELECT actor_ref FROM time_track_entry_revisions'), $conn->fetchOne('SELECT voided_by FROM time_track_entries')]);
-        self::assertTrue((bool) $conn->fetchOne('SELECT actor_erased FROM time_track_entry_revisions'));
+        self::assertSame([2, 0, 0], [(int) $conn->fetchOne('SELECT COUNT(*) FROM time_track_entry_revisions'), (int) $conn->fetchOne('SELECT COUNT(*) FROM time_track_entry_revisions WHERE actor_ref IS NOT NULL OR reason IS NOT NULL'), (int) $conn->fetchOne('SELECT COUNT(*) FROM time_track_entries WHERE voided_by IS NOT NULL OR void_reason IS NOT NULL')]);
         self::assertNotNull($conn->fetchOne('SELECT voided_at FROM time_track_entries'), 'the entry stays voided');
-        self::assertSame([], $data->export((string) $this->user->getId())['entryRevisions']);
+        $changes = json_decode((string) $conn->fetchOne('SELECT changes FROM time_track_entry_revisions WHERE seq = 1'), true);
+        self::assertSame(['from' => null, 'to' => ['erased' => true]], $changes['note'] ?? null);
+        self::assertStringNotContainsString('Dr. Example', (string) json_encode($conn->fetchAllAssociative('SELECT * FROM time_track_entry_revisions')));
+    }
+
+    /**
+     * Audit ZEL-TT-L4: the art. 15 export lists the history of the user's own entries, also changes others made, and the
+     * changes the user made to others' entries with their texts as lengths only.
+     */
+    public function testTheExportListsTheHistoryOfOwnEntriesAndReducesOthersTexts(): void
+    {
+        $entry      = $this->entry((new DateTimeImmutable('today -1 day'))->setTime(9, 0), 600);
+        $manager    = $this->createUser('manager@example.com', ['ROLE_USER', 'ROLE_ADMIN']);
+        $operations = $this->service(TimeEntryOperationsInterface::class, TimeEntryOperationsInterface::class);
+        $operations->correct((string) $this->user->getId(), $entry->getId(), $this->versionOf($entry->getId()), (new TimeEntryCorrection())->withNote('Client meeting')->by(EntryChangeChannel::Web, (string) $manager->getId(), 'fixed by manager'));
+        $data = $this->service(TimeTrackPersonalDataInterface::class, TimeTrackPersonalDataInterface::class);
+
+        $mine = $data->export((string) $this->user->getId())['entryRevisions'];
+        self::assertSame([[true, (string) $manager->getId(), ['from' => null, 'to' => 'Client meeting'], 'fixed by manager']], array_map(static fn (array $r): array => [$r['ownEntry'], $r['actorId'], $r['changes']['note'], $r['reason']], $mine));
+        $theirs = $data->export((string) $manager->getId())['entryRevisions'];
+        self::assertSame([[false, ['from' => null, 'to' => ['length' => 14]]]], array_map(static fn (array $r): array => [$r['ownEntry'], $r['changes']['note']], $theirs));
+    }
+
+    /**
+     * Audit ZEL-TT-I2: two writers taking the same revision `seq` (a store without the owner's serialisation) is a
+     * transient failure (409 + CONFLICT_001 on a route), never a 500.
+     */
+    public function testARevisionSeqCollisionIsATransientFailure(): void
+    {
+        $entry = $this->entry((new DateTimeImmutable('today -1 day'))->setTime(9, 0), 600);
+        $real  = $this->service(TimeEntryRepositoryInterface::class, DoctrineOrmTimeEntryRepository::class);
+        $store = new class($real) implements TimeEntryRepositoryInterface, LockingFindableTimeEntryRepositoryInterface, UserSerialisedTimeEntryRepositoryInterface {
+            public function __construct(private readonly DoctrineOrmTimeEntryRepository $real)
+            {
+            }
+
+            public function save(TimeEntry $entry): void
+            {
+                $this->real->save($entry);
+            }
+
+            public function findByUserAndPeriod(string $userId, DateTimeImmutable $from, DateTimeImmutable $to): array
+            {
+                return $this->real->findByUserAndPeriod($userId, $from, $to);
+            }
+
+            public function findById(string $id): ?TimeEntry
+            {
+                return $this->real->findById($id);
+            }
+
+            public function findForUpdate(string $id): ?TimeEntry
+            {
+                return $this->real->findForUpdate($id);
+            }
+
+            public function inUserTransaction(object $user, callable $operation): mixed
+            {
+                throw new UniqueConstraintViolationException(new class('uniq_time_track_entry_revisions_seq') extends Exception implements \Doctrine\DBAL\Driver\Exception {
+                    public function getSQLState(): string
+                    {
+                        return '23000';
+                    }
+                }, null);
+            }
+        };
+        foreach ([
+            fn () => ServiceCopy::with($this->service(TimeEntryOperationsInterface::class, TimeEntryOperations::class), ['entries' => $store])->correct((string) $this->user->getId(), $entry->getId(), $this->versionOf($entry->getId()), (new TimeEntryCorrection())->withNote('x')),
+            fn () => ServiceCopy::with($this->service(TimeEntryVoidService::class, TimeEntryVoidService::class), ['entries' => $store])->voidOwn($this->managedUser(), $entry->getId(), EntryChangeChannel::Desktop),
+        ] as $write) {
+            try {
+                $write();
+                self::fail('the collision must surface');
+            } catch (TransientStorageFailure $failure) {
+                self::assertSame(1, $failure->retryAfterSeconds());
+                self::assertInstanceOf(UniqueConstraintViolationException::class, $failure->getPrevious());
+            }
+        }
     }
 
     public function testTheRoutesAnswer404WithoutTheirServices(): void

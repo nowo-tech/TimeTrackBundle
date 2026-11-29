@@ -301,6 +301,9 @@ class TimeEntry
             // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.
             $this->externalId = self::anonymisedExternalId($this->externalSource, $this->externalId);
         }
+        // Since 2.5.0 (audit ZEL-TT-M2): the void reason is free text too.
+        // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.
+        $this->voidReason = null;
         // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.
         $this->anonymisedAt = $at;
     }

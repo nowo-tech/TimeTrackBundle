@@ -15,6 +15,7 @@ defaults (`clients.routes.*`, `route_prefix`). Host wiring: [USAGE](USAGE.md#hos
   - [PATCH entries/{id}: correction (2.5)](#patch-entriesid-correction-25)
   - [POST entries/{id}/void and unvoid](#post-entriesidvoid-and-unvoid)
   - [GET entries/{id}/revisions](#get-entriesidrevisions)
+  - [Voided entries and sums (2.5)](#voided-entries-and-sums-25)
   - [Answers to client questions (2.5)](#answers-to-client-questions-25)
 - [Changes in 2.4 (capabilities, Beacon spec 262)](#changes-in-24-capabilities-beacon-spec-262)
   - [GET me/capabilities](#get-mecapabilities)
@@ -210,7 +211,9 @@ The CSV export appends `voided`, `voided_at`, `void_reason`, `corrected`, `corre
 ### PATCH entries/{id}: correction (2.5)
 
 Scope **`entries:write`**. A body without `billable` is a correction of one of the caller's own live entries (a body with
-`billable` alone keeps the 1.21 behaviour). Not tied to `manual_entries.enabled`.
+`billable` alone keeps the 1.21 behaviour). Not tied to `manual_entries.enabled`; a host turns it off with
+`client_api.corrections.enabled: false` (the correction answers `404`). The host's `edit` access check applies, as for
+`billable` and `void`.
 
 ```json
 {"version": "<entry.version>", "startedAt": "2026-11-29T09:00:00+01:00", "endedAt": "2026-11-29T09:20:00+01:00", "note": "Review", "description": null, "reason": "forgot to stop"}
@@ -225,7 +228,8 @@ All keys but `version` are optional: `startedAt`, `endedAt` (RFC 3339; the durat
 | `200 {"entry": {...}}` | corrected (`corrected: true`, `correctionCount` + 1, a new `version`), or nothing changed (same entry, no revision) |
 | `400 invalid_request` | another key, no or malformed `version`, a time that is not RFC 3339, a note or description over 500 characters, a reason over 255 |
 | `403 insufficient_scope` / `module_forbidden` | the usual guard |
-| `404 not_found` | no such entry, another user's (they look alike), or the id of the running timer |
+| `403 forbidden` | the host's `edit` access check refused it |
+| `404 not_found` | no such entry, another user's (they look alike), the id of the running timer, or corrections are off (`client_api.corrections.enabled: false`) |
 | `409 conflict` | the entry changed since you read `version`: read it again |
 | `409 voided` | the entry is voided: unvoid it first |
 | `409 read_only` | an imported entry |
@@ -260,8 +264,8 @@ with activity monitoring the evidence of a voided entry's span is discarded, and
 
 ### GET entries/{id}/revisions
 
-Scope **`entries:read`**. The history of an entry the token's user may see (the owner; others only where the host grants
-it), oldest first:
+Scope **`entries:read`**. The history of one of the token user's **own** entries, oldest first (another user's entry is
+`404`, whatever the host grants; the web history page serves managers and approvers):
 
 ```json
 {"revisions": [
@@ -271,10 +275,19 @@ it), oldest first:
 ```
 
 `kind`: `corrected`, `voided`, `unvoided`. `changes` lists only the fields that changed: `startedAt`, `endedAt` (UTC),
-`durationSeconds`, `note`, `description` (a text over 500 characters is given as `{"length": N}`), `subject`
+`durationSeconds`, `note`, `description` (a text over 500 characters is given as `{"length": N}`; after a personal-data
+erasure or an anonymisation of the entry, `{"erased": true}`, and `reason` is null), `subject`
 (`type:id`), `activityTypeKey`, `taskId`, `voided`. `channel`: `desktop` or `extension` (a token of that client type),
 `api` (any other client), `web`, `mcp`, `cli` (host paths), `system`. `actorId` is null and `actorErased` true once the
 actor's personal data was erased. `404 not_found` for an unknown entry or one the user may not see.
+
+### Voided entries and sums (2.5)
+
+`GET entries` and `GET export` list voided entries (`voided: true`) so a client can show them. **A client that adds up
+entries itself (a "today" total, a week view) must skip `voided` entries**; the server's own totals (timesheets, balance,
+task effort) already leave them out. Hosts summing the read port's `list()` / `TimeEntryRecord`, or keeping running
+totals from `TimerStopEvent` / `TimeEntryCreatedEvent`, must honour `isVoided()` / `TimeEntryVoidedEvent` /
+`TimeEntryUnvoidedEvent` the same way.
 
 ### Answers to client questions (2.5)
 
@@ -286,7 +299,8 @@ actor's personal data was erased. `404 not_found` for an unknown entry or one th
    and byte-order marks removed; each run of control characters, CR / LF / tab included, becomes one space; leading and
    trailing white space trimmed); at most **255 characters after cleaning** (else `400 invalid_request`); blank = none.
    It is stored on the revision (and, for a void, as `voidReason` on the entry) and shown to everyone who may see the
-   entry's history: the owner, managers and approvers with access, admins, and the host's audit log through the events.
+   entry's history: the owner, managers and approvers with access (on the web page), admins, and the host's audit log
+   through the events. A personal-data erasure or an anonymisation of the entry clears it.
    A fixed text such as `discarded: shorter than 30 s` is fine; keep personal data out of it.
 3. **`POST timer/stop` always returns an entry with an id** when it answers `200`: there is no minimum duration and no
    rounding (the duration is the span in seconds, 0 included). The only answers without an entry are `404

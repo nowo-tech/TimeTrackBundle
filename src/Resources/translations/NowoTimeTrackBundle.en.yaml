@@ -211,6 +211,9 @@ entry:
   changed_notice: "%corrected% corrected and %voided% voided entries in this period: voided time is not counted."
 history:
   intro: "%task% · %started% · %minutes% min"
+  intro_masked: "Task not visible · %started% · %minutes% min"
+  intro_no_task: "No task · %started% · %minutes% min"
+  text_erased: "(erased)"
   seq: "#"
   kind: "Change"
   changes: "What changed"

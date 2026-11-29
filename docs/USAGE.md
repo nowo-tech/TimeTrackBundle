@@ -1556,8 +1556,27 @@ page you give as `history_url`:
 Each revision carries the ChangeSet (`{field: {from, to}}`: start, end, duration, note, description, subject, activity
 type, task, voided; a text over 500 characters as its length), the actor (an opaque user id), the channel (`web`,
 `desktop`, `extension`, `api`, `mcp`, `cli`, `system`), the reason and the correlation id (`correlation_id_provider`, or
-your binding of `Nowo\CorrelationContract\CorrelationIdProviderInterface`). Rows are never updated or deleted; erasure
-clears only the actor (`actor_erased`), and the rows go with their entry (retention purge).
+your binding of `Nowo\CorrelationContract\CorrelationIdProviderInterface`). The rows go only with their entry (retention
+purge); their only changes are personal-data erasure and anonymisation:
+
+| Path | Revisions of the person's own entries | Revisions the person made on others' entries |
+|---|---|---|
+| `erase($userId, TimeEntryErasure::Anonymise)` (default) | `note` / `description` values become `{"erased": true}`, `reason` NULL, the entry's `void_reason` NULL (the entry's own note and description are cleared too), actor cleared | actor cleared (`actor_ref` NULL, `actor_erased` true) |
+| `erase($userId, TimeEntryErasure::FreeText)` | the same texts erased as above (the entry keeps its owner), actor cleared | actor cleared |
+| Anonymisation of entries (`FormerPersonTimeEntries`, the user-deletion listener, retention of ownerless entries) | texts erased as above | — |
+
+`TimeTrackErasureResult` counts `revisionActorsErased` and `revisionTextsErased`. The art. 15 export (`entryRevisions`)
+lists the history of the person's own entries, also changes others made (`ownEntry: true`), and the changes the person
+made to others' entries with their texts as lengths only (`ownEntry: false`).
+
+**History page masks** (same rules as the week grid and the reports page): an imported or ownerless entry whose task the
+viewer may not see, and for anyone but the owner a task the viewer cannot track, shows "Task not visible"; the note and
+description values of the rows are shown to the owner, and to others only with `timesheets.approver_sees_notes` and a
+visible task (else as their length). The client API route `GET entries/{id}/revisions` serves only the token user's own
+entries.
+
+A void discards the monitoring evidence of the span for good: unvoiding the entry makes the time count again but does
+not restore the evidence (new evidence is accepted again).
 
 **Events.** `TimeEntryCorrectedEvent` (with `changeSet`, `actorId`, `channel`, `reason`, `correlationId`),
 `TimeEntryVoidedEvent` and `TimeEntryUnvoidedEvent` (ids, scalars, the ChangeSet, the times, seconds and task for hosts

@@ -211,6 +211,9 @@ entry:
   changed_notice: "%corrected% korrigierte und %voided% stornierte Einträge in diesem Zeitraum: stornierte Zeit zählt nicht."
 history:
   intro: "%task% · %started% · %minutes% Min."
+  intro_masked: "Aufgabe nicht sichtbar · %started% · %minutes% Min."
+  intro_no_task: "Keine Aufgabe · %started% · %minutes% Min."
+  text_erased: "(gelöscht)"
   seq: "#"
   kind: "Änderung"
   changes: "Was sich geändert hat"

@@ -1119,6 +1119,24 @@ final class Configuration implements ConfigurationInterface
         $this->addClientApiDeviceFlowSection($clientApi);
         $this->addClientApiContextSection($clientApi);
         $this->addClientApiCapabilitiesSection($clientApi);
+        $this->addClientApiCorrectionsSection($clientApi);
+    }
+
+    /**
+     * Since 2.5.0 (audit ZEL-TT-L2): adds the `corrections` section (clients correcting their own entries).
+     */
+    private function addClientApiCorrectionsSection(ArrayNodeDefinition $clientApi): void
+    {
+        $clientApi
+            ->children()
+                ->arrayNode('corrections')
+                    ->info('Since 2.5.0: corrections of own entries from clients (PATCH entries/{id} without billable: start, end, note, description, subject, activity type). Not tied to manual_entries.enabled. Every correction is marked on the entry and recorded as a revision; the host edit access check and the period lock apply.')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->booleanNode('enabled')->info('false = the correction branch answers 404 (the billable branch is unchanged).')->defaultTrue()->end()
+                    ->end()
+                ->end()
+            ->end();
     }
 
     /**

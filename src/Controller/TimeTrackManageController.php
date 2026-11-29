@@ -14,6 +14,7 @@ use Nowo\TimeTrackBundle\Exception\ActiveTimerConflictException;
 use Nowo\TimeTrackBundle\Exception\TimeAllocationException;
 use Nowo\TimeTrackBundle\Exception\TimeAllocationRequiredException;
 use Nowo\TimeTrackBundle\Form\TimerActionType;
+use Nowo\TimeTrackBundle\Port\Internal\TaskAccessCheckerInterface;
 use Nowo\TimeTrackBundle\Port\TimeTrackUserRefs;
 use Nowo\TimeTrackBundle\Security\TimeTrackAccessCheckerInterface;
 use Nowo\TimeTrackBundle\Service\TimeEntryHistory;
@@ -21,6 +22,7 @@ use Nowo\TimeTrackBundle\Service\TimerService;
 use Nowo\TimeTrackBundle\Subject\AllocationLabeler;
 use Nowo\TimeTrackBundle\Subject\TimeAllocationPatch;
 use Nowo\TimeTrackBundle\Support\QueryPeriodResolver;
+use Nowo\TimeTrackBundle\Support\UserIdResolver;
 use Nowo\TimeTrackBundle\Ui\TimeTrackPages;
 use Psr\Clock\ClockInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -71,6 +73,9 @@ final class TimeTrackManageController extends AbstractController
         private readonly ?AllocationLabeler $allocations = null,
         private readonly ?TimeEntryHistory $history = null,
         private readonly ?string $historyRoute = null,
+        // Since 2.5.0 (audit ZEL-TT-L1): the masks of the history page, as in the week grid.
+        private readonly ?TaskAccessCheckerInterface $taskAccess = null,
+        private readonly bool $approverSeesNotes = false,
     ) {
     }
 
@@ -220,10 +225,18 @@ final class TimeTrackManageController extends AbstractController
             throw $this->createNotFoundException('No such entry.');
         }
         $pages = $this->pages ?? new TimeTrackPages();
+        $entry = $history['entry'];
+        // Audit ZEL-TT-L1: the masks of the week grid and the reports page. An imported or ownerless entry the viewer may
+        // not see the task of, or (for anyone but the owner) a task the viewer cannot track, shows no title; texts are
+        // shown to the owner, and to others only with timesheets.approver_sees_notes and an unmasked task.
+        $owner  = $entry->getUserId() === UserIdResolver::getId($user);
+        $masked = isset($this->timerService->hiddenTaskEntryIds([$entry], $user)[$entry->getId()]) || (!$owner && $entry->hasTask() && $this->taskAccess?->canTrack($user, $entry->getTaskId()) === false);
+        $texts  = !$masked && ($owner || $this->approverSeesNotes);
 
         return $this->render($this->templates['entry_history'] ?? Configuration::DEFAULT_ENTRY_HISTORY_TEMPLATE, [
-            'page'  => $pages->historyPage($history['entry'], $history['revisions']),
-            'entry' => $history['entry'],
+            'page'  => $pages->historyPage($entry, $history['revisions'], $masked, $texts),
+            'entry' => $entry,
+            'texts' => $texts,
         ]);
     }
 

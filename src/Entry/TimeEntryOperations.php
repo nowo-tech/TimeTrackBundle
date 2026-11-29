@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Nowo\TimeTrackBundle\Entry;
 
 use DateTimeImmutable;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 use Nowo\CorrelationContract\CorrelationIdProviderInterface;
 use Nowo\TimeTrackBundle\Access\ExactTimeEntryLookup;
@@ -40,6 +41,7 @@ use Nowo\TimeTrackBundle\Support\UserIdResolver;
 use Nowo\TimeTrackBundle\Timesheet\PeriodLockGuard;
 use Nowo\TimeTrackBundle\UserRef\Entity\HostUser;
 use Nowo\TimeTrackBundle\ValueObject\TimeTrackUserRef;
+use Nowo\TransactionContract\TransientStorageFailure;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -122,10 +124,15 @@ final readonly class TimeEntryOperations implements TimeEntryOperationsInterface
             $guard->activityType($entry->getScopeKey(), $patch->activityTypeKey);
         }
 
-        // @igor-ignore - Request-scoped closure passed to a per-request call; nothing is stored on the service.
-        $result = $this->entries instanceof UserSerialisedTimeEntryRepositoryInterface
-            ? $this->entries->inUserTransaction($user, fn (): TimeEntryCorrectionResult => $this->correctLocked($user, $ownerId, $entryId, $expectedVersion, $correction))
-            : $this->correctLocked($user, $ownerId, $entryId, $expectedVersion, $correction);
+        try {
+            // @igor-ignore - Request-scoped closure passed to a per-request call; nothing is stored on the service.
+            $result = $this->entries instanceof UserSerialisedTimeEntryRepositoryInterface
+                ? $this->entries->inUserTransaction($user, fn (): TimeEntryCorrectionResult => $this->correctLocked($user, $ownerId, $entryId, $expectedVersion, $correction))
+                : $this->correctLocked($user, $ownerId, $entryId, $expectedVersion, $correction);
+        } catch (UniqueConstraintViolationException $race) {
+            // Since 2.5.0 (audit ZEL-TT-I2): two writers took the same revision `seq`: nothing written, retry.
+            throw TransientStorageFailure::fromPrevious($race, 1);
+        }
         if (!$result->changed) {
             return $result;
         }

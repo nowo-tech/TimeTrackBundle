@@ -45,7 +45,12 @@ wanted to discard could not be taken out of their time without deleting it.
   marks are `voided_at`, `voided_by`, `void_reason`).
 - **A voided entry is not corrected** (`409 voided`): unvoid first, so a revision never edits time that does not count.
 - **Unvoid re-checks the overlap** (`409 overlap`), because a voided entry no longer takes its span.
-- **Erasure** keeps the revisions and clears only the actor and the `voided_by` / `corrected_by` marks.
+- **Erasure** keeps the revisions; it clears the actor and the `voided_by` / `corrected_by` marks and, in both modes
+  and in every anonymisation of entries, the texts the revisions copied (`note` / `description` → `{"erased": true}`,
+  `reason` and `void_reason` NULL) — audit ZEL-TT-M2.
+- **Pre-tag audit ZEL** (2026-11-29): client corrections ask the host's `edit` check (M1); `client_api.corrections.enabled`
+  (default true, L2); the history page masks like the week grid (L1); `GET entries/{id}/revisions` own entries only
+  (L3); the art. 15 export keyed on the entry owner (L4); a `seq` collision is `CONFLICT_001` (I2).
 - **Hash**: the timesheet hash row of a voided entry gets a `"voided"` element; rows of never-voided entries are
   unchanged, so earlier hashes stay valid.
 
@@ -79,6 +84,8 @@ wanted to discard could not be taken out of their time without deleting it.
 - **FR-CV-008**: Personal data: erasure clears revision actors (`revisionActorsErased`); export section
   `entryRevisions`.
 - **FR-CV-009**: `nowo-tech/correlation-contract` ^0.1, option `correlation_id_provider`.
+- **FR-CV-010** (audit ZEL): `client_api.corrections.enabled`; the edit grant on client corrections; revision texts erased
+  with the entry's (`Doctrine\RevisionTexts`, `revisionTextsErased`); history masks; own-entry history on the client API.
 
 ## Success criteria
 

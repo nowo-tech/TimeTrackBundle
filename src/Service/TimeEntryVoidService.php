@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\TimeTrackBundle\Service;
 
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use InvalidArgumentException;
 use Nowo\CorrelationContract\CorrelationIdProviderInterface;
 use Nowo\TimeTrackBundle\Access\ExactTimeEntryLookup;
@@ -222,7 +223,13 @@ final readonly class TimeEntryVoidService
 
             return $current;
         };
-        $current = $store instanceof UserSerialisedTimeEntryRepositoryInterface ? $store->inUserTransaction($owner, $operation) : $operation();
+        try {
+            $current = $store instanceof UserSerialisedTimeEntryRepositoryInterface ? $store->inUserTransaction($owner, $operation) : $operation();
+        } catch (UniqueConstraintViolationException $race) {
+            // Audit ZEL-TT-I2: two writers took the same revision `seq` (a store without the owner's serialisation):
+            // nothing was written, the request may be retried (409 + CONFLICT_001 + Retry-After).
+            throw TransientStorageFailure::fromPrevious($race, 1);
+        }
 
         try {
             $event = $void ? TimeEntryVoidedEvent::class : TimeEntryUnvoidedEvent::class;

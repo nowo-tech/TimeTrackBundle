@@ -68,6 +68,7 @@ use Nowo\TimeTrackBundle\Controller\TimeTrackCalendarApiController;
 use Nowo\TimeTrackBundle\Controller\TimeTrackClientApiController;
 use Nowo\TimeTrackBundle\Controller\TimeTrackClientDeviceController;
 use Nowo\TimeTrackBundle\Controller\TimeTrackDeviceVerificationController;
+use Nowo\TimeTrackBundle\Controller\TimeTrackManageController;
 use Nowo\TimeTrackBundle\Controller\TimeTrackMeetingsApiController;
 use Nowo\TimeTrackBundle\Controller\TimeTrackMonitoringApiController;
 use Nowo\TimeTrackBundle\Controller\TimeTrackWorkingTimeApiController;
@@ -958,6 +959,8 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
         $registryRef ??= new Reference('doctrine', ContainerInterface::NULL_ON_INVALID_REFERENCE);
         $container->setParameter('nowo_time_track.timesheets', $timesheets);
         $container->setParameter('nowo_time_track.timesheets.enabled', $enabled);
+        // Since 2.5.0 (audit ZEL-TT-L1): the history page masks texts like the week grid.
+        $container->getDefinition(TimeTrackManageController::class)->setArgument('$approverSeesNotes', $timesheets['approver_sees_notes']);
 
         $container->setDefinition(DoctrineOrmTimesheetRepository::class, (new Definition(DoctrineOrmTimesheetRepository::class))
             ->setArguments(['$entityManager' => $emRef, '$managerRegistry' => $registryRef, '$runner' => new Reference(TimeTrackTransactionRunner::class)]));
@@ -1525,7 +1528,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
      */
     private function registerClientApi(ContainerBuilder $container, array $config): void
     {
-        /** @var array{routes: array{include: list<string>}, allowed_origins: list<string>, allow_tauri_webview_origins: bool|null, allow_metadata: bool, settings_provider: string|null, credential_state: string|null, credential_issuer: string|null, task_access_checker: string|null, profile_provider: string|null, backdate: array{max_seconds: int, clock_skew_seconds: int}, idle: array{allow_reassign: bool}, idle_check: array{enabled: bool, threshold_minutes: int, answer_timeout_minutes: int, user_can_disable: bool, provider: string|null}, task_url: array{origin: string|null}, rate_limit: array{cache_pool: string, per_token: int, per_ip: int, device_per_ip: int, window_seconds: int}, audit: array{denial_interval_seconds: int}, device_flow: array{enabled: bool, default_page: bool, verification_uri: string|null, code_ttl: int, interval: int, lookup_limit: int, lookup_window_seconds: int, max_pending_per_prefix: int, max_pending: int, scope_families: array<string, array{label: string, scopes: array<string, string>}>}, prefix: string, user_checker: array{enabled: bool, service: string|null, firewall: string|null, revoke_tokens: bool, required: bool}, context: array{policy: string|null, header: string, required: bool}, capabilities: array{provider: string|null}} $api */
+        /** @var array{routes: array{include: list<string>}, allowed_origins: list<string>, allow_tauri_webview_origins: bool|null, allow_metadata: bool, settings_provider: string|null, credential_state: string|null, credential_issuer: string|null, task_access_checker: string|null, profile_provider: string|null, backdate: array{max_seconds: int, clock_skew_seconds: int}, idle: array{allow_reassign: bool}, idle_check: array{enabled: bool, threshold_minutes: int, answer_timeout_minutes: int, user_can_disable: bool, provider: string|null}, task_url: array{origin: string|null}, rate_limit: array{cache_pool: string, per_token: int, per_ip: int, device_per_ip: int, window_seconds: int}, audit: array{denial_interval_seconds: int}, device_flow: array{enabled: bool, default_page: bool, verification_uri: string|null, code_ttl: int, interval: int, lookup_limit: int, lookup_window_seconds: int, max_pending_per_prefix: int, max_pending: int, scope_families: array<string, array{label: string, scopes: array<string, string>}>}, prefix: string, user_checker: array{enabled: bool, service: string|null, firewall: string|null, revoke_tokens: bool, required: bool}, context: array{policy: string|null, header: string, required: bool}, capabilities: array{provider: string|null}, corrections: array{enabled: bool}} $api */
         $api = $config['client_api'];
         /** @var array{provider: string|null, extension: array<string, string|null>, desktop: array<string, string|null>, min_supported_version: array{provider: string|null, extension: string|null, desktop: string|null, web: string|null}} $distribution */
         $distribution = $config['client_distribution'];
@@ -1541,6 +1544,8 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
         $loggerRef = new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE);
 
         $container->setParameter('nowo_time_track.client_api.allow_metadata', $api['allow_metadata']);
+        // Since 2.5.0 (audit ZEL-TT-L2): client corrections of own entries.
+        $container->getDefinition(TimeTrackCalendarApiController::class)->setArgument('$correctionsEnabled', $api['corrections']['enabled']);
         // Since 1.29 (REQ-API-001): the host API prefix and the full path prefix of the versioned client routes.
         $container->setParameter('nowo_time_track.client_api.prefix', $api['prefix']);
         $container->setParameter('nowo_time_track.client_api.v1_path_prefix', $config['route_prefix'] . $api['prefix'] . TimeTrackRouteLoader::API_SEGMENT . '/' . TimeTrackRouteLoader::API_VERSION);

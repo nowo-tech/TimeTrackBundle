@@ -39,6 +39,7 @@ use Nowo\TimeTrackBundle\Exception\TimeEntryVoidRefusedException;
 use Nowo\TimeTrackBundle\Query\TimeEntryRecord;
 use Nowo\TimeTrackBundle\Routing\TimeTrackRouteLoader;
 use Nowo\TimeTrackBundle\Service\ManualEntryService;
+use Nowo\TimeTrackBundle\Service\TeamAccessGuard;
 use Nowo\TimeTrackBundle\Service\TimeEntryBillableService;
 use Nowo\TimeTrackBundle\Service\TimeEntryHistory;
 use Nowo\TimeTrackBundle\Service\TimeEntryVoidService;
@@ -134,6 +135,10 @@ final readonly class TimeTrackCalendarApiController
         private ?TimeEntryOperationsInterface $operations = null,
         private ?TimeEntryVoidService $voids = null,
         private ?TimeEntryHistory $history = null,
+        // Since 2.5.0 (audit ZEL-TT-M1): the host's edit grant of a correction.
+        private ?TeamAccessGuard $accessGuard = null,
+        // Since 2.5.0 (audit ZEL-TT-L2): `client_api.corrections.enabled` (false = the correction branch answers 404).
+        private bool $correctionsEnabled = true,
     ) {
         $this->clock = $clock ?? new NativeClock();
     }
@@ -566,7 +571,7 @@ final readonly class TimeTrackCalendarApiController
      */
     private function correctEntry(ClientApiPrincipal $principal, array $payload, Request $request, string $id): JsonResponse
     {
-        if (!$this->operations instanceof TimeEntryOperationsInterface) {
+        if (!$this->correctionsEnabled || !$this->operations instanceof TimeEntryOperationsInterface) {
             return $this->notFound($request);
         }
         $correction = $this->correction($payload, $principal);
@@ -576,6 +581,15 @@ final readonly class TimeTrackCalendarApiController
         $retry = $this->rateLimiter->hit('entries_update', $principal->token->getTokenHash(), self::ENTRIES_PER_HOUR, 3600);
         if ($retry > 0) {
             return $this->tooManyRequests($request, $retry);
+        }
+        // Audit ZEL-TT-M1: own entries only (by exact id), then the host's edit grant, as void and billable do. An imported
+        // entry is left to correct() (409 read_only).
+        $entry = $this->billable->find($id);
+        if (!$entry instanceof TimeEntry || $entry->getUserId() !== UserIdResolver::getId($principal->user)) {
+            return $this->notFound($request);
+        }
+        if (!$entry->isReadOnly() && $this->accessGuard?->isEditGranted($principal->user, $entry) !== true) {
+            return $this->responseFactory->error('forbidden', 'This entry cannot be corrected.', Response::HTTP_FORBIDDEN, $request);
         }
 
         try {
@@ -714,10 +728,10 @@ final readonly class TimeTrackCalendarApiController
     }
 
     /**
-     * Since 2.5.0: GET entries/{id}/revisions — the history of an entry the token's user may see (own entries; others'
-     * only where the host grants it): `{revisions: [{seq, kind, changes, actorId, actorErased, channel, reason,
+     * Since 2.5.0: GET entries/{id}/revisions — the history of one of the token user's own entries (audit ZEL-TT-L3:
+     * another user's entry is 404 whatever the host grants; the web page keeps the wider rule): `{revisions: [{seq, kind, changes, actorId, actorErased, channel, reason,
      * correlationId, occurredAt}]}` in timeline order. Scope `entries:read`; 404 `not_found` for an unknown entry or one
-     * the user may not see.
+     * of another user.
      */
     #[Route('/api/time-track/entries/{id}/revisions', name: 'nowo_time_track_api_entries_revisions', methods: ['GET', 'OPTIONS'])]
     public function entryRevisions(Request $request, string $id): Response
@@ -735,7 +749,8 @@ final readonly class TimeTrackCalendarApiController
             return $principal;
         }
         $history = $this->history?->forViewer($principal->user, $id);
-        if ($history === null) {
+        // Audit ZEL-TT-L3: like every client route, the token user's own entries only (the web page keeps the wider rule).
+        if ($history === null || $history['entry']->getUserId() !== UserIdResolver::getId($principal->user)) {
             return $this->notFound($request);
         }
 

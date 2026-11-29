@@ -211,6 +211,9 @@ entry:
   changed_notice: "%corrected% gecorrigeerde en %voided% vervallen registraties in deze periode: vervallen tijd telt niet mee."
 history:
   intro: "%task% · %started% · %minutes% min"
+  intro_masked: "Taak niet zichtbaar · %started% · %minutes% min"
+  intro_no_task: "Geen taak · %started% · %minutes% min"
+  text_erased: "(gewist)"
   seq: "#"
   kind: "Wijziging"
   changes: "Wat er veranderde"

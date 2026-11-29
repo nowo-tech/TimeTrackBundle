@@ -211,6 +211,9 @@ entry:
   changed_notice: "%corrected% voci corrette e %voided% annullate in questo periodo: il tempo annullato non conta."
 history:
   intro: "%task% · %started% · %minutes% min"
+  intro_masked: "Attività non visibile · %started% · %minutes% min"
+  intro_no_task: "Nessuna attività · %started% · %minutes% min"
+  text_erased: "(cancellato)"
   seq: "#"
   kind: "Modifica"
   changes: "Cosa è cambiato"

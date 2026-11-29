@@ -151,14 +151,18 @@ final readonly class TimeTrackPages
      * entry (task or description, start, duration) and its marks; each row is one revision (`TimeEntryRevision`).
      *
      * @param list<TimeEntryRevision> $revisions
+     * @param bool $masked Since audit ZEL-TT-L1: the viewer may not see the task (no title, no description)
+     * @param bool $texts Since audit ZEL-TT-L1: the viewer may read the note / description values of the revisions (else lengths)
      */
-    public function historyPage(TimeEntry $entry, array $revisions): ListPage
+    public function historyPage(TimeEntry $entry, array $revisions, bool $masked = false, bool $texts = true): ListPage
     {
-        $intro = self::label('history.intro', [
-            '%task%'    => $entry->hasTask() ? $entry->getTaskTitleSnapshot() : $entry->getDescription() ?? '',
-            '%started%' => $entry->getStartedAt()->format('Y-m-d H:i'),
-            '%minutes%' => (string) round($entry->getDurationSeconds() / 60, 1),
-        ]);
+        $params = ['%started%' => $entry->getStartedAt()->format('Y-m-d H:i'), '%minutes%' => (string) round($entry->getDurationSeconds() / 60, 1)];
+        $intro  = match (true) {
+            $masked           => self::label('history.intro_masked', $params),
+            $entry->hasTask() => self::label('history.intro', ['%task%' => $entry->getTaskTitleSnapshot()] + $params),
+            $texts            => self::label('history.intro', ['%task%' => $entry->getDescription() ?? ''] + $params),
+            default           => self::label('history.intro_no_task', $params),
+        };
         $status = match (true) {
             $entry->isVoided()    => new PageStatus(self::label('entry.voided'), 'warning'),
             $entry->isCorrected() => new PageStatus(self::label('entry.corrected'), 'info'),
@@ -181,7 +185,7 @@ final readonly class TimeTrackPages
             caption: self::label('page.history'),
             bundle: self::BUNDLE,
             layout: $this->layout(),
-            attributes: ['data-testid' => 'time-track-entry-history'],
+            attributes: ['data-testid' => 'time-track-entry-history', 'data-texts' => $texts ? '1' : '0'],
         );
     }
 

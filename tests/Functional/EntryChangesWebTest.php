@@ -90,19 +90,36 @@ final class EntryChangesWebTest extends FunctionalTestCase
         $this->client->request('GET', '/tools/time-track/entry-history?entry=' . $fixed->getId());
         self::assertResponseStatusCodeSame(404, 'no existence oracle');
 
-        // The approver reads it through the timesheet access.
+        // The approver reads it through the timesheet access; without approver_sees_notes the texts are lengths only.
         $this->client->loginUser($this->approverUser(), 'main');
-        $this->client->request('GET', '/tools/time-track/entry-history?entry=' . $dropped->getId());
+        $this->client->request('GET', '/tools/time-track/entry-history?entry=' . $fixed->getId());
         self::assertResponseIsSuccessful();
+        $approverPage = (string) $this->client->getResponse()->getContent();
+        self::assertStringNotContainsString('Corrected note', $approverPage);
+        self::assertStringContainsString('(text of 14 characters)', $approverPage);
+        self::assertStringContainsString('data-texts="0"', $approverPage);
+        // Audit ZEL-TT-L1: a task the approver cannot track shows no title.
+        $secret = $this->entry($monday->modify('+14 hours'), 600, 'task-secret', 'Secret project');
+        $this->correct($secret, 'Secret note');
+        $this->client->request('GET', '/tools/time-track/entry-history?entry=' . $secret->getId());
+        self::assertResponseIsSuccessful();
+        $masked = (string) $this->client->getResponse()->getContent();
+        self::assertStringNotContainsString('Secret project', $masked);
+        self::assertStringNotContainsString('Secret note', $masked);
+        self::assertStringContainsString('Task not visible', $masked);
+        // An entry without a task: its description is a text, so the header says "No task" to the approver.
+        $free = $this->entry($monday->modify('+15 hours'), 600, null, '');
+        $this->client->request('GET', '/tools/time-track/entry-history?entry=' . $free->getId());
+        self::assertStringContainsString('No task', (string) $this->client->getResponse()->getContent());
 
         // Week grid: badges and the notice for the approver; voided time is in no total.
         $submitted = $sheets->submit($this->managedUser(), 'org-a', $week);
         $grid      = $this->render(['timesheet' => $submitted, 'viewer' => $this->approverUser(), 'options' => ['history_url' => '/history']]);
         self::assertStringContainsString('data-testid="time-track-week-changed"', $grid);
-        self::assertStringContainsString('1 corrected and 1 voided entries', $grid);
+        self::assertStringContainsString('2 corrected and 1 voided entries', $grid);
         self::assertStringContainsString('href="/history?entry=' . $dropped->getId() . '"', $grid);
         self::assertStringContainsString('data-testid="time-track-entry-voided"', $grid);
-        self::assertMatchesRegularExpression('/data-testid="time-track-week-total".*?1:10<\/td>\s*<\/tr>/s', $grid, 'the week total leaves the voided 20 minutes out (1 h + the untouched 10 min)');
+        self::assertMatchesRegularExpression('/data-testid="time-track-week-total".*?1:30<\/td>\s*<\/tr>/s', $grid, 'the week total leaves the voided 20 minutes out (1 h + three entries of 10 min)');
         $plain = $this->render(['timesheet' => $submitted, 'viewer' => $this->approverUser()]);
         self::assertStringNotContainsString('time-track-entry-history-link', $plain, 'no link without history_url');
     }
@@ -132,9 +149,12 @@ final class EntryChangesWebTest extends FunctionalTestCase
         return $twig->createTemplate('{{ nowo_time_track_component(name, props) }}')->render(['name' => 'TimesheetWeekGrid', 'props' => $props]);
     }
 
-    private function entry(DateTimeImmutable $start, int $seconds): TimeEntry
+    private function entry(DateTimeImmutable $start, int $seconds, ?string $taskId = 'task-1', string $title = 'Task'): TimeEntry
     {
-        $entry = (new TimeEntry($this->managedUser(), 'task-1', 'Task', null, $start, $start->modify('+' . $seconds . ' seconds'), $seconds, TimeEntrySource::Web))->assignScopeKey('org-a');
+        $entry = (new TimeEntry($this->managedUser(), $taskId, $title, null, $start, $start->modify('+' . $seconds . ' seconds'), $seconds, TimeEntrySource::Web))->assignScopeKey('org-a');
+        if ($taskId === null) {
+            $entry->describe('Customer ACME');
+        }
         $this->entityManager()->persist($entry);
         $this->entityManager()->flush();
 

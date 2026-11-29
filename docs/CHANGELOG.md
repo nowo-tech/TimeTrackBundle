@@ -312,6 +312,18 @@ history (request UXA-20; the client API never deletes tracked time). See [UPGRAD
   (`/tools/time-track/entry-history?entry=<id>`, template `web_ui.templates.entry_history`).
 - `TimeEntryCorrectedEvent` carries the ChangeSet, the actor, the channel, the reason and the correlation id.
 - Dependency `nowo-tech/correlation-contract` ^0.1 and the option `correlation_id_provider`.
+- Option `client_api.corrections.enabled` (default `true`): `false` turns the client correction branch off (`404`).
+
+### Security (pre-tag audit ZEL)
+
+- ZEL-TT-M1: a client correction asks the host's `edit` access check (`403 forbidden`), like void and billable.
+- ZEL-TT-M2: erasure (both modes) and the anonymisation of entries (also by retention) erase the texts revisions copied
+  (`note` / `description` → `{"erased": true}`, `reason` and `void_reason` NULL), counted in
+  `TimeTrackErasureResult::$revisionTextsErased`.
+- ZEL-TT-L1: the history page masks task titles and texts like the week grid and the reports page.
+- ZEL-TT-L3: `GET entries/{id}/revisions` serves only the token user's own entries.
+- ZEL-TT-L4: the art. 15 export lists the history of the person's own entries; others' texts as lengths only.
+- ZEL-TT-I2: a revision `seq` collision is a transient failure (`409` + `CONFLICT_001` + `Retry-After`), never a 500.
 
 ### Changed
 

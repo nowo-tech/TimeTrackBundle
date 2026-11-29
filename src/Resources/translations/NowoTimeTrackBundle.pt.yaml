@@ -211,6 +211,9 @@ entry:
   changed_notice: "%corrected% entradas corrigidas e %voided% anuladas neste período: o tempo anulado não conta."
 history:
   intro: "%task% · %started% · %minutes% min"
+  intro_masked: "Tarefa não visível · %started% · %minutes% min"
+  intro_no_task: "Sem tarefa · %started% · %minutes% min"
+  text_erased: "(apagado)"
   seq: "#"
   kind: "Alteração"
   changes: "O que mudou"

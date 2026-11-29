@@ -139,6 +139,13 @@ From **2.4.x** (a minor: one schema change, no code change needed). TimeTrack 2.
 keeps an immutable history of every change, and lets clients correct and void their own entries (request UXA-20; the
 client API never deletes tracked time).
 
+> **New client write capability, on by default.** Any token with `entries:write` can now correct the start, end, note,
+> description and allocation of its user's own live entries (`PATCH entries/{id}` without `billable`), **even with
+> `manual_entries.enabled: false`**. Every correction is marked, recorded as a revision, shown to approvers, refused in
+> locked / approved / submitted periods and subject to your `edit` access check. To keep 2.4 behaviour set
+> `client_api.corrections.enabled: false` (the correction answers `404`), or deny the `edit` action in your access-check
+> listener for the entries you protect.
+
 ### Schema
 
 Apply the reference scripts of `docs/sql/2.5.0` (default table prefix; adapt it if you changed `table_prefix`). They add
@@ -238,14 +245,19 @@ reference columns): the bundle's schema tool gives it the binary NO PAD collatio
 - **Correlation id.** The bundle now requires `nowo-tech/correlation-contract` (^0.1). The id stored on each revision is
   `current()` of the service set in `correlation_id_provider`, else of your service registered under
   `Nowo\CorrelationContract\CorrelationIdProviderInterface`, else none.
-- **Personal data.** `erase()` keeps the revisions and clears only who made them (`actor_ref` null, `actor_erased`
-  true) and the `voided_by` / `corrected_by` marks (`TimeTrackErasureResult::$revisionActorsErased`). `export()` has a
-  new `entryRevisions` section (the changes the user made).
+- **Personal data.** `erase()` keeps the revisions: it clears who made them (`actor_ref` null, `actor_erased` true) and
+  the `voided_by` / `corrected_by` marks, and in both modes erases the texts the revisions of the person's entries copied
+  (`note` / `description` values become `{"erased": true}`, `reason` and the entry's `void_reason` NULL); the
+  anonymisation of entries (also by retention) does the same. Counts: `revisionActorsErased`, `revisionTextsErased`.
+  `export()` has a new `entryRevisions` section: the history of the person's own entries (also changes others made) and
+  the person's changes to others' entries with texts as lengths. See [USAGE.md](USAGE.md#corrected-and-voided-entries-25).
+- **Sums of your own.** If you add up `TimeEntryQueryInterface::list()`, `GET entries` or the timer / entry events
+  yourself, skip voided entries (`isVoided()`, `voided`, `TimeEntryVoidedEvent`).
 - **Web UI.** New manage route `entry_history` (`/tools/time-track/entry-history?entry=<id>`, name
   `nowo_time_track_entry_history`, template `web_ui.templates.entry_history`): the history of an entry for whoever may
   see it or its timesheet. The reports page and the week grid show "Corrected" / "Voided" badges; pass the history URL to
   the week grid with the new option `history_url` to link them. Keep the new route behind your firewall like the others.
-- **Client API.** New routes `entries_void`, `entries_unvoid`, `entries_revisions`; `PATCH entries/{id}` also
+- **Client API.** New routes `entries_void`, `entries_unvoid`, `entries_revisions` (own entries only); `PATCH entries/{id}` also
   corrects. A host with `client_api.routes.include` adds the keys it offers (`entries_void` needs `entries_unvoid`). See
   [CLIENT-API.md](CLIENT-API.md#changes-in-25-correct-void-and-history).
 - **Clients.** Discard of a too-short timer entry: `POST timer/stop`, then `POST entries/{id}/void`. Request

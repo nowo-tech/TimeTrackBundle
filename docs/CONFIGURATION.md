@@ -549,6 +549,8 @@ nowo_time_track:
   also the correction of an own entry), and since 2.5.0 `entries_void`, `entries_unvoid`
   (`POST /api/time-track/entries/{id}/void` / `unvoid`) and `entries_revisions` (`GET /api/time-track/entries/{id}/revisions`),
   always on with the client API.
+- Since 2.5.0: `client_api.corrections.enabled` (default `true`): client corrections of own entries (`PATCH
+  entries/{id}` without `billable`); `false` answers `404` on that branch. Not tied to `manual_entries.enabled`.
 - Since 2.5.0: `correlation_id_provider` (service id of a `Nowo\CorrelationContract\CorrelationIdProviderInterface`;
   null = the service registered under that interface, else none): the correlation id stored on entry revisions. The
   manage route `routes.entry_history` (default `/tools/time-track/entry-history`, `nowo_time_track_entry_history`) and its

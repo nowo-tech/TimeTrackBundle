@@ -15,6 +15,7 @@ use Doctrine\Persistence\ManagerRegistry;
 use InvalidArgumentException;
 use LogicException;
 use Nowo\TimeTrackBundle\Doctrine\RecoveringFlusher;
+use Nowo\TimeTrackBundle\Doctrine\RevisionTexts;
 use Nowo\TimeTrackBundle\Doctrine\TimeTrackRows;
 use Nowo\TimeTrackBundle\Doctrine\TimeTrackSavepoint;
 use Nowo\TimeTrackBundle\Entity\TimeEntry;
@@ -931,6 +932,8 @@ final readonly class DoctrineOrmTimeEntryRepository implements FilteredImportedT
     {
         $changed = 0;
         foreach (array_chunk($entryIds, self::FORMER_PERSON_BATCH) as $ids) {
+            // Since 2.5.0: also rows anonymised in memory before this call (the user-deletion listener).
+            RevisionTexts::erase($this->entityManager, array_values($ids));
             $changed += $this->anonymiseWhere(static fn (QueryBuilder $query): QueryBuilder => $query->andWhere('e.id IN (:ids)')->andWhere('e.user IS NULL')->andWhere('e.personRef IS NULL')->setParameter('ids', $ids), $at);
         }
 
@@ -1318,6 +1321,8 @@ final readonly class DoctrineOrmTimeEntryRepository implements FilteredImportedT
                     ->setParameter('id', $row['id'])
                     ->getQuery(), $this->entityManager);
             }
+            // Since 2.5.0 (audit ZEL-TT-M2): the texts their revisions copied, and their void reasons, go with them.
+            RevisionTexts::erase($this->entityManager, array_values(array_column(array_filter($rows, static fn (array $row): bool => $accept === null || $accept($row)), 'id')));
             $this->detachRemoved(array_column($rows, 'id'));
         } while (count($rows) === self::FORMER_PERSON_BATCH);
 
