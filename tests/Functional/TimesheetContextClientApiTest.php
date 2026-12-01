@@ -112,7 +112,23 @@ final class TimesheetContextClientApiTest extends FunctionalTestCase
         $this->policy->failing = [];
         $this->api('GET', '/api/time-track/balance', null, $token);
         self::assertResponseStatusCodeSame(404);
+        $this->policy->contexts = ['org:acme' => 'org-acme', 'personal' => 'personal'];
+        $this->api('GET', '/api/time-track/timesheets', null, $token);
+        self::assertResponseStatusCodeSame(404, 'no context, no timesheet scope');
         $contexts->fail = false;
+    }
+
+    /** TT-1: before the first period of the context's scope there is no current timesheet. */
+    public function testBeforeTheFirstPeriodTheSummaryIsNull(): void
+    {
+        $this->policy->scopes = ['org-acme' => new TimesheetScope('org-acme', 'Acme', null, ['2098-01-01' => TimesheetPeriodKind::Month])];
+        $me                   = $this->api('GET', '/api/time-track/me', null, $this->token(), self::ORG);
+        self::assertIsArray($me);
+        self::assertTrue($me['features']['timesheets'] ?? false);
+        self::assertArrayHasKey('timesheet', $me);
+        self::assertNull($me['timesheet']);
+        $this->api('GET', '/api/time-track/timesheets', null, $this->token(), self::ORG);
+        self::assertResponseStatusCodeSame(404);
     }
 
     public function testAWithdrawNeedsAReason(): void
@@ -177,7 +193,8 @@ final class TimesheetContextClientApiTest extends FunctionalTestCase
         self::assertCount(3, $this->balance->asked, 'an unavailable context and an invalid range never reach the report');
     }
 
-    public function testTheCreateEntriesRouteAnswersItsOwnPreflight(): void
+    /** The preflight of `POST entries` is answered by `GET entries` on the same path (one route per method and path). */
+    public function testThePreflightOfCreateEntriesIsAnswered(): void
     {
         $this->api('OPTIONS', '/api/time-track/v1/entries', null, null, ['HTTP_ORIGIN' => 'chrome-extension://functional', 'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'POST']);
         self::assertResponseStatusCodeSame(204);

@@ -64,7 +64,7 @@ TB-1 (*Log time* into TimeTrack) belongs to TaskBoardBundle.
 - `client_api.balance_provider` → `Client\ClientBalanceSourceInterface` (`isAvailable()`, `report()`); `GET balance`
   and `features.balance` ask it in the request's context (`''` without a context policy), never the bundle's balance;
   range checks before the host; `BalanceReport::$balanceSeconds` nullable, `overtime` may be empty.
-- `nowo_time_track_api_entries_create` accepts `OPTIONS`.
+- `nowo_time_track_api_entries_create` stays `POST` only: its preflight is answered by `GET entries` on the same path (no two routes share a method and path, audit SO P4).
 
 ### ZGG follow-ups
 - L1: purge handles each request once per run and stops at `PURGE_MAX_BATCHES` (1000).

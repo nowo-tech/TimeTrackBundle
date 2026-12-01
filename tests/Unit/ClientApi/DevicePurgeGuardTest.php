@@ -6,6 +6,7 @@ namespace Nowo\TimeTrackBundle\Tests\Unit\ClientApi;
 
 use DateTimeImmutable;
 use Nowo\TimeTrackBundle\Client\ClientAuthenticatorInterface;
+use Nowo\TimeTrackBundle\Dto\DevicePollResult;
 use Nowo\TimeTrackBundle\Entity\DeviceAuthorization;
 use Nowo\TimeTrackBundle\Enum\ClientApiAuditAction;
 use Nowo\TimeTrackBundle\Enum\ClientType;
@@ -21,6 +22,7 @@ use Nowo\TimeTrackBundle\Tests\Support\ServiceCopy;
 use Nowo\TransactionContract\TransientStorageFailure;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
+use stdClass;
 
 use function bin2hex;
 use function random_bytes;
@@ -89,6 +91,17 @@ final class DevicePurgeGuardTest extends TestCase
 
         $this->expectException(TransientStorageFailure::class);
         $service->purgeExpired();
+    }
+
+    /** An approved request whose user is not a security user (a host store's own object) is never exchanged. */
+    public function testAnApprovalWithoutASecurityUserIsNotExchanged(): void
+    {
+        $stack   = new ClientApiStack($this->createStub(ClientAuthenticatorInterface::class), $this->createStub(TaskProviderInterface::class));
+        $request = new DeviceAuthorization(DeviceAuthorizationService::hash('device-code-1'), 'user-1', ClientType::Desktop, 'Device', ['timer:read'], new DateTimeImmutable('2026-11-02 10:10:00'), new DateTimeImmutable('2026-11-02 10:00:00'));
+        $request->approve(new stdClass(), 'cred-1');
+        $stack->devices->save($request);
+
+        self::assertSame(DevicePollResult::EXPIRED, $stack->deviceService->poll('device-code-1')->error);
     }
 
     /**

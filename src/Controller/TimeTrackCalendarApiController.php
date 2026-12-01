@@ -362,7 +362,7 @@ final readonly class TimeTrackCalendarApiController
      * `allocation_required` (never reached with a task or a subject). Since 2.8.0 it answers the CORS preflight
      * (`OPTIONS`) itself, like the other write routes, also when `GET entries` is not routed.
      */
-    #[Route('/api/time-track/entries', name: 'nowo_time_track_api_entries_create', methods: ['POST', 'OPTIONS'])]
+    #[Route('/api/time-track/entries', name: 'nowo_time_track_api_entries_create', methods: ['POST'])]
     public function createEntry(Request $request): Response
     {
         return $this->noStore($this->doCreateEntry($request));

@@ -325,7 +325,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed (2.8.0, unreleased)
 
-- `POST entries` (`nowo_time_track_api_entries_create`) answers its own CORS preflight (`OPTIONS`).
 - `TimesheetTransitionEvent` is no longer `final` (`TimesheetWithdrawnEvent` extends it).
 - `TimesheetService::periodKind()` is deprecated (the default kind of a scope without its own periods).
 

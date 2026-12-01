@@ -211,8 +211,9 @@ Additive (Beacon spec 273, D-20261201-24 / -25). A 2.7 client changes nothing; e
   range the host refuses); 404 when the host has no balance for the user in that context or no report. The body is the
   2.7 report with `scope: null`, `context: "<key>"`, and **`balanceSeconds: null` = the host shows no running balance**
   (show the period totals only); `ledger` may be `[]` and `overtime` `{}`/`[]` (no annual counter).
-- **Preflight of `POST entries`.** `nowo_time_track_api_entries_create` now accepts `OPTIONS` itself (204), like the
-  other write routes, also when `GET entries` is not routed.
+- **Preflight of `POST entries`.** Checked: `nowo_time_track_api_entries_create` stays `POST` only; its `OPTIONS` is
+  answered (204) by `GET entries` (`nowo_time_track_api_entries`, `GET|OPTIONS`, same path), because no two routes
+  may share a method and path (audit SO P4). A host whose browser client creates entries routes both.
 
 ## Changes in 2.7 (sliding sessions and several families)
 

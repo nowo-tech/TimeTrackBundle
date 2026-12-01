@@ -1,5 +1,0 @@
-PHPUnit 10.5.67 by Sebastian Bergmann and contributors.
-
-Runtime:       PHP 8.2.36 with PCOV 1.0.12
-Configuration: /app/phpunit.xml.dist
-

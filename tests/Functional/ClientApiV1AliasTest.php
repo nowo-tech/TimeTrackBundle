@@ -58,7 +58,7 @@ final class ClientApiV1AliasTest extends FunctionalTestCase
         ['nowo_time_track_api_suggestions_accept', '/api/time-track/suggestions/accept', 'nowo_time_track_api_v1_suggestions_accept', '/api/time-track/v1/suggestions/accept', 'POST|OPTIONS'],
         ['nowo_time_track_api_suggestions_dismiss', '/api/time-track/suggestions/dismiss', 'nowo_time_track_api_v1_suggestions_dismiss', '/api/time-track/v1/suggestions/dismiss', 'POST|OPTIONS'],
         ['nowo_time_track_api_suggestions_resolve_keys', '/api/time-track/suggestions/resolve-keys', 'nowo_time_track_api_v1_suggestions_resolve_keys', '/api/time-track/v1/suggestions/resolve-keys', 'POST|OPTIONS'],
-        ['nowo_time_track_api_entries_create', '/api/time-track/entries', 'nowo_time_track_api_v1_entries_create', '/api/time-track/v1/entries', 'POST|OPTIONS'],
+        ['nowo_time_track_api_entries_create', '/api/time-track/entries', 'nowo_time_track_api_v1_entries_create', '/api/time-track/v1/entries', 'POST'],
         ['nowo_time_track_api_entries_update', '/api/time-track/entries/{id}', 'nowo_time_track_api_v1_entries_update', '/api/time-track/v1/entries/{id}', 'PATCH|OPTIONS'],
         ['nowo_time_track_client_me_meetings', '/api/time-track/me/meetings', 'nowo_time_track_api_v1_me_meetings', '/api/time-track/v1/me/meetings', 'GET|OPTIONS'],
         ['nowo_time_track_api_monitoring_acknowledge', '/api/time-track/monitoring/acknowledge', 'nowo_time_track_api_v1_monitoring_acknowledge', '/api/time-track/v1/monitoring/acknowledge', 'POST|OPTIONS'],

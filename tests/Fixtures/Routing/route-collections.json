@@ -697,8 +697,7 @@
                 "host": "",
                 "schemes": [],
                 "methods": [
-                    "POST",
-                    "OPTIONS"
+                    "POST"
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::createEntry"
@@ -1672,8 +1671,7 @@
                 "host": "",
                 "schemes": [],
                 "methods": [
-                    "POST",
-                    "OPTIONS"
+                    "POST"
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::createEntry"
@@ -2726,8 +2724,7 @@
                 "host": "",
                 "schemes": [],
                 "methods": [
-                    "POST",
-                    "OPTIONS"
+                    "POST"
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::createEntry"
@@ -3751,8 +3748,7 @@
                 "host": "",
                 "schemes": [],
                 "methods": [
-                    "POST",
-                    "OPTIONS"
+                    "POST"
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::createEntry"
@@ -4836,8 +4832,7 @@
                 "host": "",
                 "schemes": [],
                 "methods": [
-                    "POST",
-                    "OPTIONS"
+                    "POST"
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::createEntry"
@@ -5861,8 +5856,7 @@
                 "host": "",
                 "schemes": [],
                 "methods": [
-                    "POST",
-                    "OPTIONS"
+                    "POST"
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::createEntry"
@@ -6965,8 +6959,7 @@
                 "host": "",
                 "schemes": [],
                 "methods": [
-                    "POST",
-                    "OPTIONS"
+                    "POST"
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::createEntry"
@@ -7990,8 +7983,7 @@
                 "host": "",
                 "schemes": [],
                 "methods": [
-                    "POST",
-                    "OPTIONS"
+                    "POST"
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::createEntry"
@@ -9075,8 +9067,7 @@
                 "host": "",
                 "schemes": [],
                 "methods": [
-                    "POST",
-                    "OPTIONS"
+                    "POST"
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::createEntry"
@@ -10050,8 +10041,7 @@
                 "host": "",
                 "schemes": [],
                 "methods": [
-                    "POST",
-                    "OPTIONS"
+                    "POST"
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::createEntry"
@@ -11048,8 +11038,7 @@
                 "host": "",
                 "schemes": [],
                 "methods": [
-                    "POST",
-                    "OPTIONS"
+                    "POST"
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::createEntry"
@@ -12073,8 +12062,7 @@
                 "host": "",
                 "schemes": [],
                 "methods": [
-                    "POST",
-                    "OPTIONS"
+                    "POST"
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::createEntry"
@@ -13158,8 +13146,7 @@
                 "host": "",
                 "schemes": [],
                 "methods": [
-                    "POST",
-                    "OPTIONS"
+                    "POST"
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::createEntry"
@@ -14133,8 +14120,7 @@
                 "host": "",
                 "schemes": [],
                 "methods": [
-                    "POST",
-                    "OPTIONS"
+                    "POST"
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackCalendarApiController::createEntry"
