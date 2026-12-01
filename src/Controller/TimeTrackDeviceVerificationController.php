@@ -127,6 +127,11 @@ final class TimeTrackDeviceVerificationController extends AbstractController
 
         $form = $this->decisionForm($authorization, $decision, $user);
         $form->handleRequest($request);
+        // Since 2.7.0 (audit ZFZ-I5): a valid CSRF token with a family the person may no longer approve (the list changed
+        // since the page was shown, or a forged value) shows the request again with the current list; nothing is decided.
+        if ($form->isSubmitted() && $form->getErrors()->count() === 0 && $form->has('families') && !$form->get('families')->isValid()) {
+            return $this->confirm($authorization, $user);
+        }
         if (!$form->isSubmitted() || !$form->isValid()) {
             throw new AccessDeniedException('Invalid CSRF token.');
         }

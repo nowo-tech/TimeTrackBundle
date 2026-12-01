@@ -191,12 +191,16 @@ Additive (Beacon Desktop request, Q-BD-6 option B). A 2.6 client changes nothing
 
 ### Sliding session expiry
 
-- A token's `expiresAt` (as answered by `login` / `device/token`) is its **initial** expiry (`clients.token_ttl`).
-- Each authenticated request refreshes the token's last use at most every 5 minutes; that refresh also moves the expiry
-  to `min(now + clients.session_idle_ttl, issued + clients.session_absolute_ttl)` (defaults 30 days / 90 days). A token
+- **Off by default:** a host turns it on with `clients.session_sliding: true` (Beacon does). Off, nothing changes: a
+  token expires `clients.token_ttl` after sign-in.
+- On: a token's `expiresAt` (as answered by `login` / `device/token`) is its **initial** expiry (`token_ttl`, at most
+  `session_absolute_ttl`). A request that passes every check (account, credential, rate limit, family, scope, context,
+  module) and refreshes the token's last use (at most every 5 minutes) also moves the expiry to
+  `min(now + clients.session_idle_ttl, issued + clients.session_absolute_ttl)` (defaults 30 days / 90 days). A token
   used at least once per idle window stays valid until the absolute cap, then the client signs in again.
 - Never for a token that expired, was revoked, whose account is disabled or whose credential is inactive (those answer
-  `401 invalid_token` as before). Clients should treat `401 invalid_token` as "sign in again", whatever expiry they saw.
+  `401 invalid_token` as before), nor for a refused request. Clients should treat `401 invalid_token` as "sign in
+  again", whatever expiry they saw.
 
 ### Several families in one approval
 

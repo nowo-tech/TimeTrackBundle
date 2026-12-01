@@ -232,6 +232,30 @@ class DeviceAuthorization
     }
 
     /**
+     * Since 2.7.0 (audit ZFZ-L4): the credentials minted at approval whose token was never fetched (family => credential
+     * id): the request's own credential while it is approved and not consumed, or each approved family's.
+     *
+     * @return array<string, string>
+     */
+    public function getUnclaimedCredentials(): array
+    {
+        if ($this->status !== DeviceAuthorizationStatus::Approved) {
+            return [];
+        }
+        if ($this->families === null) {
+            return $this->credentialId !== null ? [$this->scopeFamily => $this->credentialId] : [];
+        }
+        $unclaimed = [];
+        foreach ($this->families as $entry) {
+            if ($entry['state'] === self::FAMILY_APPROVED && $entry['credentialId'] !== null) {
+                $unclaimed[$entry['family']] = $entry['credentialId'];
+            }
+        }
+
+        return $unclaimed;
+    }
+
+    /**
      * Since 2.7.0: whether every offered family of a multi-family request was answered to the device (issued or
      * closed), so the request can go.
      */

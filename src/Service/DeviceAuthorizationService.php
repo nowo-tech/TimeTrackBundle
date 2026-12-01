@@ -33,6 +33,7 @@ use Nowo\TimeTrackBundle\Port\Internal\UserReferenceResolverInterface;
 use Nowo\TimeTrackBundle\Port\TimeTrackUserRefs;
 use Nowo\TimeTrackBundle\Repository\DeviceAuthorizationRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmDeviceAuthorizationRepository;
+use Nowo\TimeTrackBundle\Repository\ExpiredDeviceAuthorizationRepositoryInterface;
 use Nowo\TimeTrackBundle\Support\IpPrefix;
 use Nowo\TimeTrackBundle\Support\UserIdResolver;
 use Nowo\TimeTrackBundle\ValueObject\Uuid;
@@ -86,6 +87,9 @@ final readonly class DeviceAuthorizationService
     public const USER_CODE_LENGTH = 8;
 
     public const CLIENT_NAME_MAX_LENGTH = 100;
+
+    /** Since 2.7.0 (audit ZFZ-L4): audit reason of a credential revoked because its token was never fetched. */
+    public const EXPIRED_UNCLAIMED = 'device_code_expired';
 
     /** Retry-After (seconds) when the global cap of unexpired requests is reached. */
     public const CAPACITY_RETRY_AFTER = 60;
@@ -303,8 +307,13 @@ final readonly class DeviceAuthorizationService
             }
             if ($refusal !== null) {
                 $current->deny($this->userReferences->reference($user));
+                // Since 2.7.0 (audit ZFZ-I1): one `device_denied` per offered family.
+                $all = [];
+                foreach ($current->getOfferedFamilies() as $offered) {
+                    $all[$offered->family] = $refusal === DeviceAuthorizationRefusedException::LINK_MISMATCH ? $refusal : ($denied[$offered->family] ?? $refusal);
+                }
 
-                return ['refused' => $refusal, 'denied' => []];
+                return ['refused' => $refusal, 'denied' => $all];
             }
             // Since 2.2.0: the family-aware issuer gets the family, its scopes and the device key (a request created
             // before 2.2 gets a new device key now).
@@ -334,8 +343,6 @@ final readonly class DeviceAuthorizationService
             $this->auditor->record(ClientApiAuditAction::DeviceDenied, $user, null, $current->getClientType(), $clientIp, $reason, $family);
         }
         if (isset($outcome['refused'])) {
-            $this->auditor->record(ClientApiAuditAction::DeviceDenied, $user, null, $current->getClientType(), $clientIp, $outcome['refused'], $current->getScopeFamily());
-
             throw new DeviceAuthorizationRefusedException($outcome['refused']);
         }
         $credentials = $outcome['credentials'];
@@ -411,7 +418,10 @@ final readonly class DeviceAuthorizationService
 
             return null;
         });
-        $this->auditor->record(ClientApiAuditAction::DeviceDenied, $user, null, $current->getClientType(), $clientIp, $reason, $current->getScopeFamily());
+        // Since 2.7.0 (audit ZFZ-I1): one `device_denied` per offered family.
+        foreach ($current->getOfferedFamilies() as $offered) {
+            $this->auditor->record(ClientApiAuditAction::DeviceDenied, $user, null, $current->getClientType(), $clientIp, $reason, $offered->family);
+        }
     }
 
     /**
@@ -462,6 +472,8 @@ final readonly class DeviceAuthorizationService
         if ($authorization->isExpired($now)) {
             // @igor-ignore - Request-scoped value or I/O delegate (response, clock value, repository call); no worker state.
             $this->repository->remove($authorization);
+            // Since 2.7.0 (audit ZFZ-L4): credentials minted for tokens never fetched are revoked, best effort.
+            $this->revokeUnclaimed($authorization, $clientIp);
 
             return DevicePollResult::error(DevicePollResult::EXPIRED);
         }
@@ -480,6 +492,23 @@ final readonly class DeviceAuthorizationService
             DeviceAuthorizationStatus::Approved => $this->exchange($authorization, $clientIp),
             default                             => $this->pending($authorization),
         };
+    }
+
+    /**
+     * Since 2.7.0 (audit ZFZ-L4): deletes the expired requests and returns how many were deleted. Before that, the host
+     * credentials minted for an approved request (or family) whose token was never fetched are revoked, best effort
+     * ({@see OrphanedCredentialRevokerInterface}; audited `device_denied` with reason `device_code_expired`). Needs a store
+     * implementing {@see ExpiredDeviceAuthorizationRepositoryInterface} (the bundle's); otherwise it only purges.
+     */
+    public function purgeExpired(): int
+    {
+        if ($this->repository instanceof ExpiredDeviceAuthorizationRepositoryInterface) {
+            foreach ($this->repository->findExpiredApproved() as $expired) {
+                $this->revokeUnclaimed($expired, null);
+            }
+        }
+
+        return $this->repository->purgeExpired();
     }
 
     /**
@@ -514,6 +543,13 @@ final readonly class DeviceAuthorizationService
     public static function hash(string $code): string
     {
         return hash('sha256', $code);
+    }
+
+    private function revokeUnclaimed(DeviceAuthorization $authorization, ?string $clientIp): void
+    {
+        foreach ($authorization->getUnclaimedCredentials() as $family => $credentialId) {
+            $this->revokeRefused($authorization->getUser(), $credentialId, $authorization->getClientType(), $family, $clientIp, self::EXPIRED_UNCLAIMED);
+        }
     }
 
     /**
@@ -677,7 +713,7 @@ final readonly class DeviceAuthorizationService
         }
 
         // Expired rows are useless (polling one answers expired_token like an unknown code): drop them first.
-        $this->repository->purgeExpired();
+        $this->purgeExpired();
         if ($this->repository->countUnexpired() >= $this->maxPending) {
             throw new DeviceFlowCapacityExceededException(self::CAPACITY_RETRY_AFTER);
         }

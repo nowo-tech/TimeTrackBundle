@@ -167,10 +167,9 @@ final readonly class ClientApiGuard
             return ClientTokenCheck::refused('invalid_token');
         }
 
-        // Since 1.29 (audit SO-I1): the last-used time is written only for an account that passed the check. Since 2.7.0
-        // also only for an active credential, because the touch now slides the expiry: a disabled account or a revoked
-        // credential never extends its token.
-        $this->authService->touchIfStale($token);
+        // Since 1.29 (audit SO-I1): the last-used time is written only for an account that passed the check (since 2.7.0
+        // also only for an active credential).
+        $touched = $this->authService->touchIfStale($token);
 
         $settings = $this->settingsProvider->getSettings();
         $retry    = $this->rateLimiter->hit('token', $token->getTokenHash(), $settings->perTokenLimit, $settings->windowSeconds);
@@ -215,6 +214,12 @@ final readonly class ClientApiGuard
             $this->auditor->denied(ClientCapabilitiesResolver::MODULE_FORBIDDEN, $token, $clientIp);
 
             return ClientTokenCheck::refused(ClientCapabilitiesResolver::MODULE_FORBIDDEN, 0, $scopeFamily, $token);
+        }
+
+        // Since 2.7.0 (audit ZFZ-L2): the expiry slides only for a request that passed every check (account, credential,
+        // rate limit, family, scope, context, module), at most once per last-used refresh.
+        if ($touched) {
+            $this->authService->slideExpiry($token);
         }
 
         return ClientTokenCheck::passed($token, $user, $contextKey);

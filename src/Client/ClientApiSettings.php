@@ -28,7 +28,7 @@ final readonly class ClientApiSettings
     /** Instance idle-check settings (since 1.10, clamped into range). */
     public IdleCheckSettings $idleCheck;
 
-    /** Since 2.7.0: sliding idle window of a client token in seconds (at least 60, at most the absolute cap). */
+    /** Since 2.7.0: sliding idle window of a client token in seconds (at least 60, at most the absolute cap); used only with {@see self::$sessionSliding}. */
     public int $sessionIdleTtlSeconds;
 
     /** Since 2.7.0: absolute lifetime cap of a client token after its issue time in seconds (at least 60). */
@@ -42,6 +42,9 @@ final readonly class ClientApiSettings
 
     /** Since 2.7.0: the smallest idle window or absolute cap accepted. */
     public const SESSION_TTL_MIN = 60;
+
+    /** Since 2.7.0 (audit ZFZ-L5): the largest token lifetime, idle window or absolute cap used (10 years). */
+    public const SESSION_TTL_MAX = 315_360_000;
 
     /**
      * @param list<string> $allowedOrigins Exact CORS origins (`chrome-extension://<id>`, `moz-extension://<uuid>`, `extension://<id>`); no wildcard
@@ -58,7 +61,8 @@ final readonly class ClientApiSettings
      * @param int $idleCheckAnswerTimeoutMinutes Minutes the idle prompt waits for an answer, 1..30 (since 1.10)
      * @param bool $idleCheckUserCanDisable Whether users may turn the idle check off in the client (since 1.10.1)
      * @param int $sessionIdleTtlSeconds Since 2.7.0: sliding idle window of a client token (clamped to 60..absolute cap; a provider is never trusted)
-     * @param int $sessionAbsoluteTtlSeconds Since 2.7.0: absolute cap after the issue time (at least 60)
+     * @param int $sessionAbsoluteTtlSeconds Since 2.7.0: absolute cap after the issue time (60 s to 10 years)
+     * @param bool $sessionSliding Since 2.7.0 (owner decision after audit ZFZ): whether used tokens slide (default off: the 2.6 fixed expiry)
      */
     public function __construct(
         array $allowedOrigins = [],
@@ -76,13 +80,22 @@ final readonly class ClientApiSettings
         bool $idleCheckUserCanDisable = false,
         int $sessionIdleTtlSeconds = self::SESSION_IDLE_TTL,
         int $sessionAbsoluteTtlSeconds = self::SESSION_ABSOLUTE_TTL,
+        public bool $sessionSliding = false,
     ) {
         $this->allowedOrigins = array_values(array_unique($allowedOrigins));
         $this->windowSeconds  = max(1, $windowSeconds);
         $this->backdate       = new BackdateLimits($backdateMaxSeconds, $clockSkewSeconds);
         $this->idleCheck      = new IdleCheckSettings($idleCheckEnabled, $idleCheckThresholdMinutes, $idleCheckAnswerTimeoutMinutes, $idleCheckUserCanDisable);
         // Since 2.7.0 (REQ-RUNTIME-004 rule 9): an idle window above the cap fails closed to the cap (the shorter value).
-        $this->sessionAbsoluteTtlSeconds = max(self::SESSION_TTL_MIN, $sessionAbsoluteTtlSeconds);
-        $this->sessionIdleTtlSeconds     = min($this->sessionAbsoluteTtlSeconds, max(self::SESSION_TTL_MIN, $sessionIdleTtlSeconds));
+        $this->sessionAbsoluteTtlSeconds = self::clampTtl($sessionAbsoluteTtlSeconds);
+        $this->sessionIdleTtlSeconds     = min($this->sessionAbsoluteTtlSeconds, self::clampTtl($sessionIdleTtlSeconds));
+    }
+
+    /**
+     * Since 2.7.0: a lifetime in seconds clamped to 60 s .. 10 years (audit ZFZ-L5: no date overflow).
+     */
+    public static function clampTtl(int $seconds): int
+    {
+        return min(self::SESSION_TTL_MAX, max(self::SESSION_TTL_MIN, $seconds));
     }
 }

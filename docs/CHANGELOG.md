@@ -298,12 +298,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (2.7.0)
 
-- **Sliding client-session expiry** (Beacon Desktop request). New `clients.session_idle_ttl` (default 30 days) and
+- **Sliding client-session expiry, opt-in** (Beacon Desktop request; off by default after audit ZFZ). New
+  `clients.session_sliding` (default `false`: the 2.6 fixed expiry), `clients.session_idle_ttl` (default 30 days) and
   `clients.session_absolute_ttl` (default 90 days), also served by `ClientApiSettingsProviderInterface`
-  (`ClientApiSettings::$sessionIdleTtlSeconds` / `$sessionAbsoluteTtlSeconds`, REQ-RUNTIME-004). The throttled
-  last-used touch moves a token's expiry to min(now + idle, issued + absolute) with one conditional update
-  (`Repository\SlidingClientTokenRepositoryInterface`): only forward, never past the cap, never for an expired or revoked
-  token, a disabled account or an inactive credential. `clients.token_ttl` keeps its meaning as the initial expiry.
+  (`ClientApiSettings::$sessionSliding`, `$sessionIdleTtlSeconds`, `$sessionAbsoluteTtlSeconds`, REQ-RUNTIME-004). When
+  on, an accepted request that refreshes the last-used time moves the token's expiry to min(now + idle, issued +
+  absolute) with one conditional update (`Repository\SlidingClientTokenRepositoryInterface`,
+  `ClientAuthService::slideExpiry()`): only forward, never past the cap, never for an expired or revoked token, a
+  disabled account, an inactive credential or a refused request; the initial expiry is capped at the absolute cap.
 - **One device approval for several scope families** (Beacon Desktop Q-BD-6 option B). `device/code` accepts
   `families: [{family, scopes?}, …]`; unknown families and scopes are dropped (with a Bearer link token, also the
   families its owner may not be granted) and the answer lists the families offered (`families`, always present). The
@@ -318,8 +320,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed (2.7.0)
 
 - Demo: Symfony 8.2.
-- The client API touches a token's last-used time only after the credential check too (it also slides the expiry now),
-  so a token of an inactive credential is no longer marked as used.
+- The client API touches a token's last-used time only after the credential check too, so a token of an inactive
+  credential is no longer marked as used. `ClientAuthService::touchIfStale()` returns whether it refreshed it.
+- `clients.token_ttl` above 10 years is used as 10 years (audit ZFZ-L5: no date overflow).
+- Device denials are audited once per offered family. A family that may no longer be approved when the approval form is
+  posted shows the request again instead of a 403.
+- Host credentials minted for a device token that was never fetched are revoked, best effort, when the request expires
+  (`OrphanedCredentialRevokerInterface`, reason `device_code_expired`; also by `nowo:time-track:client-tokens:purge`,
+  `Repository\ExpiredDeviceAuthorizationRepositoryInterface`).
 
 ### Security (2.7.0)
 

@@ -9,24 +9,27 @@ instead of one device flow per family. Beacon added: a revoked credential and a 
 multi-family approval keeps the approval page's re-authentication; families are filtered by
 `ClientCapabilitiesResolver::canGrant` for the approving person.
 
-**Related docs**: [`docs/CLIENT-API.md`](../../docs/CLIENT-API.md#changes-in-270-sliding-sessions-and-several-families),
+**Related docs**: [`docs/CLIENT-API.md`](../../docs/CLIENT-API.md#changes-in-27-sliding-sessions-and-several-families),
 [`docs/CONFIGURATION.md`](../../docs/CONFIGURATION.md), [`docs/SECURITY.md`](../../docs/SECURITY.md),
 [`docs/CONCURRENCY.md`](../../docs/CONCURRENCY.md), [`docs/UPGRADING.md`](../../docs/UPGRADING.md#to-270)
 
 ## Contract
 
-### 1. Sliding expiry
+### 1. Sliding expiry (opt-in; owner decision 2026-12-01 after audit ZFZ: off by default)
 
-- Config `clients.session_idle_ttl` (seconds, default 2 592 000 = 30 days, min 60) and `clients.session_absolute_ttl`
-  (default 7 776 000 = 90 days, min 60); idle ≤ absolute or the build fails. Served at runtime by
-  `ClientApiSettingsProviderInterface` (`ClientApiSettings::$sessionIdleTtlSeconds`, `$sessionAbsoluteTtlSeconds`;
-  REQ-RUNTIME-004, not env-only); values from a provider are clamped (idle above the cap becomes the cap).
-- `ClientAuthService::touchIfStale()` (every 5 minutes at most) also slides the expiry to
-  `min(now + idle, createdAt + absolute)` through `SlidingClientTokenRepositoryInterface::slideExpiry()`: one conditional
-  update `WHERE id = ? AND expires_at > now AND expires_at < new`.
+- Config `clients.session_sliding` (bool, default `false` = the 2.6 fixed expiry, exactly), `clients.session_idle_ttl`
+  (seconds, default 2 592 000 = 30 days) and `clients.session_absolute_ttl` (default 7 776 000 = 90 days), both 60 s to
+  10 years. No combination fails the build: idle above the cap is used as the cap. Served at runtime by
+  `ClientApiSettingsProviderInterface` (`ClientApiSettings::$sessionSliding`, `$sessionIdleTtlSeconds`,
+  `$sessionAbsoluteTtlSeconds`; REQ-RUNTIME-004, not env-only); provider values are clamped.
+- One switch, not "idle null = off": the switch states the intent, keeps both windows typed ints with stable defaults,
+  and lets a provider toggle it without inventing a sentinel value.
+- `ClientAuthService::touchIfStale()` refreshes the last-used time only (returns whether it did);
+  `ClientApiGuard::run()` calls `ClientAuthService::slideExpiry()` on its success tail (after account, credential, rate
+  limit, family, scope, context and module checks) when the touch happened. The slide is one conditional update
+  `WHERE id = ? AND expires_at > now AND expires_at < new` to `min(now + idle, createdAt + absolute)`.
+- With sliding on, the initial expiry is min(`token_ttl`, absolute); `token_ttl` is clamped to 10 years.
 - `createdAt` is the mint time (immutable, `getIssuedAt()`): no new column.
-- `ClientApiGuard` touches only after the account check **and** the credential check.
-- `clients.token_ttl` = the initial expiry (unchanged meaning).
 
 ### 2. Several families in one approval
 
@@ -46,10 +49,14 @@ multi-family approval keeps the approval page's re-authentication; families are 
   today's token shape once, then `expired_token`; unticked / not offered / refused at exchange (account inactive,
   family unregistered, capability lost — credential revoked best effort) → `access_denied` for that family only. The
   state moves under the row lock; the row goes when every family was answered, or at expiry.
+- At expiry (`device/token` on the expired code, the capacity purge, the purge command) the credentials of approved
+  families (or an approved single request) never exchanged are revoked best effort through
+  `OrphanedCredentialRevokerInterface` (audit ZFZ-L4).
+- Denials are audited once per offered family; a family no longer approvable when the form is posted re-shows the page.
 
 ## Tests
 
-`tests/Unit/Service/ClientSessionSlidingTest.php` (window, cap, never shorten, no slide between touches / without the
+`tests/Unit/Service/ClientSessionSlidingTest.php` (off by default, window, cap, never shorten, refused requests, touch-only resolve, initial cap, 10-year clamp, no slide between touches / without the
 port / expired / revoked / revoked credential / disabled account, clamping), `tests/Functional/DeviceFamiliesSchemaTest.php`
 (reference SQL on every platform, demo migration, UPGRADING, conditional update on the real platform),
 `tests/Functional/DeviceFamiliesClientApiTest.php` (end to end, untick, nothing ticked / deny, capabilities at approval

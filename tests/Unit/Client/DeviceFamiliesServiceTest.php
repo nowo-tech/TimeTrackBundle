@@ -94,6 +94,7 @@ final class DeviceFamiliesServiceTest extends TestCase
             self::assertSame(DeviceAuthorizationRefusedException::NOTHING_SELECTED, $refused->reason);
         }
         self::assertSame(DeviceAuthorizationStatus::Denied, $pending->getStatus());
+        self::assertSame(['device_denied:time:scope_family_not_selected', 'device_denied:chat:scope_family_not_selected'], $this->audit(), 'one event per offered family');
 
         $this->capabilities->allowed = ['tasks'];
         $other                       = $this->pending($service, [$this->time(), $this->chat()]);
@@ -156,6 +157,31 @@ final class DeviceFamiliesServiceTest extends TestCase
 
         self::assertSame('access_denied', $service->poll($grant->deviceCode, null, 'time')->error, 'an approval with no security user never mints');
         self::assertSame('access_denied', $service->poll($grant->deviceCode, null, 'chat')->error);
+    }
+
+    /** Audit ZFZ-L4: credentials minted for tokens never fetched are revoked at expiry (poll) and at purge. */
+    public function testUnclaimedCredentialsAreRevokedAtExpiry(): void
+    {
+        $service = $this->service();
+        $multi   = $service->startFamilies(ClientType::Desktop, 'Laptop', [$this->time(), $this->chat(), $this->tasks()]);
+        $pending = $service->findPending($multi->userCode, $this->user);
+        self::assertInstanceOf(DeviceAuthorization::class, $pending);
+        $service->approve($pending, $this->user, null, ['time', 'chat']);
+        self::assertSame('time', $service->poll($multi->deviceCode)->token['scopeFamily'] ?? null);
+
+        $single = $service->startFamily(ClientType::Desktop, 'Phone', $this->time());
+        $other  = $service->findPending($single->userCode, $this->user);
+        self::assertInstanceOf(DeviceAuthorization::class, $other);
+        $service->approve($other, $this->user);
+        $service->startFamily(ClientType::Desktop, 'Tablet', $this->time()); // never approved
+
+        $this->stack->clock->sleep(601);
+        self::assertSame('expired_token', $service->poll($single->deviceCode)->error);
+        self::assertSame([['cred-3', 'time']], $this->minter->revoked, 'the single request\'s credential');
+        self::assertSame(2, $service->purgeExpired(), 'the multi request and the never-approved one go');
+        self::assertSame([['cred-3', 'time'], ['cred-2', 'chat']], $this->minter->revoked, 'only the unfetched family; tasks was never approved');
+        self::assertSame([], $this->stack->devices->all());
+        self::assertContains('device_denied:chat:device_code_expired', $this->audit());
     }
 
     public function testTheEntityKeepsSingleFamilyRequestsAsBefore(): void

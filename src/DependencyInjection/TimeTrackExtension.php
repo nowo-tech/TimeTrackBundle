@@ -656,7 +656,9 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
             ->setArgument('$monitoring', new Reference(MonitoringContext::class));
         $container->getDefinition(PurgeExpiredClientTokensCommand::class)
             ->setArgument('$monitoringIntents', new Reference(MonitoringUploadIntentRepositoryInterface::class))
-            ->setArgument('$clock', $clockRef);
+            ->setArgument('$clock', $clockRef)
+            // Since 2.7.0 (audit ZFZ-L4): revoke the credentials of device tokens never fetched before the purge.
+            ->setArgument('$deviceService', new Reference(DeviceAuthorizationService::class));
     }
 
     /**
@@ -1541,7 +1543,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
         $api = $config['client_api'];
         /** @var array{provider: string|null, extension: array<string, string|null>, desktop: array<string, string|null>, min_supported_version: array{provider: string|null, extension: string|null, desktop: string|null, web: string|null}} $distribution */
         $distribution = $config['client_distribution'];
-        /** @var array{cors_allowed_origins: list<string>, session_idle_ttl: int, session_absolute_ttl: int} $clients */
+        /** @var array{cors_allowed_origins: list<string>, session_sliding: bool, session_idle_ttl: int, session_absolute_ttl: int} $clients */
         $clients = $config['clients'];
         /** @var array{allow_unauthenticated: bool} $security */
         $security = $config['security'];
@@ -1596,6 +1598,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
                 '$idleCheckUserCanDisable'       => $api['idle_check']['user_can_disable'],
                 '$sessionIdleTtlSeconds'         => $clients['session_idle_ttl'],
                 '$sessionAbsoluteTtlSeconds'     => $clients['session_absolute_ttl'],
+                '$sessionSliding'                => $clients['session_sliding'],
             ]));
         // Since 2.7.0: the sliding client-token expiry reads its windows through the settings port on every touch.
         $container->getDefinition(ClientAuthService::class)->setArgument('$settingsProvider', new Reference(ClientApiSettingsProviderInterface::class));

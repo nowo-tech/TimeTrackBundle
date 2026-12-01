@@ -158,12 +158,20 @@ final class DeviceFamiliesClientApiTest extends FunctionalTestCase
         self::assertSame(['time', 'tasks'], $form->getPhpValues()['families'] ?? null);
         self::assertSelectorTextNotContains('[data-testid="time-track-device-families"]', 'Chat');
 
-        // A forged family the person may not use is refused by the form (nothing decided).
+        // Audit ZFZ-I5: a family the person may not use (forged, or the list changed) shows the request again; nothing decided.
         $values             = $form->getPhpValues();
         $values['families'] = ['time', 'chat'];
         $this->client->request('POST', $form->getUri(), $values);
-        self::assertResponseStatusCodeSame(403);
+        self::assertResponseIsSuccessful();
+        self::assertSelectorExists('[data-testid="time-track-device-families"]');
         self::assertSame([], $this->minter()->requests);
+
+        // A bad CSRF token is still refused.
+        $values             = $form->getPhpValues();
+        $values['_token']   = 'not-the-token';
+        $values['families'] = ['time'];
+        $this->client->request('POST', $form->getUri(), $values);
+        self::assertResponseStatusCodeSame(403);
 
         $this->post($this->approveForm($this->openApproval($this->string($grant, 'userCode'))), ['time', 'tasks']);
         self::assertSame(['time', 'tasks'], array_map(static fn (DeviceCredentialRequest $r): string => $r->scopeFamily, $this->minter()->requests));

@@ -141,8 +141,9 @@
 
 ## To 2.7.0
 
-From **2.6.x** (a minor: one schema change, no code change needed). TimeTrack 2.7.0 keeps client sessions alive while
-they are used (sliding expiry) and lets one device approval mint several scope families (Beacon Desktop Q-BD-6 option B).
+From **2.6.x** (a minor: one schema change, no code change needed). TimeTrack 2.7.0 can keep client sessions alive while
+they are used (sliding expiry, **off by default**) and lets one device approval mint several scope families (Beacon
+Desktop Q-BD-6 option B).
 
 ### Schema (2.7.0)
 
@@ -194,22 +195,36 @@ COMMIT;
 
 ### Sliding session expiry
 
-- **Behaviour change, on by default:** each refresh of a token's last-used time (at most every 5 minutes, only after
-  the account and credential checks pass) moves its expiry to min(now + `clients.session_idle_ttl`, issued +
-  `clients.session_absolute_ttl`). Defaults: 30 days idle, 90 days absolute. A token used at least once a month stays
-  signed in for up to 90 days; an unused one still expires at its initial expiry.
-- **`clients.token_ttl` is now the initial expiry only** (default 1 day): the lifetime of a token that is never used
-  after sign-in. Hosts that raised or lowered it to keep people signed in (for example Beacon's `token_ttl: 43200`) can
-  drop it and set the two new keys instead. A `token_ttl` above the idle window is never shortened by the slide.
+- **Off by default: nothing changes** unless you set `clients.session_sliding: true`. A token expires
+  `clients.token_ttl` after sign-in, used or not, exactly as in 2.6, whatever `session_idle_ttl` /
+  `session_absolute_ttl` say.
+- **Beacon (and any host that wants it) opts in explicitly:**
+
+  ```yaml
+  nowo_time_track:
+      clients:
+          session_sliding: true
+          # session_idle_ttl: 2592000     # 30 days (default)
+          # session_absolute_ttl: 7776000 # 90 days (default)
+  ```
+
+  A request that passes every check (account, credential, rate limit, family, scope, context, module) and refreshes
+  the token's last use (at most every 5 minutes) moves its expiry to min(now + `session_idle_ttl`, issued +
+  `session_absolute_ttl`). A token used at least once per idle window stays signed in up to the absolute cap.
+- **With sliding on, `clients.token_ttl` is the initial expiry only** (capped at `session_absolute_ttl`): the lifetime
+  of a token that is never used after sign-in. Hosts that raised it to keep people signed in (for example Beacon's
+  `token_ttl: 43200`) can drop it. A `token_ttl` above the idle window is never shortened by the slide.
+- No combination of the three keys fails the build: an idle window above the cap is used as the cap (so setting only
+  `session_absolute_ttl` works). Both are 60 s to 10 years; `token_ttl` above 10 years is used as 10 years.
+- The switch and the windows are runtime settings: hosts with `client_api.settings_provider` serve them through
+  `ClientApiSettings` (`sessionSliding`, `sessionIdleTtlSeconds`, `sessionAbsoluteTtlSeconds`, new trailing
+  constructor arguments) and can switch sliding on or off without a deploy; values out of range are clamped.
+- `ClientAuthService::touchIfStale()` now returns whether it refreshed the last-used time and never moves the expiry;
+  the guard calls the new `slideExpiry()` at the end of an accepted request. `resolveToken()` / `resolveUser()` never
+  slide.
 - The slide never revives an expired token, never touches a revoked (deleted) token, a disabled account or an inactive
-  credential, never moves an expiry backwards and never past the absolute cap. It is one conditional `UPDATE`, safe
-  under parallel requests and in worker mode.
-- `clients.session_idle_ttl` must not exceed `clients.session_absolute_ttl` (the container build fails otherwise); both
-  are at least 60 seconds. Hosts with `client_api.settings_provider` serve them through `ClientApiSettings`
-  (`sessionIdleTtlSeconds`, `sessionAbsoluteTtlSeconds`, new trailing constructor arguments); out-of-range values from a
-  provider are clamped (an idle window above the cap becomes the cap).
-- To keep the 2.6 fixed lifetime as closely as possible, set `session_absolute_ttl` to your `token_ttl` (the slide can
-  then never pass the issue time + `token_ttl`).
+  credential, never moves an expiry backwards and never past the cap. It is one conditional `UPDATE`, safe under
+  parallel requests and in worker mode. Keep the servers on NTP and in one time zone.
 
 ### Several families in one approval
 
@@ -223,7 +238,10 @@ COMMIT;
   the multi-family approval goes through the same page and service call.
 - `ClientApiGuard::deviceLinkOf()` also returns the token owner (`user`).
 - A credential minter is now asked once per ticked family in one approval (same device key); each family's credential
-  is revocable on its own.
+  is revocable on its own. A minter implementing `OrphanedCredentialRevokerInterface` is now also asked to revoke the
+  credential of a family (or single request) whose token was never fetched when the request expires (reason
+  `device_code_expired`); `nowo:time-track:client-tokens:purge` does the same before purging.
+- Denials are audited once per offered family (`device_denied` with the family), also for a whole-request deny.
 
 ## To 2.6.0
 

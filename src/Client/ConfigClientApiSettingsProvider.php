@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Nowo\TimeTrackBundle\Client;
 
 /**
- * Settings from the bundle configuration (`client_api.allowed_origins`, `client_api.rate_limit.*`, since 2.7.0 `clients.session_idle_ttl` / `clients.session_absolute_ttl`; the deprecated
+ * Settings from the bundle configuration (`client_api.allowed_origins`, `client_api.rate_limit.*`, since 2.7.0 `clients.session_sliding` / `session_idle_ttl` / `session_absolute_ttl`; the deprecated
  * `clients.cors_allowed_origins` is merged into the origins).
  */
 final readonly class ConfigClientApiSettingsProvider implements ClientApiSettingsProviderInterface
@@ -32,6 +32,7 @@ final readonly class ConfigClientApiSettingsProvider implements ClientApiSetting
         bool $idleCheckUserCanDisable = false,
         int $sessionIdleTtlSeconds = ClientApiSettings::SESSION_IDLE_TTL,
         int $sessionAbsoluteTtlSeconds = ClientApiSettings::SESSION_ABSOLUTE_TTL,
+        bool $sessionSliding = false,
     ) {
         $this->settings = new ClientApiSettings(
             $allowedOrigins,
@@ -49,6 +50,7 @@ final readonly class ConfigClientApiSettingsProvider implements ClientApiSetting
             $idleCheckUserCanDisable,
             $sessionIdleTtlSeconds,
             $sessionAbsoluteTtlSeconds,
+            $sessionSliding,
         );
     }
 
