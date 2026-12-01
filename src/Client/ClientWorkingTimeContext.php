@@ -91,6 +91,26 @@ final readonly class ClientWorkingTimeContext
     }
 
     /**
+     * Since 2.8.0 (TT-4): the request's context when the host balance source has a balance for the user there, else null.
+     * A source that throws counts as no balance (audit ZGZ-I1): `GET me` never fails for it, and only the exception class
+     * is logged (its message may hold host data).
+     */
+    public function hostBalanceContext(ClientApiPrincipal $principal): ?string
+    {
+        $context = $this->requestContext($principal);
+        if ($context === null || !$this->balanceSource instanceof ClientBalanceSourceInterface) {
+            return null;
+        }
+        try {
+            return $this->balanceSource->isAvailable(TimeTrackUserRefs::fromUser($principal->user), $context) ? $context : null;
+        } catch (Throwable $e) {
+            $this->logger?->warning('TimeTrack host balance source failed.', ['bundle' => 'time_track', 'action' => 'client_balance', 'exception' => $e::class]);
+
+            return null;
+        }
+    }
+
+    /**
      * Since 2.8.0 (TT-3, TT-4): the context a client API request runs in: the one its header named and the context policy
      * allowed, else the user's default one (the policy's first, the context a request without the header is served in),
      * else null; `''` without a context policy (a single context).
@@ -328,9 +348,7 @@ final readonly class ClientWorkingTimeContext
     private function hasBalance(UserInterface $user, ?TimesheetScope $scope, ?ClientApiPrincipal $principal): bool
     {
         if ($this->balanceSource instanceof ClientBalanceSourceInterface) {
-            $context = $principal instanceof ClientApiPrincipal ? $this->requestContext($principal) : null;
-
-            return $context !== null && $this->balanceSource->isAvailable(TimeTrackUserRefs::fromUser($user), $context);
+            return $principal instanceof ClientApiPrincipal && $this->hostBalanceContext($principal) !== null;
         }
 
         return $scope instanceof TimesheetScope && $this->balance->isAvailable($user, $scope->key);

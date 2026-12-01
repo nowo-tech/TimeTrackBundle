@@ -6,12 +6,16 @@ namespace Nowo\TimeTrackBundle\Tests\Functional;
 
 use DateTimeImmutable;
 use Nowo\TimeTrackBundle\Entity\TimeEntry;
+use Nowo\TimeTrackBundle\Entity\Timesheet;
+use Nowo\TimeTrackBundle\Enum\TimesheetLockReason;
+use Nowo\TimeTrackBundle\Enum\TimesheetPeriodKind;
 use Nowo\TimeTrackBundle\Import\ImportedTimeEntryData;
 use Nowo\TimeTrackBundle\Import\ImportedTimeEntryWriter;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmTimeEntryRepository;
 use Nowo\TimeTrackBundle\Repository\TimeEntryRepositoryInterface;
 use Nowo\TimeTrackBundle\Tests\Stub\PeriodScopePolicy;
 use Nowo\TimeTrackBundle\Tests\Stub\StubTimesheetApproverProvider;
+use Nowo\TimeTrackBundle\Timesheet\Period;
 use Nowo\TimeTrackBundle\Timesheet\PeriodLockGuard;
 
 /**
@@ -51,6 +55,28 @@ final class OwnerlessScopeImportTest extends FunctionalTestCase
         self::assertNull($repository->findByExternal(self::SOURCE, 'off'));
         self::assertInstanceOf(TimeEntry::class, $repository->findByExternal(self::SOURCE, 'on'));
         self::assertInstanceOf(TimeEntry::class, $repository->findByExternal(self::SOURCE, 'none'));
+    }
+
+    /** Audit ZGZ-L1: an organisation that turned timesheets off keeps its approved ownerless entries locked. */
+    public function testApprovedOwnerlessEntriesStayLockedAfterTimesheetsAreTurnedOff(): void
+    {
+        $policy = self::getContainer()->get(PeriodScopePolicy::class);
+        self::assertInstanceOf(PeriodScopePolicy::class, $policy);
+        $policy->memberships = [(string) $this->user->getId() => ['org-off']];
+        $policy->active      = ['org-off'];
+        $policy->failing     = [];
+        $this->writer()->upsert($this->user, $this->data('approved'));
+        $this->entityManager()->getConnection()->executeStatement('UPDATE time_track_entries SET user_id = NULL, scope_key = ? WHERE external_id = ?', ['org-off', 'approved']);
+        $timesheet = new Timesheet($this->user, (string) $this->user->getId(), 'org-off', Period::fromKey(TimesheetPeriodKind::Week, '2026-W01'), 'UTC', new DateTimeImmutable('2026-01-10 08:00:00'));
+        $timesheet->applyLock(new DateTimeImmutable('2026-01-10 08:00:00'), TimesheetLockReason::Manual);
+        $this->entityManager()->persist($timesheet);
+        $this->entityManager()->flush();
+        $this->clearEntityManagers();
+
+        $policy->active = [];
+        self::assertFalse($this->guard()->isEntryWritable($this->reload('approved')), 'the approved week still covers it');
+        self::assertSame(0, $this->writer()->removeForSource(self::SOURCE));
+        self::assertInstanceOf(TimeEntry::class, $this->repository()->findByExternal(self::SOURCE, 'approved'));
     }
 
     private function reload(string $externalId): TimeEntry

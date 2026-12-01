@@ -335,7 +335,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failing audit of one expired credential no longer skips the others (ZGG-I1, revoke-after-commit documented); a refused
   exchange removes the request under its row lock, so two refused polls audit and revoke once (ZGG-I2); an exchange that
   finds the request expired at `markConsumed()` revokes it at once instead of at a later purge (ZGG-I3); the capacity
-  purge of `device/code` skips a request another transaction holds instead of failing the unrelated caller (ZGG-I4).
+  purge of `device/code` skips a request another transaction holds instead of failing the unrelated caller (ZGG-I4),
+  also when the store's bulk delete raises a raw DBAL `RetryableException` (ZGZ-I4).
+- **Pre-tag audit ZGZ.** An ownerless entry stays read-only while a submitted or locked timesheet of its scope covers it,
+  also after the scope turned timesheets off (ZGZ-L1; optional `ScopeGuardTimesheetRepositoryInterface`, the Doctrine
+  store implements it); `GET balance` without a host source follows the request's context like `features.balance`
+  (ZGZ-L2); a failing host balance source is no balance instead of a 500 on `GET me` (ZGZ-I1); no timesheet is created
+  over a submitted or locked one of the other kind (ZGZ-I3); `Port\TimesheetScopePolicyGate` implements the optional
+  scope extras and forwards them, failing closed (`hasTimesheets()` true) for a policy without them.
 
 ## [2.7.1] - 2026-12-01
 

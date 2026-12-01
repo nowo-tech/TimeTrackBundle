@@ -705,6 +705,13 @@ final readonly class TimesheetService
                 if ($existing instanceof Timesheet) {
                     return $existing;
                 }
+                // Since 2.8.0 (audit ZGZ-I3): a submitted or locked timesheet of another kind over these dates (the scope's
+                // periods changed after it) keeps them; no second timesheet is created over it.
+                foreach ($this->timesheets->findGuarding(UserIdResolver::getId($owner), $scopeKey, $period->start, $period->end) as $other) {
+                    if ($other->getPeriodKind() !== $kind && $other->getScopeKey() === $scopeKey) {
+                        throw new TimesheetException('invalid_transition');
+                    }
+                }
                 $timesheet = new Timesheet($this->userReferences->reference($owner), UserIdResolver::getId($owner), $scopeKey, $period, $this->timezoneResolver->resolve($owner, $scopeKey), $this->clock->now());
                 $this->timesheets->save($timesheet);
 

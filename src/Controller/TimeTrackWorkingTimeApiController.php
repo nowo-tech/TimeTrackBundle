@@ -195,7 +195,9 @@ final readonly class TimeTrackWorkingTimeApiController
         if ($source instanceof ClientBalanceSourceInterface) {
             return $this->hostBalance($request, $principal, $source);
         }
-        $scope = $this->context->scope($principal->user, $request->query->getString('scope') ?: null);
+        // Since 2.8.0 (audit ZGZ-L2): the scope of the request's context when the host maps contexts to scopes, as
+        // `features.balance` does.
+        $scope = $this->context->requestScope($principal, $request->query->getString('scope') ?: null);
         if (!$scope instanceof TimesheetScope || !$this->context->balance()->isEnabled()) {
             return $this->notFound($request);
         }
@@ -221,13 +223,14 @@ final readonly class TimeTrackWorkingTimeApiController
      * Since 2.8.0 (TT-4): `GET balance` from the host's balance source, in the request's context (`?scope=` is ignored):
      * `from` / `to` default to the current ISO week, must be `Y-m-d` dates inside 2000–2099, `from` ≤ `to`, at most 92
      * days (400 `invalid_request`, also for a range the host refuses); no context, a source that has no balance for the
-     * user there and a null report answer 404. The body is the report with `scope: null` and `context`.
+     * user there (or fails to say: logged, audit ZGZ-I1) and a null report answer 404; a `report()` failure other than
+     * `InvalidArgumentException` is the host's error (500). The body is the report with `scope: null` and `context`.
      */
     private function hostBalance(Request $request, ClientApiPrincipal $principal, ClientBalanceSourceInterface $source): JsonResponse
     {
-        $context = $this->context->requestContext($principal);
+        $context = $this->context->hostBalanceContext($principal);
         $user    = TimeTrackUserRefs::fromUser($principal->user);
-        if ($context === null || !$source->isAvailable($user, $context)) {
+        if ($context === null) {
             return $this->notFound($request);
         }
         $week = Period::containing(TimesheetPeriodKind::Week, $this->context->timesheets()->today($principal->user, ''));

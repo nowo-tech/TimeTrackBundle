@@ -9,12 +9,20 @@ use Nowo\TimeTrackBundle\Entity\TimeEntry;
 use Nowo\TimeTrackBundle\Enum\TimeEntrySource;
 use Nowo\TimeTrackBundle\Port\Ports;
 use Nowo\TimeTrackBundle\Port\TimesheetScopePolicyGate;
+use Nowo\TimeTrackBundle\Repository\TimesheetRepositoryInterface;
 use Nowo\TimeTrackBundle\Tests\Stub\PeriodScopePolicy;
+use Nowo\TimeTrackBundle\Tests\Stub\TestUser;
 use Nowo\TimeTrackBundle\Tests\Support\FixedScopeProvider;
 use Nowo\TimeTrackBundle\Tests\Support\InMemoryTimesheetRepository;
+use Nowo\TimeTrackBundle\Tests\Support\TimesheetFixtures;
 use Nowo\TimeTrackBundle\Timesheet\PeriodLockGuard;
+use Nowo\TimeTrackBundle\Timesheet\SingleScopeProvider;
+use Nowo\TimeTrackBundle\Timesheet\TimesheetScope;
 use Nowo\TimeTrackBundle\Timesheet\TimesheetScopeActivityInterface;
+use Nowo\TimeTrackBundle\ValueObject\TimeTrackUserRef;
 use PHPUnit\Framework\TestCase;
+
+use function class_implements;
 
 /**
  * Since 2.8.0 (Beacon spec 273, TT-6): an entry with no owner and no person reference is read-only only where a
@@ -46,10 +54,48 @@ final class OwnerlessEntryLockTest extends TestCase
 
         // The policy itself (a bundle default or a hand-built guard) is asked the same way.
         $direct = new PeriodLockGuard(new InMemoryTimesheetRepository(), true, null, null, $policy);
-        self::assertFalse($direct->isOwnerlessBlocked('org-off'));
+        self::assertFalse($direct->isOwnerlessBlocked('org-off', new DateTimeImmutable('2026-11-04 09:00:00Z')));
         self::assertSame($policy, Ports::scopeActivity($policy));
         self::assertSame($policy, Ports::scopeLookup(new TimesheetScopePolicyGate($policy)));
         self::assertSame($policy, Ports::contextScopes(new TimesheetScopePolicyGate($policy)));
+    }
+
+    /** Audit ZGZ-L1: a scope that turned timesheets off keeps its approved (and submitted) periods intact. */
+    public function testApprovedPeriodsOfAScopeThatTurnedTimesheetsOffStayLocked(): void
+    {
+        $timesheets = new InMemoryTimesheetRepository();
+        $timesheets->save(TimesheetFixtures::locked(new TestUser('8', 'eva@example.com'), 'org-off', '2026-W45'));
+        $timesheets->save(TimesheetFixtures::submitted(new TestUser('8', 'eva@example.com'), 'org-off', '2026-W47'));
+        $guard = new PeriodLockGuard($timesheets, true, null, null, new PeriodScopePolicy());
+
+        self::assertFalse($guard->isEntryWritable($this->ownerless('org-off')), 'inside an approved week of somebody');
+        self::assertTrue($guard->isOwnerlessBlocked('org-off', new DateTimeImmutable('2026-11-18 09:00:00Z')), 'inside a submitted week');
+        self::assertFalse($guard->isOwnerlessBlocked('org-off', new DateTimeImmutable('2026-11-11 09:00:00Z')), 'a week nobody submitted');
+        self::assertFalse($guard->isOwnerlessBlocked('org-other', new DateTimeImmutable('2026-11-04 09:00:00Z')), 'another scope');
+
+        // A store that cannot search a scope fails closed.
+        $blind = new PeriodLockGuard($this->createStub(TimesheetRepositoryInterface::class), true, null, null, new PeriodScopePolicy());
+        self::assertTrue($blind->isOwnerlessBlocked('org-off', new DateTimeImmutable('2026-11-11 09:00:00Z')));
+    }
+
+    /** Audit ZGZ: the gate other bundles receive answers the extras itself, failing closed for a policy without them. */
+    public function testTheGateForwardsTheExtrasOrFailsClosed(): void
+    {
+        $policy                   = new PeriodScopePolicy(active: ['org-on'], contexts: ['org:acme' => 'org-on']);
+        $policy->scopes['org-on'] = new TimesheetScope('org-on', 'On');
+        $gate                     = new TimesheetScopePolicyGate($policy);
+        $user                     = TimeTrackUserRef::ofId(TestUser::class, '7');
+
+        self::assertContains(TimesheetScopeActivityInterface::class, class_implements($gate), 'TaskBoard checks the extra on the service it receives');
+        self::assertFalse($gate->hasTimesheets('org-off'));
+        self::assertTrue($gate->hasTimesheets('org-on'));
+        self::assertSame('On', $gate->scope('org-on')?->label);
+        self::assertSame('org-on', $gate->scopeForContext($user, 'org:acme')?->key);
+
+        $plain = new TimesheetScopePolicyGate(new SingleScopeProvider());
+        self::assertTrue($plain->hasTimesheets('org-off'), 'fail closed');
+        self::assertNull($plain->scope(''));
+        self::assertNull($plain->scopeForContext($user, 'org:acme'));
     }
 
     public function testWithoutTheActivityExtraAnOwnerlessEntryStaysReadOnlyEverywhere(): void
@@ -57,7 +103,7 @@ final class OwnerlessEntryLockTest extends TestCase
         foreach ([null, new FixedScopeProvider()] as $provider) {
             $guard = new PeriodLockGuard(new InMemoryTimesheetRepository(), true, null, null, $provider);
             self::assertFalse($guard->isEntryWritable($this->ownerless('org-off')));
-            self::assertTrue($guard->isOwnerlessBlocked('org-off'));
+            self::assertTrue($guard->isOwnerlessBlocked('org-off', new DateTimeImmutable('2026-11-04 09:00:00Z')));
         }
         self::assertNull(Ports::scopeActivity(new FixedScopeProvider()));
         self::assertNull(Ports::scopeLookup(null));

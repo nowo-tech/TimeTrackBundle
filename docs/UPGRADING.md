@@ -153,7 +153,9 @@ From **2.7.1** (a minor: no schema change, nothing to do unless you opt in).
   the inline week-grid withdraw button is unchanged. Set `required` to demand one (pass `options.dialog_urls.withdraw` so
   the owner gets the dialog; the inline button then carries the field). Listeners of `TIMESHEET_WITHDRAWN` now receive a
   `TimesheetWithdrawnEvent` (a `TimesheetTransitionEvent`); `TimesheetTransitionEvent` is no longer final — do not extend
-  it yourself.
+  it yourself. **`TimesheetWithdrawnEvent::getComment()` is the owner's free text** (personal data, unlike the other
+  transition events, which carry ids only): show it to the approvers, but do not serialise it into queues or logs, and
+  keep it out of notifications that leave your app.
 - **Ownerless entries (opt-in).** Implement `Timesheet\TimesheetScopeActivityInterface::hasTimesheets($key)` on your scope
   policy to let imports align or remove entries with no owner and no person reference in scopes without timesheets.
   Without it nothing changes. Hand-built `PeriodLockGuard`s take the scope provider as an optional 5th argument.

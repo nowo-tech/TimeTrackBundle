@@ -134,6 +134,22 @@ final class TimesheetFormHandlerTest extends TestCase
         self::assertSame(TimesheetStatus::Open, $withdrawn->getStatus());
         $events = $this->service->events($withdrawn);
         self::assertSame('The Monday hours are wrong.', $events[count($events) - 1]->getComment());
+        // Audit ZGZ: a non-owner posting the owner's id (a timesheet they may view) withdraws nothing.
+        $this->service->submit($this->owner, 'org-a', $week);
+        try {
+            $this->handler->handleDecision($this->post('time_track_withdraw', ['timesheet' => $id, 'comment' => 'Not my timesheet at all.']), $this->approver, 'withdraw');
+            self::fail('non-owner withdraw');
+        } catch (TimesheetException $e) {
+            self::assertSame('not_found', $e->errorCode());
+        }
+        try {
+            $this->service->decisionTarget($this->approver, $id, 'withdraw');
+            self::fail('non-owner withdraw dialog');
+        } catch (TimesheetException $e) {
+            self::assertSame('not_found', $e->errorCode());
+        }
+        self::assertSame(TimesheetStatus::Submitted, $this->service->find($this->owner, $id)->getStatus());
+        $this->handler->handleDecision($this->post('time_track_withdraw', ['timesheet' => $id]), $this->owner, 'withdraw');
         // The inline post of the optional mode (no reason field) still withdraws.
         $this->service->submit($this->owner, 'org-a', $week);
         self::assertSame(TimesheetStatus::Open, $this->handler->handleDecision($this->post('time_track_withdraw', ['timesheet' => $id]), $this->owner, 'withdraw')->getStatus());

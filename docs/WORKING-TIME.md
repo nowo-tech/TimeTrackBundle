@@ -189,7 +189,8 @@ where a timesheet can exist:
 | null | any | read-only (fail closed: it could be in any scope) |
 | a key | does not implement `Timesheet\TimesheetScopeActivityInterface` | read-only (as up to 2.7) |
 | a key | `hasTimesheets($scopeKey)` true, or it throws | read-only |
-| a key | `hasTimesheets($scopeKey)` false | writable (imports may align it, removals may delete it) |
+| a key | `hasTimesheets($scopeKey)` false, and a submitted or locked timesheet of anybody in that scope covers the entry | read-only (a scope that turned timesheets off keeps its approved periods intact) |
+| a key | `hasTimesheets($scopeKey)` false, and no such timesheet (or a store without `ScopeGuardTimesheetRepositoryInterface`: read-only) | writable (imports may align it, removals may delete it) |
 
 The rule applies to `isEntryWritable()`, `isRowBlocked()`, `isMoveBlocked()`, `blockedEntryIds()` (the `locked` flag of
 the client API and the CSV) and therefore to the import writer's updates, moves and removals.

@@ -13,6 +13,7 @@ use Nowo\TimeTrackBundle\Tests\Stub\PeriodScopePolicy;
 use Nowo\TimeTrackBundle\Tests\Stub\StubClientBalanceSource;
 use Nowo\TimeTrackBundle\Tests\Stub\StubClientContextPolicy;
 use Nowo\TimeTrackBundle\Tests\Stub\StubTimesheetApproverProvider;
+use Nowo\TimeTrackBundle\Tests\Support\RecordingLogger;
 use Nowo\TimeTrackBundle\Timesheet\Period;
 use Nowo\TimeTrackBundle\Timesheet\TimesheetScope;
 use Symfony\Component\Security\Core\User\UserInterface;
@@ -194,6 +195,23 @@ final class TimesheetContextClientApiTest extends FunctionalTestCase
     }
 
     /** The preflight of `POST entries` is answered by `GET entries` on the same path (one route per method and path). */
+    /** Audit ZGZ-I1: a failing host register never breaks `GET me`; only the exception class is logged. */
+    public function testAFailingHostBalanceIsNoBalance(): void
+    {
+        $token               = $this->token();
+        $this->balance->fail = true;
+        $me                  = $this->api('GET', '/api/time-track/me', null, $token, self::ORG);
+        self::assertResponseIsSuccessful();
+        self::assertFalse($me['features']['balance'] ?? true);
+        $this->api('GET', '/api/time-track/balance', null, $token, self::ORG);
+        self::assertResponseStatusCodeSame(404);
+        $logger = self::getContainer()->get('logger');
+        self::assertInstanceOf(RecordingLogger::class, $logger);
+        self::assertContains('TimeTrack host balance source failed.', $logger->messages());
+        self::assertNotContains('register down for org:acme', $logger->contextValues());
+        $this->balance->fail = false;
+    }
+
     public function testThePreflightOfCreateEntriesIsAnswered(): void
     {
         $this->api('OPTIONS', '/api/time-track/v1/entries', null, null, ['HTTP_ORIGIN' => 'chrome-extension://functional', 'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'POST']);

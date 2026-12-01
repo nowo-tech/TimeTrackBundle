@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use Nowo\TimeTrackBundle\Client\ClientBalanceSourceInterface;
 use Nowo\TimeTrackBundle\ValueObject\TimeTrackUserRef;
 use Nowo\TimeTrackBundle\WorkingTime\BalanceReport;
+use RuntimeException;
 
 use function in_array;
 
@@ -24,11 +25,18 @@ final class StubClientBalanceSource implements ClientBalanceSourceInterface
 
     public bool $empty = false;
 
+    /** Audit ZGZ-I1: the register is down (isAvailable() throws). */
+    public bool $fail = false;
+
     /** @var list<array{string|null, string, string, string}> user id, context, from, to */
     public array $asked = [];
 
     public function isAvailable(TimeTrackUserRef $user, string $contextKey): bool
     {
+        if ($this->fail) {
+            throw new RuntimeException('register down for ' . $contextKey);
+        }
+
         return in_array($contextKey, $this->available, true);
     }
 

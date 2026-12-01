@@ -6,6 +6,7 @@ namespace Nowo\TimeTrackBundle\Service;
 
 use DateInterval;
 use DateTimeImmutable;
+use Doctrine\DBAL\Exception\RetryableException;
 use Nowo\TimeTrackBundle\Client\ClientAccountChecker;
 use Nowo\TimeTrackBundle\Client\ClientApiAuditor;
 use Nowo\TimeTrackBundle\Client\ClientApiRateLimiter;
@@ -529,8 +530,9 @@ final readonly class DeviceAuthorizationService
 
     /**
      * {@see self::purgeExpired()}; with `$skipBusy` (the capacity check of an unauthenticated `device/code`, audit ZGG-I4)
-     * a request another transaction holds (a transient storage failure: lock wait, deadlock) is skipped and left to a
-     * later purge instead of failing the caller.
+     * a request another transaction holds (a transient storage failure: lock wait, deadlock — through the runner, or since
+     * audit ZGZ-I4 as a raw DBAL {@see RetryableException} of the store's bulk `DELETE`) is skipped and left to a later
+     * purge instead of failing the caller.
      */
     private function purge(int $batchSize, bool $skipBusy): int
     {
@@ -560,7 +562,7 @@ final readonly class DeviceAuthorizationService
         }
         try {
             return $removed + $repository->purgeExpired();
-        } catch (TransientStorageFailure $failure) {
+        } catch (TransientStorageFailure|RetryableException $failure) {
             if (!$skipBusy) {
                 throw $failure;
             }
@@ -577,7 +579,7 @@ final readonly class DeviceAuthorizationService
     {
         try {
             return $this->expire($request, null);
-        } catch (TransientStorageFailure $failure) {
+        } catch (TransientStorageFailure|RetryableException $failure) {
             if (!$skipBusy) {
                 throw $failure;
             }

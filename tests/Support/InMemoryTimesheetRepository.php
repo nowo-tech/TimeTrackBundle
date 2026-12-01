@@ -7,6 +7,7 @@ namespace Nowo\TimeTrackBundle\Tests\Support;
 use Nowo\TimeTrackBundle\Entity\Timesheet;
 use Nowo\TimeTrackBundle\Enum\TimesheetPeriodKind;
 use Nowo\TimeTrackBundle\Enum\TimesheetStatus;
+use Nowo\TimeTrackBundle\Repository\ScopeGuardTimesheetRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\TimesheetRepositoryInterface;
 use Throwable;
 
@@ -19,7 +20,7 @@ use function usort;
 /**
  * In-memory timesheet store of the unit tests (owner matched by `owner_ref`).
  */
-final class InMemoryTimesheetRepository implements TimesheetRepositoryInterface
+final class InMemoryTimesheetRepository implements TimesheetRepositoryInterface, ScopeGuardTimesheetRepositoryInterface
 {
     /** @var array<string, Timesheet> */
     public array $timesheets = [];
@@ -69,6 +70,16 @@ final class InMemoryTimesheetRepository implements TimesheetRepositoryInterface
             $this->timesheets,
             static fn (Timesheet $t): bool => $t->getOwnerRef() === $ownerId
                 && ($scopeKey === null || $t->getScopeKey() === $scopeKey)
+                && $t->getPeriodEnd() >= $fromDate && $t->getPeriodStart() <= $toDate
+                && ($t->isLocked() || $t->getStatus() === TimesheetStatus::Submitted),
+        ));
+    }
+
+    public function findGuardingInScope(string $scopeKey, string $fromDate, string $toDate): array
+    {
+        return $this->sorted(array_filter(
+            $this->timesheets,
+            static fn (Timesheet $t): bool => $t->getScopeKey() === $scopeKey
                 && $t->getPeriodEnd() >= $fromDate && $t->getPeriodStart() <= $toDate
                 && ($t->isLocked() || $t->getStatus() === TimesheetStatus::Submitted),
         ));

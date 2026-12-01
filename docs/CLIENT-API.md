@@ -210,7 +210,10 @@ Additive (Beacon spec 273, D-20261201-24 / -25). A 2.7 client changes nothing; e
   current ISO week; `from`/`to` must be dates in 2000–2099, `from` ≤ `to`, at most 92 days (400 otherwise, also for a
   range the host refuses); 404 when the host has no balance for the user in that context or no report. The body is the
   2.7 report with `scope: null`, `context: "<key>"`, and **`balanceSeconds: null` = the host shows no running balance**
-  (show the period totals only); `ledger` may be `[]` and `overtime` `{}`/`[]` (no annual counter).
+  (show the period totals only); `ledger` may be `[]` and `overtime` `{}`/`[]` (no annual counter). A host source that
+  fails to say whether a balance exists counts as none (`features.balance: false`, `GET balance` 404).
+- **The bundle's balance in the context.** Without `balance_provider`, but with a context policy and a scope policy that
+  maps contexts, `GET balance` uses the context's scope like `features.balance` (a `?scope=` that is not it: 404).
 - **Preflight of `POST entries`.** Checked: `nowo_time_track_api_entries_create` stays `POST` only; its `OPTIONS` is
   answered (204) by `GET entries` (`nowo_time_track_api_entries`, `GET|OPTIONS`, same path), because no two routes
   may share a method and path (audit SO P4). A host whose browser client creates entries routes both.

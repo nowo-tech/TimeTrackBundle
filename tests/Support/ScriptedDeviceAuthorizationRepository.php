@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace Nowo\TimeTrackBundle\Tests\Support;
 
 use Closure;
+use Doctrine\DBAL\Exception\RetryableException;
 use Nowo\TimeTrackBundle\Entity\DeviceAuthorization;
 use Nowo\TimeTrackBundle\Repository\DeviceAuthorizationRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\ExpiredDeviceAuthorizationRepositoryInterface;
 use Nowo\TransactionContract\TransientStorageFailure;
+use RuntimeException;
 
 use function array_filter;
 use function array_slice;
@@ -34,6 +36,9 @@ final class ScriptedDeviceAuthorizationRepository implements DeviceAuthorization
     public array $busy = [];
 
     public bool $busyPurge = false;
+
+    /** Audit ZGZ-I4: the bulk delete fails with a raw DBAL retryable exception (not through the runner). */
+    public bool $busyPurgeRaw = false;
 
     public int $removals = 0;
 
@@ -93,6 +98,10 @@ final class ScriptedDeviceAuthorizationRepository implements DeviceAuthorization
     {
         if ($this->busyPurge) {
             throw new TransientStorageFailure(1);
+        }
+        if ($this->busyPurgeRaw) {
+            throw new class('Lock wait timeout exceeded') extends RuntimeException implements RetryableException {
+            };
         }
 
         return 0;

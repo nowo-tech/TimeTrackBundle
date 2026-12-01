@@ -34,6 +34,7 @@ use Nowo\TimeTrackBundle\Tests\Support\InMemoryBalanceLedgerRepository;
 use Nowo\TimeTrackBundle\Tests\Support\InMemoryTimeEntryRepository;
 use Nowo\TimeTrackBundle\Tests\Support\InMemoryTimesheetEventRepository;
 use Nowo\TimeTrackBundle\Tests\Support\InMemoryTimesheetRepository;
+use Nowo\TimeTrackBundle\Tests\Support\TimesheetFixtures;
 use Nowo\TimeTrackBundle\Timesheet\Period;
 use Nowo\TimeTrackBundle\Timesheet\TimesheetAccessGuard;
 use Nowo\TimeTrackBundle\Timesheet\TimesheetAuditTrail;
@@ -202,6 +203,17 @@ final class TimesheetScopePeriodsTest extends TestCase
         self::assertSame('2025-W01', $service->periodOn($this->owner, 'org-b', '2025-01-01')?->key);
         self::assertSame('2026-W24', $service->period($this->owner, 'org-b', 'current')->key);
         $this->expectError('not_found', fn (): Period => $service->period($this->owner, 'org-b', '2026-06'));
+    }
+
+    /** Audit ZGZ-I3: a submitted week kept over a later change to months blocks a second timesheet over its dates. */
+    public function testNoTimesheetIsCreatedOverASubmittedOneOfTheOtherKind(): void
+    {
+        $this->timesheets->save(TimesheetFixtures::submitted($this->owner, 'org-a', '2026-W23'));
+        $service = $this->service('2026-06-10 10:00:00');
+
+        $this->expectError('invalid_transition', fn (): Timesheet => $service->view($this->owner, '7', 'org-a', $service->period($this->owner, 'org-a', 'current')));
+        // The previous week (no overlap) is created as usual.
+        self::assertFalse($service->view($this->owner, '7', 'org-a', $service->period($this->owner, 'org-a', 'previous'))->isDraft());
     }
 
     public function testBeforeTheFirstPeriodOnlyTheFirstPeriodExists(): void

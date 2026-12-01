@@ -84,6 +84,16 @@ final class DevicePurgeGuardTest extends TestCase
         $service->purgeExpired();
     }
 
+    /** Audit ZGZ-I4: a raw DBAL lock wait of the store's bulk delete is skipped by the capacity purge too. */
+    public function testTheCapacityCheckSkipsARawRetryableBulkDelete(): void
+    {
+        [$service, $store, , $logger] = $this->service();
+        $store->busyPurgeRaw          = true;
+
+        self::assertNotSame('', $service->start(ClientType::Desktop, 'Laptop')->deviceCode);
+        self::assertContains('TimeTrack left expired device requests to a later purge (busy).', $logger->messages());
+    }
+
     public function testAnExplicitPurgeFailsOnABusyBulkDelete(): void
     {
         [$service, $store] = $this->service();

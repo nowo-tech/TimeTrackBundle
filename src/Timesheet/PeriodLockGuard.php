@@ -19,6 +19,7 @@ use Nowo\TimeTrackBundle\Port\Internal\TimesheetScopeProviderInterface;
 use Nowo\TimeTrackBundle\Port\Ports;
 use Nowo\TimeTrackBundle\Repository\FormerOwnerTimesheetRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\LockingGuardTimesheetRepositoryInterface;
+use Nowo\TimeTrackBundle\Repository\ScopeGuardTimesheetRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\SharedLockGuardTimesheetRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\TimesheetRepositoryInterface;
 use Nowo\TimeTrackBundle\Support\StorageTime;
@@ -240,7 +241,7 @@ final readonly class PeriodLockGuard
         }
         $formerUserId = TimeEntry::formerUserIdOf($personRef);
         if ($formerUserId === null) {
-            return $personRef === null && $this->isOwnerlessBlocked($scopeKey);
+            return $personRef === null && $this->isOwnerlessBlocked($scopeKey, $startedAt);
         }
         // The account may be gone, and its timesheets with no `user_id`: they are found by `owner_ref`. A store that cannot
         // do that fails closed.
@@ -312,21 +313,37 @@ final readonly class PeriodLockGuard
     }
 
     /**
-     * Since 2.8.0 (TT-6): whether an entry with no owner and no person reference is read-only in the scope: always with a
-     * null scope (it could be in any) and without the scope policy's {@see TimesheetScopeActivityInterface}; else when
-     * the policy says the scope keeps timesheets, or fails (fail closed).
+     * Since 2.8.0 (TT-6): whether an entry with no owner and no person reference, started at `$startedAt`, is read-only in
+     * the scope: always with a null scope (it could be in any) and without the scope policy's
+     * {@see TimesheetScopeActivityInterface}; else when the policy says the scope keeps timesheets, or fails (fail closed);
+     * else (audit ZGZ-L1) when a submitted or locked timesheet of anybody in that scope covers the instant (a scope that
+     * turned timesheets off keeps its approved periods intact), or the store cannot tell
+     * ({@see ScopeGuardTimesheetRepositoryInterface} missing).
      */
-    public function isOwnerlessBlocked(?string $scopeKey): bool
+    public function isOwnerlessBlocked(?string $scopeKey, DateTimeInterface $startedAt): bool
     {
         $activity = Ports::scopeActivity($this->scopeProvider);
         if ($scopeKey === null || !$activity instanceof TimesheetScopeActivityInterface) {
             return true;
         }
         try {
-            return $activity->hasTimesheets($scopeKey);
+            if ($activity->hasTimesheets($scopeKey)) {
+                return true;
+            }
         } catch (Throwable) {
             return true;
         }
+        if (!$this->timesheets instanceof ScopeGuardTimesheetRepositoryInterface) {
+            return true;
+        }
+        $utc = new DateTimeImmutable('@' . $startedAt->getTimestamp());
+        foreach ($this->timesheets->findGuardingInScope($scopeKey, $utc->modify('-1 day')->format('Y-m-d'), $utc->modify('+1 day')->format('Y-m-d')) as $timesheet) {
+            if ($timesheet->covers($startedAt)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
