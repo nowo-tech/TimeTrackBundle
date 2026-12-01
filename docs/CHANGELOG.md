@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+  - [Added (2.8.0, unreleased)](#added-280-unreleased)
+  - [Changed (2.8.0, unreleased)](#changed-280-unreleased)
+  - [Fixed (2.8.0, unreleased)](#fixed-280-unreleased)
 - [[2.7.1] - 2026-12-01](#271---2026-12-01)
   - [Fixed (Unreleased)](#fixed-unreleased)
 - [[2.7.0] - 2026-12-01](#270---2026-12-01)
@@ -298,6 +301,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Documentation](#documentation-12)
 
 ## [Unreleased]
+
+### Added (2.8.0, unreleased)
+
+- **Timesheet periods per scope** (Beacon spec 273, TT-1). `TimesheetScope::$periods` (`'Y-m-d' => TimesheetPeriodKind`)
+  gives a scope its own week / month periods from given dates and its first period; validated in the constructor
+  (period starts, ascending, a change of kind with no overlap and no gap). `periodKindOn()`, `nextChangeDate()`,
+  `Period::fromAnyKey()`, `TimesheetService::scope()` / `periodOn()` / `periodIn()`, and the optional
+  `TimesheetScopeLookupInterface` on the scope policy. `period()`, `view()`, `peek()`, `submit()`, `withdraw()`,
+  `autoLock()` and the auto-lock command use the kind in force; a scope without periods keeps `timesheets.period`.
+- **Withdraw reason** (TT-2). `TimesheetService::withdraw(..., ?string $reason = null)`, config
+  `timesheets.withdraw_reason` (`none` / `optional` default / `required`), error `reason_required` (422), the reason in
+  the audit trail, the export and `TimesheetWithdrawnEvent::getComment()`; the owner's withdraw dialog
+  (`TimesheetDialogResponder::decision(..., 'withdraw', ...)`, `options.dialog_urls.withdraw`); client API body
+  `{reason?}` and `GET timesheets.withdrawReason`.
+- **Ownerless entries locked only where timesheets exist** (TT-6). Optional `TimesheetScopeActivityInterface` on the scope
+  policy; `PeriodLockGuard::isOwnerlessBlocked()`; applied to every guard method and the import writer. A null scope and a
+  policy without the interface stay read-only (fail closed).
+- **Client API: timesheets in the request's context** (TT-3). Optional `TimesheetContextScopeInterface::scopeForContext()`
+  with `client_api.context.policy`; `GET me.timesheet.periodKind`.
+- **Client API: host balance source** (TT-4). `client_api.balance_provider` (`Client\ClientBalanceSourceInterface`);
+  `BalanceReport::$balanceSeconds` may be null and `overtime` empty for a host without a running balance.
+
+### Changed (2.8.0, unreleased)
+
+- `POST entries` (`nowo_time_track_api_entries_create`) answers its own CORS preflight (`OPTIONS`).
+- `TimesheetTransitionEvent` is no longer `final` (`TimesheetWithdrawnEvent` extends it).
+- `TimesheetService::periodKind()` is deprecated (the default kind of a scope without its own periods).
+
+### Fixed (2.8.0, unreleased)
+
+- **Device flow, audit ZGG follow-ups.** The expiry purge handles each request once per run and stops after
+  `PURGE_MAX_BATCHES` batches, so a custom store whose `remove()` defers or soft-deletes no longer loops (ZGG-L1); a
+  failing audit of one expired credential no longer skips the others (ZGG-I1, revoke-after-commit documented); a refused
+  exchange removes the request under its row lock, so two refused polls audit and revoke once (ZGG-I2); an exchange that
+  finds the request expired at `markConsumed()` revokes it at once instead of at a later purge (ZGG-I3); the capacity
+  purge of `device/code` skips a request another transaction holds instead of failing the unrelated caller (ZGG-I4).
 
 ## [2.7.1] - 2026-12-01
 

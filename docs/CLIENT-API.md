@@ -10,6 +10,7 @@ defaults (`clients.routes.*`, `route_prefix`). Host wiring: [USAGE](USAGE.md#hos
 
 - [Paths and versions (1.29)](#paths-and-versions-129)
 - [Account check on every token use (1.29)](#account-check-on-every-token-use-129)
+- [Changes in 2.8 (timesheets in the request's context, host balance, contract §10.2)](#changes-in-28-timesheets-in-the-requests-context-host-balance-contract-102)
 - [Changes in 2.7 (sliding sessions and several families)](#changes-in-27-sliding-sessions-and-several-families)
   - [Sliding session expiry](#sliding-session-expiry)
   - [Several families in one approval](#several-families-in-one-approval)
@@ -184,6 +185,34 @@ signs in again. With `revoke_tokens: false` the token works again as soon as the
 after the token lookup and before the last-used update, `ClientCredentialStateInterface`, the rate limit and the scope
 check. Options:
 [CONFIGURATION](CONFIGURATION.md#client-api-129).
+
+## Changes in 2.8 (timesheets in the request's context, host balance, contract §10.2)
+
+Additive (Beacon spec 273, D-20261201-24 / -25). A 2.7 client changes nothing; every new key may be ignored.
+
+- **Period kind per scope (TT-1).** `GET timesheets` `period.kind` and `GET me.timesheet` (new key `periodKind`) are the
+  kind in force in the scope on the period's start (`week` or `month`); a host may change it from a given date. `period=`
+  accepts both key shapes (`2026-W45`, `2026-11`); a key of the kind not in force on its start, or one before the
+  scope's first period, answers 404. Before a scope's first period `GET me.timesheet` is null.
+- **Withdraw reason (TT-2).** `GET timesheets` adds `withdrawReason: "none" | "optional" | "required"` (the host's
+  `timesheets.withdraw_reason`). `POST timesheets/{periodKey}/withdraw` takes `{scope?, reason?}`: a reason of 10–1000
+  characters (control characters become spaces, edges are trimmed); 422 `{error: "reason_required"}` when one is required
+  and missing, or when one is given out of range; 400 `invalid_request` for a reason that is not a string. With `none`
+  a reason is ignored (never stored). The reason is the `comment` of the `withdrawn` event.
+- **Timesheets follow the request's context (TT-3).** With a context policy (`client_api.context.policy`) and a host
+  scope policy that maps contexts to scopes (`TimesheetContextScopeInterface`), `GET timesheets`, `submit`, `withdraw`
+  and `GET me.timesheet` / `features.timesheets` use the scope of the request's context (the context header, else the
+  user's default context, the first of `GET me.contexts`), never the user's first scope. A `?scope=` / body `scope` that
+  is not that scope answers 404; a context the host maps to no scope answers 404 (and `features.timesheets: false`).
+  Without both, the 2.7 rule stays (`?scope=` or the user's first scope).
+- **Host balance (TT-4).** With `client_api.balance_provider`, `GET balance` and `GET me.features.balance` come from the
+  host's register in the request's context (`''` without a context policy); `?scope=` is ignored; the default range is the
+  current ISO week; `from`/`to` must be dates in 2000–2099, `from` ≤ `to`, at most 92 days (400 otherwise, also for a
+  range the host refuses); 404 when the host has no balance for the user in that context or no report. The body is the
+  2.7 report with `scope: null`, `context: "<key>"`, and **`balanceSeconds: null` = the host shows no running balance**
+  (show the period totals only); `ledger` may be `[]` and `overtime` `{}`/`[]` (no annual counter).
+- **Preflight of `POST entries`.** `nowo_time_track_api_entries_create` now accepts `OPTIONS` itself (204), like the
+  other write routes, also when `GET entries` is not routed.
 
 ## Changes in 2.7 (sliding sessions and several families)
 
@@ -1021,7 +1050,7 @@ balanceSeconds, ledger[], overtime: {year, ratifiedSeconds, compensatedSeconds, 
 | --- | --- | --- |
 | `GET /api/time-track/timesheets?period=current\|previous\|2026-W45&scope=` | `timesheet:read` | 200 `{id, scope, period: {key, kind, start, end, timezone}, status, locked, lockedThrough, lockReason, decisionComment, totals, entries[], unassigned[], events[{action, fromStatus, toStatus, actorRole, client, occurredAt, comment}], allowedActions[]}`; 404 |
 | `POST /api/time-track/timesheets/{periodKey}/submit` | `timesheet:write` | body `{scope?}`; 200 timesheet; 409 `timer_running`, `not_started`, `not_ended`, `invalid_transition`, `conflict`; 404 |
-| `POST /api/time-track/timesheets/{periodKey}/withdraw` | `timesheet:write` | 200; 409 `invalid_transition`; 404 |
+| `POST /api/time-track/timesheets/{periodKey}/withdraw` | `timesheet:write` | body `{scope?, reason?}` (since 2.8.0); 200; 409 `invalid_transition`; 422 `reason_required` (2.8.0); 404 |
 
 Approve, reject, reopen and the ledger are web only. Other users' timesheets are never reachable through the client API.
 

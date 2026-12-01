@@ -2,6 +2,7 @@
 
 ## Table of contents
 
+- [To 2.8.0](#to-280)
 - [To 2.7.1](#to-271)
 - [To 2.7.0](#to-270)
   - [Schema (2.7.0)](#schema-270)
@@ -139,6 +140,30 @@
 - [To 1.3.0](#to-130)
   - [Twig Extra Bundle (REQ-TWIG-004)](#twig-extra-bundle-req-twig-004)
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
+
+## To 2.8.0
+
+From **2.7.1** (a minor: no schema change, nothing to do unless you opt in).
+
+- **Periods per scope (opt-in).** Return scopes with `periods` (4th `TimesheetScope` argument) from your scope policy and
+  implement `Timesheet\TimesheetScopeLookupInterface::scope($key)` so approvers and the auto-lock command see the same
+  periods. Add only future change dates (`TimesheetScope::nextChangeDate()`); an invalid map throws when the scope is
+  built. `TimesheetService::periodKind()` is deprecated: use `periodOn()` / `period()`.
+- **Withdraw reason.** `timesheets.withdraw_reason` defaults to `optional`: a withdraw without a reason works as before;
+  the inline week-grid withdraw button is unchanged. Set `required` to demand one (pass `options.dialog_urls.withdraw` so
+  the owner gets the dialog; the inline button then carries the field). Listeners of `TIMESHEET_WITHDRAWN` now receive a
+  `TimesheetWithdrawnEvent` (a `TimesheetTransitionEvent`); `TimesheetTransitionEvent` is no longer final — do not extend
+  it yourself.
+- **Ownerless entries (opt-in).** Implement `Timesheet\TimesheetScopeActivityInterface::hasTimesheets($key)` on your scope
+  policy to let imports align or remove entries with no owner and no person reference in scopes without timesheets.
+  Without it nothing changes. Hand-built `PeriodLockGuard`s take the scope provider as an optional 5th argument.
+- **Client API context (opt-in).** With `client_api.context.policy`, implement
+  `Timesheet\TimesheetContextScopeInterface::scopeForContext()` so the timesheet routes follow the context header.
+- **Host balance (opt-in).** `client_api.balance_provider: <service id>` implementing `Client\ClientBalanceSourceInterface`.
+  Code reading `BalanceReport::$balanceSeconds` must accept null for such reports (the bundle's own are never null).
+- **Custom device-request stores:** the purge now stops on a batch of requests it already handled; a `remove()` that
+  only marks rows should make `findExpiredApproved()` skip them. A `markConsumed()` that answers false makes the
+  exchange expire the request at once (it must not be exchangeable then).
 
 ## To 2.7.1
 

@@ -1251,7 +1251,26 @@ $report->balanceSeconds; $report->legalRecord;                           // show
 
 // Host code that writes entries itself must respect the lock
 $periodLockGuard->assertWritable($user, $scopeKey, $entryStart, WriteKind::Edit);
+
+// Since 2.8.0: the owner's withdraw reason (timesheets.withdraw_reason: none | optional | required)
+$timesheets->withdraw($user, 'org-a', $week, AuditClient::Web, 'The Tuesday hours are wrong.');  // reason_required (422)
 ```
+
+**Period lock, timesheets (2.8.0, Beacon spec 273).**
+
+- *Periods per scope.* `TimesheetScope::$periods` (`'Y-m-d' => TimesheetPeriodKind`) gives each scope its own week /
+  month periods and first period; implement `TimesheetScopeLookupInterface::scope($key)` on your scope policy so every
+  viewer resolves the same periods. Details: [WORKING-TIME.md, Periods per scope](WORKING-TIME.md#periods-per-scope).
+- *Withdraw reason.* `timesheets.withdraw_reason`; the week grid's `options.dialog_urls.withdraw` opens the owner's
+  dialog (`TimesheetDialogResponder::decision($request, $owner, 'withdraw', $id, $successUrl)`) with the reason field
+  when it is required or offered; the inline button (`action_urls.withdraw`) carries the field only when it is
+  required.
+- *Ownerless entries.* With your scope policy implementing `TimesheetScopeActivityInterface::hasTimesheets($key)`, an
+  entry with no owner and no person reference is read-only only in the scopes that keep timesheets (always with a null
+  scope), next to the deleted-user rule (a deleted user's entry stays locked by their timesheets, found by
+  `owner_ref`). Details: [WORKING-TIME.md, Period lock](WORKING-TIME.md#period-lock).
+- *Every write path.* The bundle's writers (timer, manual entries, corrections, voids, imports, moves, removals, the
+  ledger) ask the guard; a host writer must call `assertWritable()` too.
 
 Components for host pages (no template overrides):
 
