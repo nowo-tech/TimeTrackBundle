@@ -22,6 +22,7 @@ use Nowo\TimeTrackBundle\Tests\Support\InMemoryBalanceLedgerRepository;
 use Nowo\TimeTrackBundle\Tests\Support\InMemoryTimeEntryRepository;
 use Nowo\TimeTrackBundle\Tests\Support\InMemoryTimesheetEventRepository;
 use Nowo\TimeTrackBundle\Tests\Support\InMemoryTimesheetRepository;
+use Nowo\TimeTrackBundle\Tests\Support\ServiceCopy;
 use Nowo\TimeTrackBundle\Timesheet\PeriodLockGuard;
 use Nowo\TimeTrackBundle\Timesheet\TimesheetAccessGuard;
 use Nowo\TimeTrackBundle\Timesheet\TimesheetAuditTrail;
@@ -37,6 +38,8 @@ use Symfony\Component\Form\Forms;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Security\Csrf\CsrfToken;
 use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
+
+use function count;
 
 /**
  * Since 1.13: the web form handler of the components (without FormKit: the plain field path of the form types).
@@ -98,6 +101,58 @@ final class TimesheetFormHandlerTest extends TestCase
             }
         }
         self::assertSame(TimesheetPeriodKind::Week, $this->service->periodKind());
+    }
+
+    /** Since 2.8.0 (TT-2): the withdraw reason in each `timesheets.withdraw_reason` mode. */
+    public function testTheWithdrawReasonFieldFollowsTheMode(): void
+    {
+        $forms = Forms::createFormFactoryBuilder()->addExtension(new HttpFoundationExtension())->getFormFactory();
+        $mode  = fn (string $reason): TimesheetFormHandler => new TimesheetFormHandler($forms, ServiceCopy::with($this->service, ['withdrawReason' => $reason]), null, $this->csrf());
+
+        // optional (default): the inline button stays a plain button (as up to 2.7), the dialog offers the reason.
+        self::assertFalse($this->handler->decisionForm('withdraw')->has('comment'));
+        $offered = $this->handler->decisionForm('withdraw', null, null, true);
+        self::assertTrue($offered->has('comment'));
+        self::assertFalse($offered->get('comment')->getConfig()->getRequired());
+        self::assertSame('timesheet.withdraw_reason', $offered->get('comment')->getConfig()->getOption('label'));
+        // required: always, and required.
+        $required = $mode(TimesheetService::WITHDRAW_REASON_REQUIRED);
+        self::assertTrue($required->decisionForm('withdraw')->get('comment')->getConfig()->getRequired());
+        // none: never.
+        self::assertFalse($mode(TimesheetService::WITHDRAW_REASON_NONE)->decisionForm('withdraw', null, null, true)->has('comment'));
+
+        $week = $this->service->period($this->owner, 'org-a', '2026-W45');
+        $id   = $this->service->submit($this->owner, 'org-a', $week)->getId();
+        self::assertTrue($required->decisionDialogForm($this->owner, 'withdraw', $id, '/host/withdraw')->has('comment'));
+        try {
+            $required->handleDecision($this->post('time_track_withdraw', ['timesheet' => $id]), $this->owner, 'withdraw');
+            self::fail('a reason is required');
+        } catch (TimesheetException $e) {
+            self::assertSame('reason_required', $e->errorCode());
+        }
+        $withdrawn = $required->handleDecision($this->post('time_track_withdraw', ['timesheet' => $id, 'comment' => 'The Monday hours are wrong.']), $this->owner, 'withdraw');
+        self::assertSame(TimesheetStatus::Open, $withdrawn->getStatus());
+        $events = $this->service->events($withdrawn);
+        self::assertSame('The Monday hours are wrong.', $events[count($events) - 1]->getComment());
+        // Audit ZGZ: a non-owner posting the owner's id (a timesheet they may view) withdraws nothing.
+        $this->service->submit($this->owner, 'org-a', $week);
+        try {
+            $this->handler->handleDecision($this->post('time_track_withdraw', ['timesheet' => $id, 'comment' => 'Not my timesheet at all.']), $this->approver, 'withdraw');
+            self::fail('non-owner withdraw');
+        } catch (TimesheetException $e) {
+            self::assertSame('not_found', $e->errorCode());
+        }
+        try {
+            $this->service->decisionTarget($this->approver, $id, 'withdraw');
+            self::fail('non-owner withdraw dialog');
+        } catch (TimesheetException $e) {
+            self::assertSame('not_found', $e->errorCode());
+        }
+        self::assertSame(TimesheetStatus::Submitted, $this->service->find($this->owner, $id)->getStatus());
+        $this->handler->handleDecision($this->post('time_track_withdraw', ['timesheet' => $id]), $this->owner, 'withdraw');
+        // The inline post of the optional mode (no reason field) still withdraws.
+        $this->service->submit($this->owner, 'org-a', $week);
+        self::assertSame(TimesheetStatus::Open, $this->handler->handleDecision($this->post('time_track_withdraw', ['timesheet' => $id]), $this->owner, 'withdraw')->getStatus());
     }
 
     public function testOwnerActionsUseTheActorsOwnPeriod(): void

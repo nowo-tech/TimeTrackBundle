@@ -13,6 +13,7 @@
 - [Overtime](#overtime)
 - [Balance ledger](#balance-ledger)
 - [Timesheets](#timesheets)
+- [Periods per scope](#periods-per-scope)
 - [Period lock](#period-lock)
 - [Audit chains](#audit-chains)
 - [Components (no template overrides)](#components-no-template-overrides)
@@ -105,7 +106,8 @@ ledger writes in 1.13: put a per-actor `RateLimiter` on your ledger route.
 
 ## Timesheets
 
-`Timesheet\TimesheetService` (one per user, scope and ISO week — or month with `timesheets.period: month`):
+`Timesheet\TimesheetService` (one per user, scope and ISO week — or month with `timesheets.period: month`; since 2.8.0
+per scope, see [Periods per scope](#periods-per-scope)):
 
 ```
 open ─submit (owner)─▶ submitted ─approve (approver)─▶ approved [locked]
@@ -120,6 +122,10 @@ open ─auto-lock (system)─▶ open [locked: auto]
   entries hash is recomputed: a change since submit answers `stale`; two simultaneous decisions: one wins, the other gets
   `conflict`. Approving hard-locks the period.
 - Reject: comment of 10–1000 characters, shown to the owner until the next submit. Approvers never edit entries.
+- Withdraw (owner, a submitted period): since 2.8.0 with a reason of 10–1000 characters (`timesheets.withdraw_reason`:
+  `none` never asks nor keeps one; `optional`, the default, keeps one when given; `required` refuses a withdraw without
+  one with `reason_required`, 422). The reason is the comment of the `withdrawn` audit row (approvers see it in the
+  history, the personal-data export carries it) and `TimesheetWithdrawnEvent::getComment()`.
 - Reopen: approver or `timesheets.reopen_roles` holder, reason required; keeps every audit row and reverses the ratified
   overtime.
 - Other users' timesheets answer `not_found`, exactly like a non-existent one (no existence oracle).
@@ -132,6 +138,35 @@ open ─auto-lock (system)─▶ open [locked: auto]
   `…_AUTO_LOCKED` (`TimesheetTransitionEvent`), deny-only `TIMESHEET_ACCESS_CHECK` (fired on every non-owner view, for
   the "who viewed whose timesheet" audit), `TIMESHEET_LATE_ENTRY`, `PERIOD_LOCK_REFUSED`, `BALANCE_LEDGER_LINE_ADDED`.
 
+### Periods per scope
+
+Since 2.8.0 (Beacon spec 273, TT-1) a scope may carry its own periods: `TimesheetScope::$periods` maps the local date
+from which a kind applies to that kind, ascending. Empty (the default) keeps `timesheets.period` from any date.
+
+```php
+new TimesheetScope('org-' . $uuid, $name, 'Europe/Madrid', [
+    '2026-01-05' => TimesheetPeriodKind::Week,   // the first period of the scope: nothing exists before it
+    '2026-06-01' => TimesheetPeriodKind::Month,  // a change: a date that starts a period of both kinds
+]);
+TimesheetScope::nextChangeDate('2026-03-15');    // '2026-06-01': the next date a change may use
+```
+
+- Rules (constructor, `InvalidArgumentException`): every key is a `Y-m-d` date in 2000–2099 that starts a period of its
+  kind (a Monday for `week`, the 1st for `month`); keys ascend; a change of kind falls on a date that also starts a
+  period of the previous kind, so the last period of the previous kind ends the day before (no overlap, no gap); at most
+  120 entries.
+- `TimesheetService::period()`, `view()`, `peek()`, `submit()`, `withdraw()`, `autoLock()` and
+  `nowo:time-track:timesheets:auto-lock` use the kind in force on the period's start (`periodKindOn()`). A key of the
+  other kind, a period before the first one of the scope, and `current` / `previous` before it answer `not_found`. Both
+  key shapes are read (`Period::fromAnyKey()`). `periodOn($user, $scopeKey, $date)` gives the period of a date.
+- The scope is found by key through the scope policy's optional `Timesheet\TimesheetScopeLookupInterface::scope()`,
+  else among the acting user's own scopes (`scopesOf()`). **Implement the lookup when scopes carry periods**, so an
+  approver or the auto-lock command sees the same periods as the owner. `periodKind()` stays (deprecated) as the
+  default of a scope without its own periods.
+- Stored timesheets keep their own kind; the period lock reads the period of each row, so changing the kind later needs
+  no migration. Only future change dates should be added: a change before an existing timesheet leaves that timesheet
+  as it is (still locking its dates) but no longer reachable by key.
+
 ## Period lock
 
 `Timesheet\PeriodLockGuard::assertWritable($user, ?$scopeKey, $instant, WriteKind)` refuses time in a locked
@@ -143,6 +178,22 @@ import writer (outcome `locked`, never written), imported-entry removals, `TeamA
 written into a period locked while its timer ran fires `TIMESHEET_LATE_ENTRY`. Retention purges and account erasure
 (`FormerPersonTimeEntries::anonymiseUser()`, which changes no time, since 1.15) are never blocked; since 1.15
 `ImportedTimeEntryWriter::removeForUser()` (re-association) is. **Host code that writes entries must call the guard.**
+
+**Entries without an owner.** A deleted user's entry stays locked by their timesheets (found by `owner_ref`, since 1.15);
+a former person has none. An entry with **no owner and no person reference** (an import of nobody, or one whose
+reference was erased) cannot be tied to anybody's timesheet. Since 2.8.0 (Beacon spec 273, TT-6) it is read-only only
+where a timesheet can exist:
+
+| Entry scope | Scope policy | Ownerless entry |
+| --- | --- | --- |
+| null | any | read-only (fail closed: it could be in any scope) |
+| a key | does not implement `Timesheet\TimesheetScopeActivityInterface` | read-only (as up to 2.7) |
+| a key | `hasTimesheets($scopeKey)` true, or it throws | read-only |
+| a key | `hasTimesheets($scopeKey)` false, and a submitted or locked timesheet of anybody in that scope covers the entry | read-only (a scope that turned timesheets off keeps its approved periods intact) |
+| a key | `hasTimesheets($scopeKey)` false, and no such timesheet (or a store without `ScopeGuardTimesheetRepositoryInterface`: read-only) | writable (imports may align it, removals may delete it) |
+
+The rule applies to `isEntryWritable()`, `isRowBlocked()`, `isMoveBlocked()`, `blockedEntryIds()` (the `locked` flag of
+the client API and the CSV) and therefore to the import writer's updates, moves and removals.
 
 ## Audit chains
 

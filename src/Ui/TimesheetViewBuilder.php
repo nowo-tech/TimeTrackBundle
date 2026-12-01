@@ -49,8 +49,8 @@ final readonly class TimesheetViewBuilder
 {
     public const DENSITIES = ['comfortable', 'compact'];
 
-    /** Since 1.39.0: the week-grid actions a dialog URL (`options.dialog_urls`) can serve. */
-    public const DIALOG_ACTIONS = ['approve', 'reject', 'reopen'];
+    /** Since 1.39.0: the week-grid actions a dialog URL (`options.dialog_urls`) can serve; since 2.8.0 also `withdraw` (TT-2). */
+    public const DIALOG_ACTIONS = ['approve', 'reject', 'reopen', 'withdraw'];
 
     /**
      * @param bool $approverSeesNotes `timesheets.approver_sees_notes`
@@ -135,7 +135,7 @@ final readonly class TimesheetViewBuilder
         foreach (array_intersect($options['actions'], $this->allowedActions($timesheet, $viewer, $owner)) as $action) {
             $url       = $options['action_urls'][$action] ?? null;
             $dialogUrl = in_array($action, self::DIALOG_ACTIONS, true) ? ($options['dialog_urls'][$action] ?? null) : null;
-            if (is_string($dialogUrl)) {
+            if (is_string($dialogUrl) && ($action !== 'withdraw' || !$readOnly)) {
                 // Since 1.39.0: a link to the host's dialog page; the form is built only when the dialog opens.
                 $actions[$action] = ['form' => null, 'dialog' => true, 'url' => $this->withQuery($dialogUrl, 'timesheet', $timesheet->getId())];
             } elseif (is_string($url) && ($action === 'submit' || $action === 'withdraw' ? !$readOnly : true)) {
@@ -199,10 +199,11 @@ final readonly class TimesheetViewBuilder
             'source'      => $report->source,
             'legalRecord' => $report->legalRecord,
             'legalBadge'  => $report->legalRecord ? null : $options['legal_badge'],
-            'overtime'    => $options['show_overtime'] ? $report->overtime : null,
-            'policy'      => $report->policy,
-            'labels'      => $options['labels'],
-            'density'     => $options['density'],
+            // Since 2.8.0: a host report without an annual counter (empty) shows none.
+            'overtime' => $options['show_overtime'] && $report->overtime !== [] ? $report->overtime : null,
+            'policy'   => $report->policy,
+            'labels'   => $options['labels'],
+            'density'  => $options['density'],
         ];
     }
 

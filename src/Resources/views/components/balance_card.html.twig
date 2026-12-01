@@ -14,7 +14,7 @@
     <div class="{{ nowo_ui_class('card_body', _b) }}">
         {% if view.legalBadge %}<p class="{{ nowo_ui_class('badge_warning', _b) }}" data-testid="time-track-balance-legal">{{ view.legalBadge|trans }}</p>{% endif %}
         <dl class="{{ nowo_ui_class('stat_row', _b) }}">
-            <div class="{{ nowo_ui_class('stat', _b) }}" data-testid="time-track-balance-value"><dt class="{{ nowo_ui_class('stat_label', _b) }}">{{ (_l.balance ?? 'balance.balance')|trans }}</dt><dd class="{{ nowo_ui_class('stat_value', _b) }}">{{ view.balance|nowo_time_track_duration(true) }}</dd></div>
+            {% if view.balance is not null %}<div class="{{ nowo_ui_class('stat', _b) }}" data-testid="time-track-balance-value"><dt class="{{ nowo_ui_class('stat_label', _b) }}">{{ (_l.balance ?? 'balance.balance')|trans }}</dt><dd class="{{ nowo_ui_class('stat_value', _b) }}">{{ view.balance|nowo_time_track_duration(true) }}</dd></div>{% endif %}
             <div class="{{ nowo_ui_class('stat', _b) }}"><dt class="{{ nowo_ui_class('stat_label', _b) }}">{{ (_l.expected ?? 'balance.expected')|trans }}</dt><dd class="{{ nowo_ui_class('stat_value', _b) }}">{{ view.totals.expectedSeconds|nowo_time_track_duration }}</dd></div>
             <div class="{{ nowo_ui_class('stat', _b) }}"><dt class="{{ nowo_ui_class('stat_label', _b) }}">{{ (_l.worked ?? 'balance.worked')|trans }}</dt><dd class="{{ nowo_ui_class('stat_value', _b) }}">{{ view.totals.workedSeconds|nowo_time_track_duration }}</dd></div>
             <div class="{{ nowo_ui_class('stat', _b) }}"><dt class="{{ nowo_ui_class('stat_label', _b) }}">{{ (_l.diff ?? 'balance.diff')|trans }}</dt><dd class="{{ nowo_ui_class('stat_value', _b) }}">{{ view.totals.diffSeconds|nowo_time_track_duration(true) }}</dd></div>

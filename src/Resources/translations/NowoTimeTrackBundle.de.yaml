@@ -105,6 +105,7 @@ timesheet:
   locked_through: "Gesperrt bis %date%"
   decision_comment: "Kommentar der Prüfung:"
   comment: "Kommentar"
+  withdraw_reason: "Grund für das Zurückziehen"
   status:
     open: "Offen"
     submitted: "Eingereicht"
@@ -132,6 +133,7 @@ timesheet:
     stale: "Die Einträge haben sich seit dem Einreichen geändert. Neu laden und erneut prüfen."
     conflict: "Jemand anderes hat gleichzeitig etwas geändert. Neu laden und erneut versuchen."
     comment_required: "Schreiben Sie einen Kommentar mit 10 bis 1000 Zeichen."
+    withdraw_reason_required: "Gib einen Grund mit 10 bis 1000 Zeichen für das Zurückziehen an."
     invalid_request: "Das Formular ist ungültig oder abgelaufen. Neu laden und erneut versuchen."
     period_locked: "Dieser Zeitraum ist gesperrt."
     period_submitted: "Dieser Zeitraum ist zur Genehmigung eingereicht."

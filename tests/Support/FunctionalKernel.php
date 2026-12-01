@@ -22,11 +22,13 @@ use Nowo\TimeTrackBundle\Tests\Stub\HostFlushListener;
 use Nowo\TimeTrackBundle\Tests\Stub\LeaveDaysOffProfileProvider;
 use Nowo\TimeTrackBundle\Tests\Stub\MutableCalendarOAuthAppProvider;
 use Nowo\TimeTrackBundle\Tests\Stub\MutableProfileProvider;
+use Nowo\TimeTrackBundle\Tests\Stub\PeriodScopePolicy;
 use Nowo\TimeTrackBundle\Tests\Stub\PsrOnlyClock;
 use Nowo\TimeTrackBundle\Tests\Stub\RecordingFamilyCredentialMinter;
 use Nowo\TimeTrackBundle\Tests\Stub\RecordingTaskAccessChecker;
 use Nowo\TimeTrackBundle\Tests\Stub\StubBillableDefaultProvider;
 use Nowo\TimeTrackBundle\Tests\Stub\StubCalendarCredentialProvider;
+use Nowo\TimeTrackBundle\Tests\Stub\StubClientBalanceSource;
 use Nowo\TimeTrackBundle\Tests\Stub\StubClientCapabilitiesProvider;
 use Nowo\TimeTrackBundle\Tests\Stub\StubClientContextPolicy;
 use Nowo\TimeTrackBundle\Tests\Stub\StubClientNotificationCapabilitiesProvider;
@@ -180,6 +182,9 @@ final class FunctionalKernel extends Kernel implements CompilerPassInterface
         // Since 1.13: approver provider of the timesheet variants (public: tests configure it per case).
         $container->services()->set(StubTimesheetApproverProvider::class)->public();
         $container->services()->set(FixedScopeProvider::class)->public();
+        // Since 2.8.0: a scope policy with every optional extra (periods, activity, context map) and a host balance register.
+        $container->services()->set(PeriodScopePolicy::class)->public();
+        $container->services()->set(StubClientBalanceSource::class)->public();
         $container->services()->set(FixedWorkingCalendar::class)->args(['UTC'])->public();
         $container->services()->set(StubWorkdayProvider::class)->public();
         $container->services()->set(StubWorkdayHistorySource::class)->public();

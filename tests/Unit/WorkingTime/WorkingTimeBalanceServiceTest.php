@@ -105,7 +105,7 @@ final class WorkingTimeBalanceServiceTest extends TestCase
         self::assertSame('config', $report->policy['id']);
         self::assertSame('Europe/Madrid', $report->timezone);
         self::assertCount(4, $report->ledger);
-        self::assertSame(900, $report->overtime['ratifiedSeconds']);
+        self::assertSame(900, $report->overtime['ratifiedSeconds'] ?? null);
         self::assertSame(['from', 'to', 'timezone', 'source', 'legalRecord', 'policy', 'days', 'weeks', 'totals', 'balanceSeconds', 'ledger', 'overtime'], array_keys($report->toArray()));
         self::assertSame([], $report->flagCounts());
         self::assertSame(array_sum(array_column($report->weeks, 'diffSeconds')), $report->totals['diffSeconds']);

@@ -58,11 +58,24 @@ final readonly class TimesheetFormHandler
     /**
      * The form of a timesheet action (posted to `$actionUrl`).
      *
+     * Since 2.8.0 (TT-2) the withdraw form carries the owner's reason: always with `timesheets.withdraw_reason: required`,
+     * and with `optional` in a dialog (`$dialog`) or when the post is read; the inline button stays a plain button then.
+     *
+     * @param bool $dialog Since 2.8.0: the form of a dialog page (or the post), which offers an optional withdraw reason
+     *
      * @return FormInterface<mixed>
      */
-    public function decisionForm(string $action, ?Timesheet $timesheet = null, ?string $actionUrl = null): FormInterface
+    public function decisionForm(string $action, ?Timesheet $timesheet = null, ?string $actionUrl = null, bool $dialog = false): FormInterface
     {
         $options = ['with_comment' => in_array($action, self::COMMENT_ACTIONS, true)];
+        if ($action === 'withdraw') {
+            $mode    = $this->timesheets->withdrawReason();
+            $options = [
+                'with_comment'     => $mode === TimesheetService::WITHDRAW_REASON_REQUIRED || ($dialog && $mode === TimesheetService::WITHDRAW_REASON_OPTIONAL),
+                'comment_required' => $mode === TimesheetService::WITHDRAW_REASON_REQUIRED,
+                'comment_label'    => 'timesheet.withdraw_reason',
+            ];
+        }
         if ($actionUrl !== null) {
             $options['action'] = $actionUrl;
         }
@@ -100,7 +113,7 @@ final readonly class TimesheetFormHandler
         if (!in_array($action, self::ACTIONS, true)) {
             throw new TimesheetException('invalid_request');
         }
-        $form = $this->decisionForm($action, null, $actionUrl);
+        $form = $this->decisionForm($action, null, $actionUrl, true);
         $form->handleRequest($request);
         if (!$form->isSubmitted() || !$form->isValid()) {
             return new TimesheetFormResult($form);
@@ -117,13 +130,14 @@ final readonly class TimesheetFormHandler
             'approve' => $this->timesheets->approve($actor, $id),
             'reject'  => $this->timesheets->reject($actor, $id, $comment),
             'reopen'  => $this->timesheets->reopen($actor, $id, $comment),
-            default   => $this->ownerAction($actor, $id, is_string($data['scope'] ?? null) ? $data['scope'] : '', is_string($data['period'] ?? null) ? $data['period'] : null, $action === 'submit'),
+            default   => $this->ownerAction($actor, $id, is_string($data['scope'] ?? null) ? $data['scope'] : '', is_string($data['period'] ?? null) ? $data['period'] : null, $action === 'submit', $comment),
         });
     }
 
     /**
      * Since 1.39.0: the form of an approve / reject / reopen dialog (posted to `$actionUrl`), served only to whoever
-     * may post it: the same refusals as the action ({@see TimesheetService::decisionTarget()}).
+     * may post it: the same refusals as the action ({@see TimesheetService::decisionTarget()}). Since 2.8.0 also the
+     * owner's `withdraw` dialog (TT-2), with the reason field when one is required or offered.
      *
      * @throws TimesheetException `invalid_request` for an owner action; `not_found` / `invalid_transition` otherwise
      *
@@ -131,11 +145,11 @@ final readonly class TimesheetFormHandler
      */
     public function decisionDialogForm(UserInterface $actor, string $action, string $timesheetId, ?string $actionUrl = null): FormInterface
     {
-        if (!in_array($action, ['approve', 'reject', 'reopen'], true)) {
+        if (!in_array($action, ['approve', 'reject', 'reopen', 'withdraw'], true)) {
             throw new TimesheetException('invalid_request');
         }
 
-        return $this->decisionForm($action, $this->timesheets->decisionTarget($actor, $timesheetId, $action), $actionUrl);
+        return $this->decisionForm($action, $this->timesheets->decisionTarget($actor, $timesheetId, $action), $actionUrl, true);
     }
 
     /**
@@ -230,9 +244,9 @@ final readonly class TimesheetFormHandler
     /**
      * Submit / withdraw of the actor's own period: by the posted period key and scope (an empty scope is the single
      * scope `''`; the service checks it is one of the actor's), else by the posted id of one of the actor's own
-     * timesheets.
+     * timesheets. Since 2.8.0 a withdraw passes the posted reason (blank = none).
      */
-    private function ownerAction(UserInterface $owner, string $timesheetId, string $scopeKey, ?string $periodKey, bool $submit): Timesheet
+    private function ownerAction(UserInterface $owner, string $timesheetId, string $scopeKey, ?string $periodKey, bool $submit, string $reason = ''): Timesheet
     {
         if ($periodKey === null || $periodKey === '') {
             $timesheet = $this->timesheets->find($owner, $timesheetId);
@@ -246,7 +260,7 @@ final readonly class TimesheetFormHandler
 
         return $submit
             ? $this->timesheets->submit($owner, $scopeKey, $period, AuditClient::Web)
-            : $this->timesheets->withdraw($owner, $scopeKey, $period, AuditClient::Web);
+            : $this->timesheets->withdraw($owner, $scopeKey, $period, AuditClient::Web, $reason === '' ? null : $reason);
     }
 
     /**

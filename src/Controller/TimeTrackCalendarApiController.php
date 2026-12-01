@@ -359,7 +359,9 @@ final readonly class TimeTrackCalendarApiController
      * both when the type allows tasks), `activityTypeKey?` and, for a subject alone, `scopeKey?` (one of the user's; the
      * current one by default); the body hash of the `Idempotency-Key` covers them. 403 `subject_forbidden`, 422
      * `allocation_conflict` / `activity_type_unknown` / `activity_type_inactive` / `activity_type_required`, 409
-     * `allocation_required` (never reached with a task or a subject).
+     * `allocation_required` (never reached with a task or a subject). POST only: its CORS preflight (`OPTIONS`) is
+     * answered by `GET entries` (`nowo_time_track_api_entries`, `GET|OPTIONS`, same path), because no two routes share a
+     * method and path (audit SO P4); a host whose browser client creates entries routes both.
      */
     #[Route('/api/time-track/entries', name: 'nowo_time_track_api_entries_create', methods: ['POST'])]
     public function createEntry(Request $request): Response

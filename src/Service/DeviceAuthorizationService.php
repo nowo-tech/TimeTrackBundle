@@ -6,6 +6,7 @@ namespace Nowo\TimeTrackBundle\Service;
 
 use DateInterval;
 use DateTimeImmutable;
+use Doctrine\DBAL\Exception\RetryableException;
 use Nowo\TimeTrackBundle\Client\ClientAccountChecker;
 use Nowo\TimeTrackBundle\Client\ClientApiAuditor;
 use Nowo\TimeTrackBundle\Client\ClientApiRateLimiter;
@@ -37,6 +38,7 @@ use Nowo\TimeTrackBundle\Repository\ExpiredDeviceAuthorizationRepositoryInterfac
 use Nowo\TimeTrackBundle\Support\IpPrefix;
 use Nowo\TimeTrackBundle\Support\UserIdResolver;
 use Nowo\TimeTrackBundle\ValueObject\Uuid;
+use Nowo\TransactionContract\TransientStorageFailure;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -94,6 +96,9 @@ final readonly class DeviceAuthorizationService
 
     /** Since 2.7.1 (audit ZGC-L2): expired approved requests revoked and removed per batch of {@see self::purgeExpired()}. */
     public const PURGE_BATCH_SIZE = 500;
+
+    /** Since 2.8.0 (audit ZGG-L1): most batches one {@see self::purgeExpired()} runs, whatever the store answers. */
+    public const PURGE_MAX_BATCHES = 1000;
 
     /** Retry-After (seconds) when the global cap of unexpired requests is reached. */
     public const CAPACITY_RETRY_AFTER = 60;
@@ -509,27 +514,79 @@ final readonly class DeviceAuthorizationService
      * of `$batchSize` until none is left (up to 2.7.0 only the first 500 were revoked and every expired row was deleted);
      * the bundle's store reads ids only and its final `DELETE` keeps approved rows.
      *
+     * Since 2.8.0 (audit ZGG-L1) a request is handled once per run (a custom store whose `remove()` defers or soft-deletes
+     * may return it again: such a batch ends the run), and at most {@see self::PURGE_MAX_BATCHES} batches run.
+     *
+     * Revoke after commit (audit ZGG-I1): the credentials are revoked once the removal committed, so a crash between the
+     * two leaves a minted credential unrevoked with no retry; the host's minter should also expire credentials that never
+     * issued a token. A failing audit or revoke of one credential is logged and the others are still revoked.
+     *
      * @param int $batchSize Since 2.7.1: approved requests read per batch (at least 1)
      */
     public function purgeExpired(int $batchSize = self::PURGE_BATCH_SIZE): int
+    {
+        return $this->purge($batchSize, false);
+    }
+
+    /**
+     * {@see self::purgeExpired()}; with `$skipBusy` (the capacity check of an unauthenticated `device/code`, audit ZGG-I4)
+     * a request another transaction holds (a transient storage failure: lock wait, deadlock — through the runner, or since
+     * audit ZGZ-I4 as a raw DBAL {@see RetryableException} of the store's bulk `DELETE`) is skipped and left to a later
+     * purge instead of failing the caller.
+     */
+    private function purge(int $batchSize, bool $skipBusy): int
     {
         $batchSize  = max(1, $batchSize);
         $repository = $this->repository;
         $removed    = 0;
         if ($repository instanceof ExpiredDeviceAuthorizationRepositoryInterface) {
+            $seen    = [];
+            $batches = 0;
             do {
                 $batch = $repository instanceof DoctrineOrmDeviceAuthorizationRepository ? $repository->findExpiredApprovedIds($batchSize) : $repository->findExpiredApproved($batchSize);
                 $done  = 0;
+                $fresh = 0;
                 foreach ($batch as $expired) {
-                    $done += $this->expire($expired, null) ? 1 : 0;
+                    $id = $expired instanceof DeviceAuthorization ? $expired->getId() : $expired;
+                    if (isset($seen[$id])) {
+                        continue;
+                    }
+                    $seen[$id] = true;
+                    ++$fresh;
+                    $done += $this->expireQuietly($expired, $skipBusy) ? 1 : 0;
                 }
                 $removed += $done;
-                // A full batch is followed by the next one; a batch that removed nothing ends it (no endless loop on a
-                // store that does not delete).
-            } while (count($batch) >= $batchSize && $done > 0);
+                // A full batch is followed by the next one; a batch that removed nothing, or only returned requests this run
+                // already handled, ends it (no endless loop on a store that does not delete, or defers it).
+            } while (count($batch) >= $batchSize && $fresh > 0 && $done > 0 && ++$batches < self::PURGE_MAX_BATCHES);
         }
+        try {
+            return $removed + $repository->purgeExpired();
+        } catch (TransientStorageFailure|RetryableException $failure) {
+            if (!$skipBusy) {
+                throw $failure;
+            }
+            $this->logger->warning('TimeTrack left expired device requests to a later purge (busy).', ['bundle' => 'time_track', 'action' => 'device_purge_busy']);
 
-        return $removed + $repository->purgeExpired();
+            return $removed;
+        }
+    }
+
+    /**
+     * {@see self::expire()}, skipping (false) a request another transaction holds when `$skipBusy`.
+     */
+    private function expireQuietly(DeviceAuthorization|string $request, bool $skipBusy): bool
+    {
+        try {
+            return $this->expire($request, null);
+        } catch (TransientStorageFailure|RetryableException $failure) {
+            if (!$skipBusy) {
+                throw $failure;
+            }
+            $this->logger->warning('TimeTrack left an expired device request to a later purge (busy).', ['bundle' => 'time_track', 'action' => 'device_purge_busy']);
+
+            return false;
+        }
     }
 
     /**
@@ -617,7 +674,18 @@ final readonly class DeviceAuthorizationService
     private function revokeTaken(array $taken, ?string $clientIp): void
     {
         foreach ($taken['credentials'] as $family => $credentialId) {
-            $this->revokeRefused($taken['user'], $credentialId, $taken['clientType'], $family, $clientIp, self::EXPIRED_UNCLAIMED);
+            // Since 2.8.0 (audit ZGG-I1): one failing audit (or revoke) does not leave the other credentials unrevoked.
+            try {
+                $this->revokeRefused($taken['user'], $credentialId, $taken['clientType'], $family, $clientIp, self::EXPIRED_UNCLAIMED);
+            } catch (Throwable $exception) {
+                $this->logger->warning('TimeTrack could not audit or revoke the credential of an expired device request; revoke it in the host.', [
+                    'bundle'    => 'time_track',
+                    'action'    => 'device_credential_orphaned',
+                    'reason'    => self::EXPIRED_UNCLAIMED,
+                    'family'    => $family,
+                    'exception' => $exception::class,
+                ]);
+            }
         }
     }
 
@@ -790,8 +858,9 @@ final readonly class DeviceAuthorizationService
             return;
         }
 
-        // Expired rows are useless (polling one answers expired_token like an unknown code): drop them first.
-        $this->purgeExpired();
+        // Expired rows are useless (polling one answers expired_token like an unknown code): drop them first. Since 2.8.0
+        // (audit ZGG-I4) a row another request holds is left to a later purge (no 409 / 503 for this unrelated caller).
+        $this->purge(self::PURGE_BATCH_SIZE, true);
         if ($this->repository->countUnexpired() >= $this->maxPending) {
             throw new DeviceFlowCapacityExceededException(self::CAPACITY_RETRY_AFTER);
         }
@@ -830,13 +899,30 @@ final readonly class DeviceAuthorizationService
      * Since 2.2.1 (audit ZBV-v-I2): refuses the exchange of an approved request (the request is removed first), audits it
      * as `device_denied` with the credential minted at approval and the reason, then asks the minter, best effort, to
      * revoke that credential ({@see OrphanedCredentialRevokerInterface}). A failing revoke is logged; the device is denied.
+     *
+     * Since 2.8.0 (audit ZGG-I2) the request is removed as read again under its row lock (the bundle's Doctrine store): of
+     * two polls refused at once only the one that removed it audits and revokes, once.
      */
     private function refuseExchange(DeviceAuthorization $authorization, ?object $user, ?string $clientIp, string $reason): DevicePollResult
     {
-        $denied = $this->consumeDenied($authorization);
-        $this->revokeRefused($user, $authorization->getCredentialId(), $authorization->getClientType(), $authorization->getScopeFamily(), $clientIp, $reason);
+        $repository = $this->repository;
+        // @igor-ignore - the closure runs once inside this call, it is not stored.
+        $unit = static function () use ($repository, $authorization): ?DeviceAuthorization {
+            $current = $repository instanceof DoctrineOrmDeviceAuthorizationRepository ? $repository->lockById($authorization->getId()) : $authorization;
+            if (!$current instanceof DeviceAuthorization || $current->getStatus() !== DeviceAuthorizationStatus::Approved) {
+                return null;
+            }
+            // @igor-ignore - Request-scoped value or I/O delegate (response, clock value, repository call); no worker state.
+            $repository->remove($current);
 
-        return $denied;
+            return $current;
+        };
+        $taken = $repository instanceof DoctrineOrmDeviceAuthorizationRepository ? $repository->runner()->run($unit) : $unit();
+        if ($taken instanceof DeviceAuthorization) {
+            $this->revokeRefused($user, $taken->getCredentialId(), $taken->getClientType(), $taken->getScopeFamily(), $clientIp, $reason);
+        }
+
+        return DevicePollResult::error(DevicePollResult::DENIED);
     }
 
     /**
@@ -878,7 +964,14 @@ final readonly class DeviceAuthorizationService
         if ($user instanceof UserInterface && !$this->isGrantableTo($authorization, $user)) {
             return $this->refuseExchange($authorization, $user, $clientIp, DeviceAuthorizationRefusedException::FAMILY_NOT_GRANTED);
         }
-        if (!$user instanceof UserInterface || !$this->repository->markConsumed($authorization)) {
+        if (!$user instanceof UserInterface) {
+            return DevicePollResult::error(DevicePollResult::EXPIRED);
+        }
+        if (!$this->repository->markConsumed($authorization)) {
+            // Since 2.8.0 (audit ZGG-I3): it expired meanwhile: removed and its credentials revoked now, not at a later
+            // purge (a no-op when another request consumed or removed it).
+            $this->expire($authorization, $clientIp);
+
             return DevicePollResult::error(DevicePollResult::EXPIRED);
         }
 

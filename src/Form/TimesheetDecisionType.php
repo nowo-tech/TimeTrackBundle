@@ -17,7 +17,7 @@ use Symfony\Component\OptionsResolver\OptionsResolver;
 
 /**
  * Since 1.13: one timesheet action posted to a host route (submit, withdraw, approve, reject, reopen): the timesheet
- * id, and a comment for reject and reopen (`with_comment`). CSRF id `nowo_time_track_timesheet`; the guard decides on
+ * id, and a comment for reject and reopen (`with_comment`); since 2.8.0 the owner's withdraw reason too. CSRF id `nowo_time_track_timesheet`; the guard decides on
  * the server ({@see TimesheetFormHandler}).
  *
  * @extends AbstractType<array{timesheet?: string|null, scope?: string|null, period?: string|null, comment?: string|null}>
@@ -41,12 +41,13 @@ final class TimesheetDecisionType extends AbstractType
         $this->field($builder, 'scope', HiddenType::class, ['label' => null]);
         $this->field($builder, 'period', HiddenType::class, ['label' => null]);
         if ($options['with_comment'] === true) {
-            $this->field($builder, 'comment', TextareaType::class, ['label' => 'timesheet.comment', 'required' => true, 'attr' => ['maxlength' => 1000, 'minlength' => 10, 'rows' => 4]]);
+            // Since 2.8.0 (TT-2): a withdraw reason may be optional (`comment_required: false`) and has its own label.
+            $this->field($builder, 'comment', TextareaType::class, ['label' => $options['comment_label'], 'required' => $options['comment_required'], 'attr' => ['maxlength' => 1000, 'minlength' => 10, 'rows' => 4]]);
         }
     }
 
     /**
-     * CSRF id, the FormKit profile, `with_comment` (false).
+     * CSRF id, the FormKit profile, `with_comment` (false); since 2.8.0 `comment_required` (true) and `comment_label`.
      */
     #[Override]
     public function configureOptions(OptionsResolver $resolver): void
@@ -57,9 +58,13 @@ final class TimesheetDecisionType extends AbstractType
             'csrf_field_name'    => '_token',
             'csrf_token_id'      => self::CSRF_TOKEN_ID,
             'with_comment'       => false,
+            'comment_required'   => true,
+            'comment_label'      => 'timesheet.comment',
             'translation_domain' => 'NowoTimeTrackBundle',
         ]);
         $resolver->setAllowedTypes('with_comment', 'bool');
+        $resolver->setAllowedTypes('comment_required', 'bool');
+        $resolver->setAllowedTypes('comment_label', 'string');
     }
 
     /**

@@ -358,7 +358,7 @@ final readonly class TimeTrackClientApiController
             'task_effort'          => true,
         ];
         if ($this->workingTime instanceof ClientWorkingTimeContext) {
-            $features = array_replace($features, $this->workingTime->features($user));
+            $features = array_replace($features, $this->workingTime->features($user, $principal));
         }
         // Since 1.14 (contract §10.1).
         $features['calendar_suggestions'] = $this->calendar?->scopeOf($user, null) instanceof TimesheetScope;
@@ -383,7 +383,7 @@ final readonly class TimeTrackClientApiController
             'idle_check' => $idleCheck->limitsToArray(),
         ];
         // Since 1.13: the current period of the current scope (null without timesheets).
-        $body['timesheet'] = $this->workingTime?->timesheetSummary($user);
+        $body['timesheet'] = $this->workingTime?->timesheetSummary($user, $principal);
         // Since 1.14: meeting sync state (null when off) and the host's Calendars page for the Connect button.
         $body['meetings'] = $meetings;
         if ($monitoring !== null) {

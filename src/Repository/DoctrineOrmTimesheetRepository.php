@@ -40,7 +40,7 @@ use function usort;
 /**
  * Since 1.13: Doctrine ORM timesheet store (timesheets, plus the retention purge and the verify listing).
  */
-final readonly class DoctrineOrmTimesheetRepository implements TimesheetRepositoryInterface, TimesheetRetentionRepositoryInterface, FormerOwnerTimesheetRepositoryInterface, LockingGuardTimesheetRepositoryInterface, SharedLockGuardTimesheetRepositoryInterface
+final readonly class DoctrineOrmTimesheetRepository implements TimesheetRepositoryInterface, TimesheetRetentionRepositoryInterface, FormerOwnerTimesheetRepositoryInterface, LockingGuardTimesheetRepositoryInterface, SharedLockGuardTimesheetRepositoryInterface, ScopeGuardTimesheetRepositoryInterface
 {
     /** Ids bound per `IN (...)` of the purge. */
     public const IDS_PER_QUERY = 1000;
@@ -181,6 +181,31 @@ final readonly class DoctrineOrmTimesheetRepository implements TimesheetReposito
     public function findGuardingForMove(string $ownerRef, ?string $scopeKey, string $fromDate, string $toDate): array
     {
         return ExactUserIds::keep($this->entityManager, Timesheet::class, $this->guarding('t.ownerRef = :owner', $ownerRef, $scopeKey, $fromDate, $toDate, LockMode::PESSIMISTIC_READ), [$ownerRef], static fn (Timesheet $timesheet): string => $timesheet->getOwnerRef());
+    }
+
+    /**
+     * Since 2.8.0 (audit ZGZ-L1): the locked or submitted timesheets of anybody in the scope overlapping the dates (index
+     * `idx_time_track_timesheets_queue`: scope key first), exact key compared in PHP.
+     */
+    public function findGuardingInScope(string $scopeKey, string $fromDate, string $toDate): array
+    {
+        /** @var list<Timesheet> $result */
+        $result = $this->entityManager->createQueryBuilder()
+            ->select('t')
+            ->from(Timesheet::class, 't')
+            ->where('t.scopeKey = :scope')
+            ->andWhere('t.periodStart <= :to')
+            ->andWhere('t.periodEnd >= :from')
+            ->andWhere('t.lockedAt IS NOT NULL OR t.status = :submitted')
+            ->setParameter('scope', $scopeKey)
+            ->setParameter('from', Period::date($fromDate), Types::DATE_IMMUTABLE)
+            ->setParameter('to', Period::date($toDate), Types::DATE_IMMUTABLE)
+            ->setParameter('submitted', TimesheetStatus::Submitted->value)
+            ->orderBy('t.periodStart', SortDirection::Ascending->value)
+            ->getQuery()
+            ->getResult();
+
+        return $this->inScope($result, $scopeKey);
     }
 
     /**

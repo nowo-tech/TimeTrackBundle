@@ -41,6 +41,9 @@ use Nowo\TimeTrackBundle\Port\Internal\WorkingCalendarProviderInterface;
 use Nowo\TimeTrackBundle\Repository\EntryOwnerRefsRepositoryInterface;
 use Nowo\TimeTrackBundle\Security\TaskAccessPolicyInterface;
 use Nowo\TimeTrackBundle\Timesheet\TimesheetApproverPolicyInterface;
+use Nowo\TimeTrackBundle\Timesheet\TimesheetContextScopeInterface;
+use Nowo\TimeTrackBundle\Timesheet\TimesheetScopeActivityInterface;
+use Nowo\TimeTrackBundle\Timesheet\TimesheetScopeLookupInterface;
 use Nowo\TimeTrackBundle\Timesheet\TimesheetScopePolicyInterface;
 use Nowo\TimeTrackBundle\Workday\WorkdaySourceInterface;
 use Nowo\TimeTrackBundle\WorkingTime\WorkedTimeRecordInterface;
@@ -205,6 +208,45 @@ final class Ports
             $store instanceof EntryOwnerRefsRepositoryInterface                                    => new EntryOwnerRefsGate($store),
             default                                                                                => null,
         };
+    }
+
+    /**
+     * Since 2.8.0 (Beacon spec 273, TT-6): the scope policy's activity extra (the host policy behind the gate, or a bundle
+     * default implementing it), or null: then every scope may hold timesheets.
+     */
+    public static function scopeActivity(?object $scopeProvider): ?TimesheetScopeActivityInterface
+    {
+        $policy = self::scopePolicy($scopeProvider);
+
+        return $policy instanceof TimesheetScopeActivityInterface ? $policy : null;
+    }
+
+    /**
+     * Since 2.8.0 (Beacon spec 273, TT-1): the scope policy's lookup by key, or null (the user's own scopes are searched).
+     */
+    public static function scopeLookup(?object $scopeProvider): ?TimesheetScopeLookupInterface
+    {
+        $policy = self::scopePolicy($scopeProvider);
+
+        return $policy instanceof TimesheetScopeLookupInterface ? $policy : null;
+    }
+
+    /**
+     * Since 2.8.0 (TT-3): the scope policy's map from a client API request context to a scope, or null.
+     */
+    public static function contextScopes(?object $scopeProvider): ?TimesheetContextScopeInterface
+    {
+        $policy = self::scopePolicy($scopeProvider);
+
+        return $policy instanceof TimesheetContextScopeInterface ? $policy : null;
+    }
+
+    /**
+     * The object behind a scope provider whose extras are asked: the host policy behind the gate, else itself.
+     */
+    private static function scopePolicy(?object $scopeProvider): ?object
+    {
+        return $scopeProvider instanceof TimesheetScopePolicyGate ? $scopeProvider->policy() : $scopeProvider;
     }
 
     /**

@@ -32,6 +32,7 @@ use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
 use Twig\Environment;
 use Twig\Error\RuntimeError;
 
+use function count;
 use function sprintf;
 use function substr_count;
 
@@ -263,6 +264,38 @@ final class TimesheetDialogsTest extends FunctionalTestCase
         $this->expectNotFound(fn (): Response => $this->dialogs->decision($this->push($this->dialogRequest($uri)), $this->approver, 'submit', $submitted->getId(), '/host/review'), invalidRequest: true);
     }
 
+    /** Since 2.8.0 (TT-2): the owner's withdraw dialog offers the reason (optional by default) and keeps it. */
+    public function testTheWeekGridWithdrawDialogTakesAReason(): void
+    {
+        $sheets = self::getContainer()->get(TimesheetService::class);
+        self::assertInstanceOf(TimesheetService::class, $sheets);
+        $week      = $sheets->period($this->user, 'org-a', 'previous');
+        $submitted = $sheets->submit($this->user, 'org-a', $week);
+
+        $inline = $this->render('TimesheetWeekGrid', ['timesheet' => $submitted, 'viewer' => $this->user, 'options' => ['action_urls' => ['withdraw' => '/host/withdraw']]]);
+        self::assertStringContainsString('time_track_withdraw', $inline);
+        self::assertStringNotContainsString('<textarea', $inline, 'optional: the inline button stays as up to 2.7');
+        $lazy = $this->render('TimesheetWeekGrid', ['timesheet' => $submitted, 'viewer' => $this->user, 'options' => ['dialog_urls' => ['withdraw' => '/host/withdraw/dialog']]]);
+        self::assertStringContainsString('href="/host/withdraw/dialog?timesheet=' . $submitted->getId() . '"', $lazy);
+        $readOnly = $this->render('TimesheetWeekGrid', ['timesheet' => $submitted, 'viewer' => $this->user, 'options' => ['read_only' => true, 'dialog_urls' => ['withdraw' => '/host/withdraw/dialog']]]);
+        self::assertStringNotContainsString('/host/withdraw/dialog', $readOnly);
+
+        $uri      = '/host/withdraw/dialog?timesheet=' . $submitted->getId();
+        $fragment = $this->dialogs->decision($this->push($this->dialogRequest($uri)), $this->user, 'withdraw', $submitted->getId(), '/host/week');
+        self::assertSame(Response::HTTP_OK, $fragment->getStatusCode());
+        self::assertStringContainsString('name="time_track_withdraw[comment]"', (string) $fragment->getContent());
+        $this->expectNotFound(fn (): Response => $this->dialogs->decision($this->push($this->dialogRequest($uri)), $this->approver, 'withdraw', $submitted->getId(), '/host/week'));
+
+        $short = $this->dialogs->decision($this->push($this->dialogRequest($uri, 'POST', $this->withdrawal($submitted, 'Too short'))), $this->user, 'withdraw', $submitted->getId(), '/host/week');
+        self::assertSame(Response::HTTP_UNPROCESSABLE_ENTITY, $short->getStatusCode());
+        self::assertStringContainsString('time-track-dialog-error', (string) $short->getContent());
+        self::assertStringContainsString('for the withdrawal', (string) $short->getContent());
+        $saved = $this->dialogs->decision($this->push($this->dialogRequest($uri, 'POST', $this->withdrawal($submitted, 'Friday is missing a meeting.'))), $this->user, 'withdraw', $submitted->getId(), '/host/week');
+        self::assertSame(Response::HTTP_NO_CONTENT, $saved->getStatusCode());
+        $events = $sheets->events($submitted);
+        self::assertSame('Friday is missing a meeting.', $events[count($events) - 1]->getComment());
+    }
+
     public function testTheDialogTargetsRefuseLikeTheirActions(): void
     {
         $sheets = self::getContainer()->get(TimesheetService::class);
@@ -270,7 +303,7 @@ final class TimesheetDialogsTest extends FunctionalTestCase
         $week      = $sheets->period($this->user, 'org-a', 'previous');
         $submitted = $sheets->submit($this->user, 'org-a', $week);
         self::assertSame($submitted->getId(), $sheets->decisionTarget($this->approver, $submitted->getId(), 'approve')->getId());
-        foreach ([[$this->approver, 'reopen', 'invalid_transition'], [$this->user, 'reopen', 'not_found'], [$this->user, 'approve', 'not_found'], [$this->approver, 'withdraw', 'invalid_request']] as [$actor, $action, $code]) {
+        foreach ([[$this->approver, 'reopen', 'invalid_transition'], [$this->user, 'reopen', 'not_found'], [$this->user, 'approve', 'not_found'], [$this->approver, 'withdraw', 'not_found'], [$this->user, 'submit', 'invalid_request']] as [$actor, $action, $code]) {
             try {
                 $sheets->decisionTarget($actor, $submitted->getId(), $action);
                 self::fail($action . ' ' . $code);
@@ -278,8 +311,16 @@ final class TimesheetDialogsTest extends FunctionalTestCase
                 self::assertSame($code, $e->errorCode());
             }
         }
+        // Since 2.8.0 (TT-2): the owner's withdraw dialog targets their own submitted timesheet.
+        self::assertSame($submitted->getId(), $sheets->decisionTarget($this->user, $submitted->getId(), 'withdraw')->getId());
         $approved = $sheets->approve($this->approver, $submitted->getId());
         self::assertSame($approved->getId(), $sheets->decisionTarget($this->approver, $approved->getId(), 'reopen')->getId());
+        try {
+            $sheets->decisionTarget($this->user, $approved->getId(), 'withdraw');
+            self::fail('withdraw of an approved timesheet');
+        } catch (TimesheetException $e) {
+            self::assertSame('invalid_transition', $e->errorCode());
+        }
 
         // A movement dated in the approved (locked) week: 409, the dialog stays open.
         $date   = $week->start;
@@ -388,6 +429,14 @@ final class TimesheetDialogsTest extends FunctionalTestCase
     private function decision(Timesheet $timesheet, string $comment): array
     {
         return ['time_track_reject' => ['timesheet' => $timesheet->getId(), 'scope' => '', 'period' => '', 'comment' => $comment, '_token' => $this->token(TimesheetDecisionType::CSRF_TOKEN_ID)]];
+    }
+
+    /**
+     * @return array<string, array<string, string>>
+     */
+    private function withdrawal(Timesheet $timesheet, string $reason): array
+    {
+        return ['time_track_withdraw' => ['timesheet' => $timesheet->getId(), 'scope' => '', 'period' => '', 'comment' => $reason, '_token' => $this->token(TimesheetDecisionType::CSRF_TOKEN_ID)]];
     }
 
     /**
