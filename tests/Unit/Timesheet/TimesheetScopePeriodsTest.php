@@ -10,6 +10,7 @@ use InvalidArgumentException;
 use Nowo\TimeTrackBundle\Command\TimesheetsAutoLockCommand;
 use Nowo\TimeTrackBundle\Entity\TimeEntry;
 use Nowo\TimeTrackBundle\Entity\Timesheet;
+use Nowo\TimeTrackBundle\Entity\TimesheetEvent;
 use Nowo\TimeTrackBundle\Enum\AuditClient;
 use Nowo\TimeTrackBundle\Enum\TimeEntrySource;
 use Nowo\TimeTrackBundle\Enum\TimesheetAction;
@@ -278,11 +279,10 @@ final class TimesheetScopePeriodsTest extends TestCase
         $service->submit($this->owner, 'org-a', $week);
         $withdrawn = $service->withdraw($this->owner, 'org-a', $week, AuditClient::Desktop, "  I forgot Friday's\u{0007}meeting. ");
 
-        $comments = array_map(static fn ($e): ?string => $e->getAction() === TimesheetAction::Withdrawn ? $e->getComment() : 'other', $service->events($withdrawn));
+        $comments = array_map(static fn (TimesheetEvent $e): ?string => $e->getAction() === TimesheetAction::Withdrawn ? $e->getComment() : 'other', $service->events($withdrawn));
         self::assertSame(['other', null, 'other', "I forgot Friday's meeting."], $comments);
         $withdrawEvents = array_values(array_filter($this->dispatched, static fn (TimesheetTransitionEvent $e): bool => $e instanceof TimesheetWithdrawnEvent));
         self::assertCount(2, $withdrawEvents);
-        self::assertInstanceOf(TimesheetWithdrawnEvent::class, $withdrawEvents[1]);
         self::assertNull($withdrawEvents[0]->getComment());
         self::assertFalse($withdrawEvents[0]->hasComment);
         self::assertSame("I forgot Friday's meeting.", $withdrawEvents[1]->getComment());

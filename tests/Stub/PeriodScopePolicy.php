@@ -23,7 +23,7 @@ use function in_array;
 final class PeriodScopePolicy implements TimesheetScopePolicyInterface, TimesheetScopeLookupInterface, TimesheetScopeActivityInterface, TimesheetContextScopeInterface
 {
     /**
-     * @param array<string, list<string>> $memberships
+     * @param array<int|string, list<string>> $memberships
      * @param array<string, TimesheetScope> $scopes
      * @param list<string> $active
      * @param array<string, string> $contexts

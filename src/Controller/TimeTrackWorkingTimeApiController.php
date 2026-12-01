@@ -223,7 +223,7 @@ final readonly class TimeTrackWorkingTimeApiController
      * days (400 `invalid_request`, also for a range the host refuses); no context, a source that has no balance for the
      * user there and a null report answer 404. The body is the report with `scope: null` and `context`.
      */
-    private function hostBalance(Request $request, ClientApiPrincipal $principal, ClientBalanceSourceInterface $source): Response
+    private function hostBalance(Request $request, ClientApiPrincipal $principal, ClientBalanceSourceInterface $source): JsonResponse
     {
         $context = $this->context->requestContext($principal);
         $user    = TimeTrackUserRefs::fromUser($principal->user);

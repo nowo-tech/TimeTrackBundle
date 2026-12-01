@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Nowo\TimeTrackBundle\Tests\Functional;
 
 use DateTimeImmutable;
+use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyRegistry;
 use Nowo\TimeTrackBundle\Client\DeviceScopeRequest;
 use Nowo\TimeTrackBundle\Dto\DeviceCodeGrant;
 use Nowo\TimeTrackBundle\Entity\DeviceAuthorization;
@@ -12,6 +13,7 @@ use Nowo\TimeTrackBundle\Enum\ClientApiAuditAction;
 use Nowo\TimeTrackBundle\Enum\ClientType;
 use Nowo\TimeTrackBundle\Event\ClientApiEvent;
 use Nowo\TimeTrackBundle\Event\TimeTrackEvents;
+use Nowo\TimeTrackBundle\Exception\DeviceAuthorizationRefusedException;
 use Nowo\TimeTrackBundle\Port\ClientCredentialMinterGate;
 use Nowo\TimeTrackBundle\Repository\DeviceAuthorizationRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmDeviceAuthorizationRepository;
@@ -193,6 +195,38 @@ final class DeviceExpiryRaceTest extends FunctionalTestCase
         self::assertSame([['cred-1', 'time'], ['cred-2', 'time'], ['cred-3', 'time']], $revoked, 'same expiry: any order');
         self::assertSame(0, $this->rows());
         self::assertSame(0, $this->devices->purgeExpired());
+    }
+
+    /** Since 2.8.0 (audit ZGG-I2): a refused exchange removes the request under its lock, then audits and revokes once. */
+    public function testARefusedExchangeAuditsAndRevokesOnce(): void
+    {
+        $grant = $this->devices->startFamily(ClientType::Desktop, 'Laptop', new DeviceScopeRequest('chat', ['chat:read']));
+        $this->approve($grant, null);
+        $this->bundleEntityManager()->clear();
+        $refusing = ServiceCopy::with($this->devices, ['families' => new DeviceScopeFamilyRegistry()]);
+
+        self::assertSame('access_denied', $refusing->poll($grant->deviceCode)->error);
+        self::assertSame(['device_denied:chat:cred-1:' . DeviceAuthorizationRefusedException::FAMILY_UNAVAILABLE], $this->audit);
+        self::assertSame([['cred-1', 'chat']], $this->minter->revoked);
+        self::assertSame(0, $this->rows());
+    }
+
+    /**
+     * Since 2.8.0 (audit ZGG-I2): two polls refused at once — the other one removed the request between this poll's
+     * unlocked read and its lock — audit and revoke only once (the other's), never twice.
+     */
+    public function testAConcurrentlyRefusedExchangeIsNotAuditedTwice(): void
+    {
+        $grant = $this->devices->startFamily(ClientType::Desktop, 'Laptop', new DeviceScopeRequest('chat', ['chat:read']));
+        $this->approve($grant, null);
+        $this->bundleEntityManager()->clear();
+        $refusing = ServiceCopy::with($this->devices, ['families' => new DeviceScopeFamilyRegistry()]);
+        $this->clock->arm([1 => fn (): int|string => $this->entityManager()->getConnection()->executeStatement('DELETE FROM time_track_device_codes')]);
+
+        self::assertSame('access_denied', $refusing->poll($grant->deviceCode)->error);
+        self::assertSame([], $this->audit, 'the request that removed it audited it');
+        self::assertSame([], $this->minter->revoked);
+        self::assertSame(0, $this->rows());
     }
 
     private function service(HookClock|NativeClock $clock): DeviceAuthorizationService

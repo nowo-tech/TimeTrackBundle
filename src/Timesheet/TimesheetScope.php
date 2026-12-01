@@ -55,7 +55,7 @@ final readonly class TimesheetScope
         if (strlen($key) > self::MAX_KEY_LENGTH || mb_strlen($label) > 255) {
             throw new InvalidArgumentException('Scope key or label too long.');
         }
-        self::validatePeriods($periods);
+        $this->validatePeriods($periods);
     }
 
     /**
@@ -126,7 +126,7 @@ final readonly class TimesheetScope
      *
      * @throws InvalidArgumentException
      */
-    private static function validatePeriods(array $periods): void
+    private function validatePeriods(array $periods): void
     {
         if (count($periods) > self::MAX_PERIOD_CHANGES) {
             throw new InvalidArgumentException('Too many period changes.');
