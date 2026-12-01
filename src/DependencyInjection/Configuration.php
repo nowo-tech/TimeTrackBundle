@@ -8,6 +8,7 @@ use DateTimeZone;
 use Nowo\TimeTrackBundle\Bridge\NullTeamContextProvider;
 use Nowo\TimeTrackBundle\Bridge\StubTaskProvider;
 use Nowo\TimeTrackBundle\Calendar\MicrosoftCalendarOAuthClient;
+use Nowo\TimeTrackBundle\Client\ClientApiSettings;
 use Nowo\TimeTrackBundle\Client\ConfigDeviceScopeFamilyProvider;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamily;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyRegistry;
@@ -347,9 +348,25 @@ final class Configuration implements ConfigurationInterface
                     ->defaultFalse()
                 ->end()
                 ->integerNode('token_ttl')
-                    ->info('Bearer token lifetime in seconds.')
+                    ->info('Bearer token lifetime in seconds at issue. Since 2.7.0, with session_sliding on, the initial expiry only (capped at session_absolute_ttl); values above 10 years are used as 10 years.')
                     ->defaultValue(86_400)
                     ->min(60)
+                ->end()
+                ->booleanNode('session_sliding')
+                    ->info('Since 2.7.0: sliding client-token expiry, off by default (2.6 behaviour: a token expires token_ttl after sign-in, used or not). When true, each refresh of a token\'s last-used time (at most every 5 minutes, only for a request that passed every check) moves its expiry to min(now + session_idle_ttl, issued + session_absolute_ttl), and the initial expiry is capped at session_absolute_ttl. Also served (and switchable) by the client_api.settings_provider port.')
+                    ->defaultFalse()
+                ->end()
+                ->integerNode('session_idle_ttl')
+                    ->info('Since 2.7.0: idle window of the sliding expiry in seconds (only with session_sliding). Default 30 days; a value above session_absolute_ttl is used as session_absolute_ttl.')
+                    ->defaultValue(ClientApiSettings::SESSION_IDLE_TTL)
+                    ->min(ClientApiSettings::SESSION_TTL_MIN)
+                    ->max(ClientApiSettings::SESSION_TTL_MAX)
+                ->end()
+                ->integerNode('session_absolute_ttl')
+                    ->info('Since 2.7.0: hard cap in seconds after the issue time of a client token (only with session_sliding): sliding never moves an expiry past issued + session_absolute_ttl, and the initial expiry never exceeds it. Default 90 days.')
+                    ->defaultValue(ClientApiSettings::SESSION_ABSOLUTE_TTL)
+                    ->min(ClientApiSettings::SESSION_TTL_MIN)
+                    ->max(ClientApiSettings::SESSION_TTL_MAX)
                 ->end()
                 ->integerNode('idle_threshold_seconds')
                     ->info('Desktop idle detection threshold in seconds.')

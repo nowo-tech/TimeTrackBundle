@@ -8,11 +8,13 @@ use DateTimeImmutable;
 use Nowo\TimeTrackBundle\Entity\DeviceAuthorization;
 use Nowo\TimeTrackBundle\Enum\DeviceAuthorizationStatus;
 use Nowo\TimeTrackBundle\Repository\DeviceAuthorizationRepositoryInterface;
+use Nowo\TimeTrackBundle\Repository\ExpiredDeviceAuthorizationRepositoryInterface;
 use Psr\Clock\ClockInterface;
 
+use function array_slice;
 use function array_values;
 
-final class InMemoryDeviceAuthorizationRepository implements DeviceAuthorizationRepositoryInterface
+final class InMemoryDeviceAuthorizationRepository implements DeviceAuthorizationRepositoryInterface, ExpiredDeviceAuthorizationRepositoryInterface
 {
     /** @var array<string, DeviceAuthorization> */
     private array $items = [];
@@ -72,6 +74,19 @@ final class InMemoryDeviceAuthorizationRepository implements DeviceAuthorization
         $this->consumed[$authorization->getId()] = true;
 
         return true;
+    }
+
+    /** Since 2.7.0: expired approved requests (audit ZFZ-L4). */
+    public function findExpiredApproved(int $limit = 500): array
+    {
+        $expired = [];
+        foreach ($this->items as $item) {
+            if ($item->isExpired($this->now()) && $item->getStatus() === DeviceAuthorizationStatus::Approved) {
+                $expired[] = $item;
+            }
+        }
+
+        return array_slice($expired, 0, $limit);
     }
 
     public function purgeExpired(): int

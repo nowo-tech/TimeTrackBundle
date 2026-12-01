@@ -16,10 +16,12 @@ use Nowo\TimeTrackBundle\Transaction\TimeTrackTransactionRunner;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\Clock\NativeClock;
 
+use function max;
+
 /**
  * Doctrine ORM store of the device authorization requests.
  */
-final readonly class DoctrineOrmDeviceAuthorizationRepository implements DeviceAuthorizationRepositoryInterface
+final readonly class DoctrineOrmDeviceAuthorizationRepository implements DeviceAuthorizationRepositoryInterface, ExpiredDeviceAuthorizationRepositoryInterface
 {
     private ClockInterface $clock;
 
@@ -114,6 +116,29 @@ final readonly class DoctrineOrmDeviceAuthorizationRepository implements DeviceA
             ->getQuery(), $this->entityManager);
 
         return $updated === 1;
+    }
+
+    /**
+     * Since 2.7.0 (audit ZFZ-L4): expired approved requests, oldest first.
+     *
+     * @return list<DeviceAuthorization>
+     */
+    public function findExpiredApproved(int $limit = 500): array
+    {
+        /** @var list<DeviceAuthorization> $expired */
+        $expired = $this->entityManager->createQueryBuilder()
+            ->select('d')
+            ->from(DeviceAuthorization::class, 'd')
+            ->where('d.expiresAt <= :now')
+            ->andWhere('d.status = :approved')
+            ->setParameter('now', $this->clock->now())
+            ->setParameter('approved', DeviceAuthorizationStatus::Approved->value)
+            ->orderBy('d.expiresAt', 'ASC')
+            ->setMaxResults(max(1, $limit))
+            ->getQuery()
+            ->getResult();
+
+        return $expired;
     }
 
     /** Deletes the expired requests in one DQL statement. */

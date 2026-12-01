@@ -53,6 +53,11 @@ final readonly class TimeTrackClientDeviceController
      * POST device/code `{clientType: desktop|extension, clientName, scopes?, family?}`: starts a device authorization.
      * Since 2.2.0 an `Authorization: Bearer <token>` header (optional) names a token the device already holds: the new
      * token joins that device (`401 invalid_token` when that token is not valid).
+     *
+     * Since 2.7.0 (Q-BD-6 option B) `families: [{family, scopes?}, …]` (instead of `family` / `scopes`) asks for several
+     * families in one approval: unknown families and scopes are dropped, and with a Bearer token so are the families its
+     * owner may not be granted. The answer lists the families offered (`families`, always present; `scopeFamily` is the
+     * first); `400 invalid_scope` when none is left.
      */
     #[Route('/api/time-track/device/code', name: 'nowo_time_track_api_device_code', methods: ['POST', 'OPTIONS'])]
     public function code(Request $request): Response
@@ -70,10 +75,16 @@ final readonly class TimeTrackClientDeviceController
             return $this->responseFactory->error('invalid_request', 'clientType must be desktop or extension.', Response::HTTP_BAD_REQUEST, $request);
         }
 
+        $hasFamilies = isset($payload['families']);
+        if ($hasFamilies && (isset($payload['family']) || isset($payload['scopes']))) {
+            return $this->responseFactory->error('invalid_request', 'Send either families or family / scopes, not both.', Response::HTTP_BAD_REQUEST, $request);
+        }
+
         try {
-            $scopes = $this->families->resolve($payload['family'] ?? null, $payload['scopes'] ?? null);
+            // Since 2.7.0 (Q-BD-6 option B): several families in one approval; unknown families and scopes are dropped.
+            $families = $hasFamilies ? $this->families->resolveMany($payload['families']) : [$this->families->resolve($payload['family'] ?? null, $payload['scopes'] ?? null)];
         } catch (InvalidArgumentException) {
-            return $this->responseFactory->error('invalid_scope', 'scopes must be a non-empty list of known scopes of one scope family (or omitted for the default time scopes); family must be a registered scope family.', Response::HTTP_BAD_REQUEST, $request);
+            return $this->responseFactory->error('invalid_scope', 'scopes must be a non-empty list of known scopes of one scope family (or omitted for the default time scopes); family must be a registered scope family; families must be a list of {family, scopes} objects naming each family once.', Response::HTTP_BAD_REQUEST, $request);
         }
 
         $link   = null;
@@ -85,28 +96,41 @@ final readonly class TimeTrackClientDeviceController
                     'WWW-Authenticate' => 'Bearer error="invalid_token"',
                 ]);
             }
+            // Since 2.7.0: the person is known: families they may not be granted are dropped now (asked again at approval).
+            if ($hasFamilies) {
+                $families = $this->deviceService->grantableFamilies($families, $link['user']);
+            }
+        }
+        if ($families === []) {
+            return $this->responseFactory->error('invalid_scope', 'None of the requested scope families can be offered.', Response::HTTP_BAD_REQUEST, $request);
         }
 
         try {
-            $grant = $this->deviceService->startFamily($clientType, is_string($payload['clientName'] ?? null) ? $payload['clientName'] : '', $scopes, $request->getClientIp(), $link['deviceKey'] ?? null, $link['ownerId'] ?? null);
+            $grant = $this->deviceService->startFamilies($clientType, is_string($payload['clientName'] ?? null) ? $payload['clientName'] : '', $families, $request->getClientIp(), $link['deviceKey'] ?? null, $link['ownerId'] ?? null);
         } catch (DeviceFlowCapacityExceededException $exception) {
             return $this->responseFactory->error('rate_limited', 'Too many pending device requests. Try again later.', Response::HTTP_TOO_MANY_REQUESTS, $request, [
                 'Retry-After' => (string) $exception->retryAfter,
             ]);
         }
 
+        $offered = [];
+        foreach ($families as $family) {
+            $offered[] = ['family' => $family->family, 'scopes' => $family->scopes];
+        }
         $uri = $this->verificationUri();
 
         return $this->responseFactory->json($grant->toArray() + [
-            'scopeFamily'             => $scopes->family,
+            'scopeFamily'             => $families[0]->family,
+            'families'                => $offered,
             'verificationUri'         => $uri,
             'verificationUriComplete' => $uri . (str_contains($uri, '?') ? '&' : '?') . 'code=' . rawurlencode($grant->userCode),
         ], Response::HTTP_OK, $request);
     }
 
     /**
-     * POST device/token `{deviceCode}`: `authorization_pending`, `slow_down`, `expired_token`, `access_denied` (400)
-     * or `{token, expiresAt, scopes}` (200, once).
+     * POST device/token `{deviceCode, scopeFamily?}`: `authorization_pending`, `slow_down`, `expired_token`,
+     * `access_denied` (400) or `{token, expiresAt, scopes, scopeFamily}` (200, once per family). Since 2.7.0
+     * `scopeFamily` names the family whose token is fetched (default: the request's first family).
      */
     #[Route('/api/time-track/device/token', name: 'nowo_time_track_api_device_token', methods: ['POST', 'OPTIONS'])]
     public function token(Request $request): Response
@@ -119,7 +143,9 @@ final readonly class TimeTrackClientDeviceController
         /** @var mixed $payload */
         $payload = json_decode($request->getContent(), true);
         $code    = is_array($payload) && is_string($payload['deviceCode'] ?? null) ? $payload['deviceCode'] : '';
-        $result  = $this->deviceService->poll($code, $request->getClientIp());
+        // Since 2.7.0: the family whose token is fetched (null = the request's own family).
+        $family = is_array($payload) && is_string($payload['scopeFamily'] ?? null) ? $payload['scopeFamily'] : null;
+        $result = $this->deviceService->poll($code, $request->getClientIp(), $family);
 
         if ($result->token !== null) {
             return $this->responseFactory->json($result->token, Response::HTTP_OK, $request);

@@ -9,7 +9,12 @@ use LogicException;
 use Nowo\TimeTrackBundle\Enum\ClientScope;
 
 use function array_fill_keys;
+use function array_filter;
+use function array_is_list;
+use function array_values;
+use function count;
 use function get_debug_type;
+use function in_array;
 use function is_array;
 use function is_string;
 use function sprintf;
@@ -26,6 +31,9 @@ final readonly class DeviceScopeFamilyRegistry
 {
     /** Label of the bundle's own family. */
     public const TIME_LABEL = 'Time tracking';
+
+    /** Since 2.7.0: the most families one device request may name. */
+    public const MAX_FAMILIES = 16;
 
     /**
      * @param iterable<DeviceScopeFamilyProviderInterface> $providers The tagged providers
@@ -153,6 +161,57 @@ final readonly class DeviceScopeFamilyRegistry
         }
 
         return new DeviceScopeRequest($owner, $ordered);
+    }
+
+    /**
+     * Since 2.7.0 (Beacon Desktop Q-BD-6 option B): parses the `families` list of a device request that asks for several
+     * families in one approval: `[{family, scopes?}, …]`. Deny by default, forgiving towards newer clients: an unknown
+     * family, an unknown scope or a scope of another family is dropped, and a family left with no scope is dropped (the
+     * `time` family without `scopes` gets its default scopes; every other family needs an explicit list).
+     *
+     * @param mixed $families The `families` value of the request
+     *
+     * @throws InvalidArgumentException When the value is not a list of 1..{@see self::MAX_FAMILIES} objects with a
+     *                                  well-formed `family` key and an optional list `scopes`, or names a family twice
+     *
+     * @return list<DeviceScopeRequest> The families kept, in the order asked (may be empty)
+     */
+    public function resolveMany(mixed $families): array
+    {
+        if (!is_array($families) || !array_is_list($families) || $families === [] || count($families) > self::MAX_FAMILIES) {
+            throw new InvalidArgumentException(sprintf('families must be a list of 1 to %d scope families.', self::MAX_FAMILIES));
+        }
+        $registered = $this->all();
+        $kept       = [];
+        $seen       = [];
+        foreach ($families as $entry) {
+            $key    = is_array($entry) ? ($entry['family'] ?? null) : null;
+            $scopes = is_array($entry) ? ($entry['scopes'] ?? null) : null;
+            if (!is_string($key) || !DeviceScopeFamily::isKey($key) || ($scopes !== null && (!is_array($scopes) || !array_is_list($scopes)))) {
+                throw new InvalidArgumentException('Each families entry needs a family key and an optional scopes list.');
+            }
+            if (isset($seen[$key])) {
+                throw new InvalidArgumentException(sprintf('The scope family "%s" is named twice.', $key));
+            }
+            $seen[$key] = true;
+            $family     = $registered[$key] ?? null;
+            if (!$family instanceof DeviceScopeFamily) {
+                continue;
+            }
+            if ($scopes === null) {
+                if ($key === DeviceScopeFamily::TIME) {
+                    $kept[] = new DeviceScopeRequest(DeviceScopeFamily::TIME, ClientScope::values(ClientScope::defaults()));
+                }
+
+                continue;
+            }
+            $ordered = array_values(array_filter($family->scopeValues(), static fn (string $value): bool => in_array($value, $scopes, true)));
+            if ($ordered !== []) {
+                $kept[] = new DeviceScopeRequest($key, $ordered);
+            }
+        }
+
+        return $kept;
     }
 
     /**

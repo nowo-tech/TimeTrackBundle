@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Nowo\TimeTrackBundle\Repository;
 
+use DateTimeImmutable;
+use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
 use Nowo\TimeTrackBundle\Doctrine\DoctrineUserReferenceResolver;
@@ -25,7 +27,7 @@ use function is_string;
 /**
  * Doctrine ORM store of the hashed client tokens.
  */
-final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepositoryInterface, CredentialClientTokenRepositoryInterface, ClientSessionRepositoryInterface, UserClientTokenRepositoryInterface
+final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepositoryInterface, CredentialClientTokenRepositoryInterface, ClientSessionRepositoryInterface, UserClientTokenRepositoryInterface, SlidingClientTokenRepositoryInterface
 {
     /**
      * Receives the entity manager, the registry (worker-mode recovery) and the clock.
@@ -88,6 +90,24 @@ final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepo
         }
 
         return $token;
+    }
+
+    /**
+     * Since 2.7.0: conditional DQL update of the expiry (row exists, not expired at `$now`, expiry before the new one);
+     * true when this call moved it. Atomic on every platform: parallel requests never move it backwards.
+     */
+    public function slideExpiry(string $tokenId, DateTimeImmutable $now, DateTimeImmutable $expiresAt): bool
+    {
+        return TimeTrackSavepoint::execute($this->entityManager->createQueryBuilder()
+            ->update(ClientToken::class, 't')
+            ->set('t.expiresAt', ':expires')
+            ->where('t.id = :id')
+            ->andWhere('t.expiresAt > :now')
+            ->andWhere('t.expiresAt < :expires')
+            ->setParameter('expires', $expiresAt, Types::DATETIME_IMMUTABLE)
+            ->setParameter('now', $now, Types::DATETIME_IMMUTABLE)
+            ->setParameter('id', $tokenId)
+            ->getQuery(), $this->entityManager) === 1;
     }
 
     /**

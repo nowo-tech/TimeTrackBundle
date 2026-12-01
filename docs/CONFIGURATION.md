@@ -11,6 +11,7 @@ All options under `nowo_time_track` in `config/packages/nowo_time_track.yaml`.
 - [Web UI and templates (REQ-UI-001 / REQ-UI-003)](#web-ui-and-templates-req-ui-001--req-ui-003)
 - [FormKit profile (REQ-TWIG-005)](#formkit-profile-req-twig-005)
 - [Clients (extension + desktop)](#clients-extension--desktop)
+  - [Session runtime settings (2.7.0, REQ-RUNTIME-004)](#session-runtime-settings-270-req-runtime-004)
 - [Client API 1.9](#client-api-19)
 - [Device-flow scope families and tenant context (2.2)](#device-flow-scope-families-and-tenant-context-22)
 - [Client capabilities (2.4)](#client-capabilities-24)
@@ -202,7 +203,10 @@ prepend its default. The stock profile adds no classes.
 | Option | Default | Description |
 |--------|---------|-------------|
 | `clients.enabled` | `false` | Enable REST API routes |
-| `clients.token_ttl` | `86400` | Bearer token lifetime (seconds) |
+| `clients.token_ttl` | `86400` | Bearer token lifetime (seconds; values above 10 years are used as 10 years). With `session_sliding` on: the initial expiry, capped at `session_absolute_ttl` |
+| `clients.session_sliding` | `false` | Since 2.7.0: sliding expiry, **off by default** (2.6 behaviour: a token expires `token_ttl` after sign-in). When `true`, a request that passed every check refreshes the token's last use (every 5 min at most) and moves its expiry to min(now + `session_idle_ttl`, issued + `session_absolute_ttl`); never shorter, never past the cap, never for an expired / revoked token, a disabled account or an inactive credential. Runtime setting (see below) |
+| `clients.session_idle_ttl` | `2592000` | Since 2.7.0: idle window of the sliding expiry (seconds, 60 to 315360000 = 10 years; only with `session_sliding`). A value above `session_absolute_ttl` is used as `session_absolute_ttl` (no build error). Runtime setting (see below) |
+| `clients.session_absolute_ttl` | `7776000` | Since 2.7.0: absolute cap after the issue time (seconds, 60 to 315360000; only with `session_sliding`). Runtime setting (see below) |
 | `clients.idle_threshold_seconds` | `300` | Desktop idle threshold |
 | `clients.cors_allowed_origins` | `[]` | Exact CORS origins, merged with `client_api.allowed_origins`. `*` fails the container build since 2.0 (deprecated since 1.9). No `Access-Control-Allow-Credentials` is sent (Bearer auth) |
 | `clients.cors_allow_any_extension_origin` | (removed) | **Removed in 2.0** (deprecated since 1.9): `true` fails the container build, `false` is a deprecated no-op (removed in 3.0). List the exact origins in `client_api.allowed_origins` |
@@ -213,6 +217,20 @@ prepend its default. The stock profile adds no classes.
 | `clients.login_rate_limit.max_attempts_per_username` | `null` | Failed logins per username (any IP) within the interval; `null` = 5 × `max_attempts`. Cleared by a successful login (1.9). Usernames are NFKC-normalised (ext-intl), trimmed, lower-cased. Anyone can spend a user's budget and lock them out of client login for `interval_seconds` (tokens and web login unaffected): raise it, or set `enabled: false` and use a proxy limit. IPv6 clients count per /64 in every bucket (IPv4-mapped addresses as IPv4) |
 | `clients.login_rate_limit.interval_seconds` | `900` | Window (min. 60) |
 
+### Session runtime settings (2.7.0, REQ-RUNTIME-004)
+
+Served on every request by `ClientApiSettingsProviderInterface` (a DB-backed provider can switch sliding on or off at runtime) (default: these config values; a host aliases
+`client_api.settings_provider` to a DB-backed provider). The bundle clamps what a provider returns.
+
+| Key | Type | Default | Secret | Env-only |
+|-----|------|---------|--------|----------|
+| `clients.session_sliding` → `ClientApiSettings::$sessionSliding` | bool | `false` | no | no |
+| `clients.session_idle_ttl` → `ClientApiSettings::$sessionIdleTtlSeconds` | int (seconds, 60..absolute) | `2592000` | no | no |
+| `clients.session_absolute_ttl` → `ClientApiSettings::$sessionAbsoluteTtlSeconds` | int (seconds, 60..315360000) | `7776000` | no | no |
+
+Expiry times compare the database clock values written by PHP: keep the application servers on NTP and in one time zone
+(or UTC) so the 5-minute touch, the idle window and the cap mean the same on every node.
+
 ## Client API 1.9
 
 Contract v0.2 ([CLIENT-API](CLIENT-API.md)). Every service id below is optional; `null` keeps the bundle default.
@@ -222,7 +240,7 @@ Contract v0.2 ([CLIENT-API](CLIENT-API.md)). Every service id below is optional;
 | `client_api.allowed_origins` | `[]` | Exact CORS origins (`chrome-extension://<id>`, `moz-extension://<uuid>`, `extension://<id>`); a value with `*` is rejected |
 | `client_api.allow_tauri_webview_origins` | (removed) | **Removed in 2.0**: the Tauri webview origins of the 1.x desktop agent (`tauri://localhost`, `http(s)://tauri.localhost`) are never allowed. `true` fails the container build, `false` is a deprecated no-op (removed in 3.0). The 1.9+ desktop app sends no Origin |
 | `client_api.allow_metadata` | `false` | Accept free `metadata` on `timer/start` (otherwise `400 metadata_not_allowed`; clients send `source` + `note`) |
-| `client_api.settings_provider` | `null` | `ClientApiSettingsProviderInterface` (origins + rate limits read per request, e.g. from DB settings) |
+| `client_api.settings_provider` | `null` | `ClientApiSettingsProviderInterface` (origins + rate limits read per request, e.g. from DB settings; since 2.7.0 also `sessionIdleTtlSeconds` / `sessionAbsoluteTtlSeconds`, clamped by the bundle: idle above the cap becomes the cap) |
 | `client_api.credential_state` | `null` | `ClientCredentialStateInterface`, checked on every request (default: always active) |
 | `client_api.credential_issuer` | `null` | `ClientCredentialMinterInterface`, called on device approval (default: opaque `device:<uuid>`) |
 | `client_api.task_access_checker` | `null` | `TaskAccessPolicyInterface` for `timer/start` / `timer/switch` (default: the task provider decides) |

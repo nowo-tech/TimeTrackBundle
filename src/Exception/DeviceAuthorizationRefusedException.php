@@ -27,8 +27,11 @@ final class DeviceAuthorizationRefusedException extends RuntimeException
     /** Since 2.4.0: the approving user may not use the request's scope family (host capabilities provider). */
     public const FAMILY_NOT_GRANTED = 'scope_family_not_granted';
 
+    /** Since 2.7.0: the approving user ticked none of the offered families (the request is denied). */
+    public const NOTHING_SELECTED = 'scope_family_not_selected';
+
     /**
-     * @param string $reason {@see self::LINK_MISMATCH}, {@see self::FAMILY_UNAVAILABLE} or {@see self::FAMILY_NOT_GRANTED}
+     * @param string $reason {@see self::LINK_MISMATCH}, {@see self::FAMILY_UNAVAILABLE}, {@see self::FAMILY_NOT_GRANTED} or (since 2.7.0) {@see self::NOTHING_SELECTED}
      */
     public function __construct(public readonly string $reason)
     {

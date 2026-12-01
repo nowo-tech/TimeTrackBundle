@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+  - [Added (2.7.0)](#added-270)
+  - [Changed (2.7.0)](#changed-270)
+  - [Security (2.7.0)](#security-270)
 - [[2.6.0] - 2026-11-29](#260---2026-11-29)
   - [Added (2.6.0)](#added-260)
   - [Changed (2.6.0)](#changed-260)
@@ -293,9 +296,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
+### Added (2.7.0)
+
+- **Sliding client-session expiry, opt-in** (Beacon Desktop request; off by default after audit ZFZ). New
+  `clients.session_sliding` (default `false`: the 2.6 fixed expiry), `clients.session_idle_ttl` (default 30 days) and
+  `clients.session_absolute_ttl` (default 90 days), also served by `ClientApiSettingsProviderInterface`
+  (`ClientApiSettings::$sessionSliding`, `$sessionIdleTtlSeconds`, `$sessionAbsoluteTtlSeconds`, REQ-RUNTIME-004). When
+  on, an accepted request that refreshes the last-used time moves the token's expiry to min(now + idle, issued +
+  absolute) with one conditional update (`Repository\SlidingClientTokenRepositoryInterface`,
+  `ClientAuthService::slideExpiry()`): only forward, never past the cap, never for an expired or revoked token, a
+  disabled account, an inactive credential or a refused request; the initial expiry is capped at the absolute cap.
+- **One device approval for several scope families** (Beacon Desktop Q-BD-6 option B). `device/code` accepts
+  `families: [{family, scopes?}, …]`; unknown families and scopes are dropped (with a Bearer link token, also the
+  families its owner may not be granted) and the answer lists the families offered (`families`, always present). The
+  default approval page shows one checkbox per family the person may approve (capabilities provider; primary action
+  first, CSRF). `device/token` takes `scopeFamily` and returns one token per ticked family in the usual shape, each a
+  separate host credential under one device key, fetched once; an unticked family answers `access_denied` for that
+  family only. `DeviceAuthorizationService::startFamilies()`, `approvableFamilies()`, `grantableFamilies()`, the optional
+  `$families` of `approve()` and `$scopeFamily` of `poll()`, `DeviceScopeFamilyRegistry::resolveMany()`,
+  `DeviceAuthorization::getOfferedFamilies()`. Audit `device_approved` / `device_denied` / `token_issued` per family.
+  Schema: `docs/sql/2.7.0` (one nullable JSON column).
+
+### Changed (2.7.0)
 
 - Demo: Symfony 8.2.
+- The client API touches a token's last-used time only after the credential check too, so a token of an inactive
+  credential is no longer marked as used. `ClientAuthService::touchIfStale()` returns whether it refreshed it.
+- `clients.token_ttl` above 10 years is used as 10 years (audit ZFZ-L5: no date overflow).
+- Device denials are audited once per offered family. A family that may no longer be approved when the approval form is
+  posted shows the request again instead of a 403.
+- Host credentials minted for a device token that was never fetched are revoked, best effort, when the request expires
+  (`OrphanedCredentialRevokerInterface`, reason `device_code_expired`; also by `nowo:time-track:client-tokens:purge`,
+  `Repository\ExpiredDeviceAuthorizationRepositoryInterface`).
+
+### Security (2.7.0)
+
+- A multi-family approval is deny by default: only the ticked families are minted; a host page calling `approve()`
+  without `$families` approves the request's own family only. Every family is re-checked under the request's lock at
+  approval and again at its exchange (still registered, still grantable, account active).
 
 
 ## [2.6.0] - 2026-11-29

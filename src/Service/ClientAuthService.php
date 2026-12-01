@@ -8,6 +8,8 @@ use DateInterval;
 use DateTimeImmutable;
 use Doctrine\Persistence\ManagerRegistry;
 use Nowo\TimeTrackBundle\Client\ClientAccountChecker;
+use Nowo\TimeTrackBundle\Client\ClientApiSettings;
+use Nowo\TimeTrackBundle\Client\ClientApiSettingsProviderInterface;
 use Nowo\TimeTrackBundle\Client\ClientAuthenticatorInterface;
 use Nowo\TimeTrackBundle\Client\ClientAuthResult;
 use Nowo\TimeTrackBundle\Client\ClientCapabilitiesProviderInterface;
@@ -20,6 +22,7 @@ use Nowo\TimeTrackBundle\Enum\ClientType;
 use Nowo\TimeTrackBundle\Integration\PassThroughUserReferenceResolver;
 use Nowo\TimeTrackBundle\Port\Internal\UserReferenceResolverInterface;
 use Nowo\TimeTrackBundle\Repository\ClientTokenRepositoryInterface;
+use Nowo\TimeTrackBundle\Repository\SlidingClientTokenRepositoryInterface;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -59,6 +62,7 @@ final readonly class ClientAuthService
      * @param ClockInterface|null $clock Time source (defaults to the system clock)
      * @param LoggerInterface|null $logger Operational log (defaults to no logging)
      * @param ClientAccountChecker|null $accountChecker Since 1.29: refuses the login of a refused account (no check when null)
+     * @param ClientApiSettingsProviderInterface|null $settingsProvider Since 2.7.0: the sliding-expiry switch and windows, read on every use (null = fixed expiry, as up to 2.6)
      */
     public function __construct(
         private ClientAuthenticatorInterface $authenticator,
@@ -70,6 +74,7 @@ final readonly class ClientAuthService
         ?UserReferenceResolverInterface $userReferences = null,
         private ?ClientAccountChecker $accountChecker = null,
         private ?ClientCapabilitiesResolver $capabilities = null,
+        private ?ClientApiSettingsProviderInterface $settingsProvider = null,
     ) {
         $this->clock          = $clock ?? new NativeClock();
         $this->logger         = $logger ?? new NullLogger();
@@ -243,7 +248,7 @@ final readonly class ClientAuthService
         $plainToken = $this->generatePlainToken();
         $now        = $this->clock->now();
         // @igor-ignore - DateTimeImmutable::add() returns a new instance; the clock value is not mutated.
-        $expiresAt = $now->add(new DateInterval('PT' . max(1, $this->tokenTtlSeconds) . 'S'));
+        $expiresAt = $now->add(new DateInterval('PT' . $this->initialTtl() . 'S'));
         $token     = new ClientToken(
             self::hashToken($plainToken),
             $expiresAt,
@@ -285,18 +290,76 @@ final readonly class ClientAuthService
 
     /**
      * Since 1.29 (public): refreshes the last-used time of a token every 5 minutes.
+     *
+     * Since 2.7.0 it returns whether it refreshed it. It never moves the expiry (audit ZFZ-L3: {@see self::resolveToken()}
+     * and {@see self::resolveUser()} run no account or credential check); the API guard slides the expiry with
+     * {@see self::slideExpiry()} only once a request passed every check (audit ZFZ-L2).
+     *
+     * @return bool Whether the last-used time was refreshed (false within 5 minutes of the previous refresh)
      */
-    public function touchIfStale(ClientToken $entity): void
+    public function touchIfStale(ClientToken $entity): bool
     {
         $lastUsed = $entity->getLastUsedAt();
         $now      = $this->clock->now();
 
         if ($lastUsed instanceof DateTimeImmutable && ($now->getTimestamp() - $lastUsed->getTimestamp()) < self::LAST_USED_TOUCH_INTERVAL_SECONDS) {
-            return;
+            return false;
         }
 
         $entity->touch($now);
         $this->tokenRepository->save($entity);
+
+        return true;
+    }
+
+    /**
+     * Since 2.7.0: slides the expiry of a token that just passed every check of a request (call it when
+     * {@see self::touchIfStale()} refreshed the token, so at most every 5 minutes), when `clients.session_sliding` is on
+     * (read from the settings port on each call; off by default). The expiry moves to min(now +
+     * `session_idle_ttl`, issued + `session_absolute_ttl`) through one conditional update
+     * ({@see SlidingClientTokenRepositoryInterface}): never shortened, never past the absolute cap, never for an expired
+     * or revoked (deleted) token. Nothing is kept between requests (worker mode).
+     *
+     * @return bool Whether the expiry moved
+     */
+    public function slideExpiry(ClientToken $entity): bool
+    {
+        $settings = $this->settingsProvider?->getSettings();
+        if ($settings?->sessionSliding !== true || !$this->tokenRepository instanceof SlidingClientTokenRepositoryInterface) {
+            return false;
+        }
+        $now       = $this->clock->now();
+        $expiresAt = $this->slidingExpiryOf($entity, $now, $settings);
+        if ($expiresAt <= $now || $expiresAt <= $entity->getExpiresAt()) {
+            return false;
+        }
+
+        return $this->tokenRepository->slideExpiry($entity->getId(), $now, $expiresAt);
+    }
+
+    /**
+     * Since 2.7.0: the expiry a token used at `$now` slides to (min of the idle window and the absolute cap).
+     */
+    public function slidingExpiryOf(ClientToken $entity, DateTimeImmutable $now, ClientApiSettings $settings): DateTimeImmutable
+    {
+        // @igor-ignore - DateTimeImmutable::add() returns a new instance; the clock value is not mutated.
+        $idle = $now->add(new DateInterval('PT' . $settings->sessionIdleTtlSeconds . 'S'));
+        // @igor-ignore - DateTimeImmutable::add() returns a new instance; the entity value is not mutated.
+        $absolute = $entity->getIssuedAt()->add(new DateInterval('PT' . $settings->sessionAbsoluteTtlSeconds . 'S'));
+
+        return $idle < $absolute ? $idle : $absolute;
+    }
+
+    /**
+     * Lifetime of a new token: `token_ttl` (1 s to 10 years, audit ZFZ-L5), capped at `session_absolute_ttl` when sliding
+     * is on (audit ZFZ-L1).
+     */
+    private function initialTtl(): int
+    {
+        $ttl      = min(ClientApiSettings::SESSION_TTL_MAX, max(1, $this->tokenTtlSeconds));
+        $settings = $this->settingsProvider?->getSettings();
+
+        return $settings?->sessionSliding === true ? min($ttl, $settings->sessionAbsoluteTtlSeconds) : $ttl;
     }
 
     private function accountActive(ClientAuthResult $result): bool

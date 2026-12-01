@@ -4,18 +4,21 @@ declare(strict_types=1);
 
 namespace Nowo\TimeTrackBundle\Tests\Support;
 
+use DateTimeImmutable;
 use Nowo\TimeTrackBundle\Dto\ClientSessionRecord;
 use Nowo\TimeTrackBundle\Entity\ClientToken;
 use Nowo\TimeTrackBundle\Repository\ClientSessionRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\ClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\CredentialClientTokenRepositoryInterface;
+use Nowo\TimeTrackBundle\Repository\SlidingClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\UserClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Support\UserIdResolver;
 use Psr\Clock\ClockInterface;
+use ReflectionProperty;
 
 use function array_values;
 
-final class InMemoryClientTokenRepository implements ClientTokenRepositoryInterface, CredentialClientTokenRepositoryInterface, ClientSessionRepositoryInterface, UserClientTokenRepositoryInterface
+final class InMemoryClientTokenRepository implements ClientTokenRepositoryInterface, CredentialClientTokenRepositoryInterface, ClientSessionRepositoryInterface, UserClientTokenRepositoryInterface, SlidingClientTokenRepositoryInterface
 {
     /** @var array<string, ClientToken> */
     private array $tokens = [];
@@ -105,6 +108,18 @@ final class InMemoryClientTokenRepository implements ClientTokenRepositoryInterf
         unset($this->tokens[$sessionId]);
 
         return 1;
+    }
+
+    /** Since 2.7.0: same conditions as the Doctrine store's conditional update (row exists, unexpired, later only). */
+    public function slideExpiry(string $tokenId, DateTimeImmutable $now, DateTimeImmutable $expiresAt): bool
+    {
+        $token = $this->tokens[$tokenId] ?? null;
+        if (!$token instanceof ClientToken || $token->getExpiresAt() <= $now || $token->getExpiresAt() >= $expiresAt) {
+            return false;
+        }
+        (new ReflectionProperty(ClientToken::class, 'expiresAt'))->setValue($token, $expiresAt);
+
+        return true;
     }
 
     /**

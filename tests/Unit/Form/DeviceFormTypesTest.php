@@ -11,6 +11,8 @@ use Symfony\Component\Form\Extension\Validator\ValidatorExtension;
 use Symfony\Component\Form\Forms;
 use Symfony\Component\Validator\Validation;
 
+use function array_values;
+
 /**
  * Device forms without FormKit (plain form factory): flat decision fields with per-action ids, the code field.
  */
@@ -25,6 +27,19 @@ final class DeviceFormTypesTest extends TestCase
         self::assertSame('request_approve', $view->children['request']->vars['id']);
         self::assertSame('nowo_time_track_device/approve/r-1', $form->getConfig()->getOption('csrf_token_id'));
         self::assertSame('', (new DeviceDecisionType())->getBlockPrefix());
+    }
+
+    /** Since 2.7.0: one checkbox per family, all ticked, posted as `families[]`. */
+    public function testDecisionFormWithFamiliesWithoutFormKit(): void
+    {
+        $form = Forms::createFormFactory()->createNamed('', DeviceDecisionType::class, ['decision' => 'approve', 'request' => 'r-1'], ['csrf_token_id' => 'x', 'id_suffix' => 'approve', 'families' => ['Time tracking (timer:read)' => 'time', 'Chat (Read)' => 'chat'], 'csrf_protection' => false]);
+        $view = $form->createView();
+
+        self::assertSame('families[]', $view->children['families']->children[0]->vars['full_name']);
+        self::assertSame(['time', 'chat'], $form->get('families')->getData());
+        $form->submit(['decision' => 'approve', 'request' => 'r-1', 'families' => ['chat']]);
+        self::assertTrue($form->isValid());
+        self::assertSame(['chat'], array_values((array) $form->get('families')->getData()));
     }
 
     public function testUserCodeForm(): void
