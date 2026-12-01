@@ -105,6 +105,7 @@ timesheet:
   locked_through: "Bloccato fino al %date%"
   decision_comment: "Commento del revisore:"
   comment: "Commento"
+  withdraw_reason: "Motivo del ritiro"
   status:
     open: "Aperto"
     submitted: "Inviato"
@@ -132,6 +133,7 @@ timesheet:
     stale: "Le voci sono cambiate dall’invio. Ricarica e ricontrolla."
     conflict: "Qualcun altro ha apportato una modifica nello stesso momento. Ricarica e riprova."
     comment_required: "Scrivi un commento da 10 a 1000 caratteri."
+    withdraw_reason_required: "Scrivi un motivo da 10 a 1000 caratteri per il ritiro."
     invalid_request: "Il modulo non è valido o è scaduto. Ricarica e riprova."
     period_locked: "Questo periodo è bloccato."
     period_submitted: "Questo periodo è stato inviato per l’approvazione."

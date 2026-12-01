@@ -105,6 +105,7 @@ timesheet:
   locked_through: "Bloqueada hasta el %date%"
   decision_comment: "Comentario de la revisión:"
   comment: "Comentario"
+  withdraw_reason: "Motivo de la retirada"
   status:
     open: "Abierta"
     submitted: "Enviada"
@@ -132,6 +133,7 @@ timesheet:
     stale: "Las entradas han cambiado desde el envío. Recarga y revisa de nuevo."
     conflict: "Otra persona ha hecho un cambio a la vez. Recarga y vuelve a intentarlo."
     comment_required: "Escribe un comentario de 10 a 1000 caracteres."
+    withdraw_reason_required: "Escribe un motivo de 10 a 1000 caracteres para la retirada."
     invalid_request: "El formulario no es válido o ha caducado. Recarga e inténtalo de nuevo."
     period_locked: "Este periodo está bloqueado."
     period_submitted: "Este periodo está enviado para aprobación."

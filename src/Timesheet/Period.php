@@ -78,6 +78,18 @@ final readonly class Period
     }
 
     /**
+     * Since 2.8.0 (Beacon spec 273, TT-1): the period of a key of either shape (`2026-W45` is a week, `2026-11` a month)
+     * inside the sane window. Whether that kind is in force in a scope on the period's start is the caller's check
+     * ({@see TimesheetService::period()}).
+     *
+     * @throws InvalidArgumentException When the key has neither shape, does not exist or lies outside the window
+     */
+    public static function fromAnyKey(string $key): self
+    {
+        return self::fromKey(preg_match(self::WEEK_KEY_PATTERN, $key) === 1 ? TimesheetPeriodKind::Week : TimesheetPeriodKind::Month, $key);
+    }
+
+    /**
      * Whether a local date (`Y-m-d`) lies in the sane window ({@see self::MIN_DATE} – {@see self::MAX_DATE}).
      */
     public static function inWindow(string $localDate): bool

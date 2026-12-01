@@ -120,8 +120,11 @@ final class DeviceExpiryRaceTest extends FunctionalTestCase
         self::assertSame(0, $this->rows());
     }
 
-    /** ZGC-L1: `markConsumed()` refuses a request that expired after the unlocked read; the purge revokes it. */
-    public function testASingleExchangeAfterTheExpiryMintsNothingAndThePurgeRevokes(): void
+    /**
+     * ZGC-L1: `markConsumed()` refuses a request that expired after the unlocked read. Since 2.8.0 (audit ZGG-I3) the
+     * exchange expires it at once (removed, its credential revoked), not at a later purge.
+     */
+    public function testASingleExchangeAfterTheExpiryMintsNothingAndRevokesAtOnce(): void
     {
         $grant = $this->devices->start(ClientType::Desktop, 'Laptop');
         $this->approve($grant, null);
@@ -130,11 +133,11 @@ final class DeviceExpiryRaceTest extends FunctionalTestCase
 
         self::assertSame('expired_token', $this->devices->poll($grant->deviceCode)->error);
         self::assertSame(0, $this->tokens());
-        self::assertSame(1, $this->rows(), 'kept for the expiry');
-
-        self::assertSame(1, $this->devices->purgeExpired());
         self::assertSame([['cred-1', 'time']], $this->minter->revoked);
-        self::assertSame(0, $this->rows());
+        self::assertSame(0, $this->rows(), 'expired at once');
+
+        self::assertSame(0, $this->devices->purgeExpired());
+        self::assertSame([['cred-1', 'time']], $this->minter->revoked, 'never revoked twice');
     }
 
     /** ZGC-L1: a request approved while the purge runs is kept by its `DELETE` and revoked by the next purge. */

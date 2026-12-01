@@ -359,9 +359,10 @@ final readonly class TimeTrackCalendarApiController
      * both when the type allows tasks), `activityTypeKey?` and, for a subject alone, `scopeKey?` (one of the user's; the
      * current one by default); the body hash of the `Idempotency-Key` covers them. 403 `subject_forbidden`, 422
      * `allocation_conflict` / `activity_type_unknown` / `activity_type_inactive` / `activity_type_required`, 409
-     * `allocation_required` (never reached with a task or a subject).
+     * `allocation_required` (never reached with a task or a subject). Since 2.8.0 it answers the CORS preflight
+     * (`OPTIONS`) itself, like the other write routes, also when `GET entries` is not routed.
      */
-    #[Route('/api/time-track/entries', name: 'nowo_time_track_api_entries_create', methods: ['POST'])]
+    #[Route('/api/time-track/entries', name: 'nowo_time_track_api_entries_create', methods: ['POST', 'OPTIONS'])]
     public function createEntry(Request $request): Response
     {
         return $this->noStore($this->doCreateEntry($request));

@@ -97,7 +97,8 @@ final readonly class TimesheetDialogResponder
     }
 
     /**
-     * The dialog of an approver action (`approve`, `reject`, `reopen`) on a timesheet.
+     * The dialog of an approver action (`approve`, `reject`, `reopen`) on a timesheet. Since 2.8.0 (TT-2) also the
+     * owner's `withdraw`, with the reason field when `timesheets.withdraw_reason` asks or offers one.
      *
      * @param string $successUrl Where the page goes once the action ran (same origin)
      * @param array<string, mixed> $options layout, title, submit_label, cancel_url, flash
@@ -117,7 +118,7 @@ final readonly class TimesheetDialogResponder
             $this->refuse($e->errorCode());
             $status = $e->httpStatus() === Response::HTTP_CONFLICT ? Response::HTTP_CONFLICT : Response::HTTP_UNPROCESSABLE_ENTITY;
 
-            return $this->answer($request, $this->forms->decisionForm($action, null, $url), $testid, $options, $e, $status, $danger, $request);
+            return $this->answer($request, $this->forms->decisionForm($action, null, $url, true), $testid, $options, $e, $status, $danger, $request, null, $action === 'withdraw' && $e->errorCode() === 'reason_required' ? 'timesheet.error.withdraw_reason_required' : null);
         }
 
         return $this->submitted($request, $result, $testid, $options, $successUrl, $danger);
@@ -161,7 +162,7 @@ final readonly class TimesheetDialogResponder
      * @param FormInterface<mixed> $form
      * @param array<string, mixed> $options
      */
-    private function answer(Request $request, FormInterface $form, string $testid, array $options, ?Throwable $refusal, int $status, bool $danger, ?Request $submitted = null, ?string $error = null): Response
+    private function answer(Request $request, FormInterface $form, string $testid, array $options, ?Throwable $refusal, int $status, bool $danger, ?Request $submitted = null, ?string $error = null, ?string $errorKey = null): Response
     {
         if ($submitted instanceof Request && !$form->isSubmitted()) {
             // A refused post shows the values the user typed (the form is not re-validated, nothing more runs).
@@ -169,7 +170,7 @@ final readonly class TimesheetDialogResponder
             $form->submit(is_array($typed) ? $typed : [], false);
         }
         if ($refusal instanceof TimesheetException || $refusal instanceof LedgerRefusedException || $refusal instanceof PeriodWriteRefusedException) {
-            $error = $this->trans('timesheet.error.' . $refusal->errorCode());
+            $error = $this->trans($errorKey ?? 'timesheet.error.' . $refusal->errorCode());
         }
         $context = [
             'form'         => $form->createView(),

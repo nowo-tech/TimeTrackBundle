@@ -19,11 +19,13 @@ use Nowo\TimeTrackBundle\Enum\TimesheetLockReason;
 use Nowo\TimeTrackBundle\Enum\TimesheetPeriodKind;
 use Nowo\TimeTrackBundle\Enum\TimesheetStatus;
 use Nowo\TimeTrackBundle\Event\TimesheetTransitionEvent;
+use Nowo\TimeTrackBundle\Event\TimesheetWithdrawnEvent;
 use Nowo\TimeTrackBundle\Event\TimeTrackEvents;
 use Nowo\TimeTrackBundle\Exception\TimesheetException;
 use Nowo\TimeTrackBundle\Integration\PassThroughUserReferenceResolver;
 use Nowo\TimeTrackBundle\Port\Internal\TimesheetScopeProviderInterface;
 use Nowo\TimeTrackBundle\Port\Internal\UserReferenceResolverInterface;
+use Nowo\TimeTrackBundle\Port\Ports;
 use Nowo\TimeTrackBundle\Repository\ActiveTimerRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmTimesheetRepository;
 use Nowo\TimeTrackBundle\Repository\TimeEntryRepositoryInterface;
@@ -65,6 +67,11 @@ use function mb_strlen;
  * up in a submitted period without being in its hash (the approval then answered `stale`). A first view or submit that
  * creates the period's row reads it again under the owner's lock, so two at once share one row. Nobody approves their own timesheet.
  * Other users' timesheets the actor may not act on answer `not_found` (no existence oracle). Events fire after commit.
+ *
+ * Since 2.8.0 (Beacon spec 273, TT-1) the period kind is the scope's ({@see TimesheetScope::$periods}, resolved by key
+ * through {@see TimesheetScopeLookupInterface} or the acting user's scopes), `timesheets.period` only for a scope
+ * without its own periods; a period before the first one of its scope, or of a kind not in force on its start, is
+ * `not_found`. TT-2: the owner may give a reason when withdrawing (`timesheets.withdraw_reason`).
  */
 final readonly class TimesheetService
 {
@@ -73,6 +80,18 @@ final readonly class TimesheetService
     /** Shortest reject / reopen comment. */
     public const COMMENT_MIN_LENGTH = 10;
 
+    /** Since 2.8.0 (`timesheets.withdraw_reason`): no withdraw reason is asked nor kept. */
+    public const WITHDRAW_REASON_NONE = 'none';
+
+    /** Since 2.8.0: the owner may give a withdraw reason (10–1000 characters); the default. */
+    public const WITHDRAW_REASON_OPTIONAL = 'optional';
+
+    /** Since 2.8.0: a withdraw needs a reason (10–1000 characters), else `reason_required`. */
+    public const WITHDRAW_REASON_REQUIRED = 'required';
+
+    /** Since 2.8.0: the values of `timesheets.withdraw_reason`. */
+    public const WITHDRAW_REASONS = [self::WITHDRAW_REASON_NONE, self::WITHDRAW_REASON_OPTIONAL, self::WITHDRAW_REASON_REQUIRED];
+
     private ClockInterface $clock;
 
     /**
@@ -80,6 +99,7 @@ final readonly class TimesheetService
      * @param TimesheetPeriodKind $periodKind `timesheets.period`
      * @param bool $submitRequiresPeriodEnd `timesheets.submit_requires_period_end`
      * @param bool $ratifyOnApproval `working_time.overtime.ratify_on_approval`
+     * @param string $withdrawReason Since 2.8.0: `timesheets.withdraw_reason` (one of {@see self::WITHDRAW_REASONS})
      */
     public function __construct(
         private TimesheetRepositoryInterface $timesheets,
@@ -102,6 +122,7 @@ final readonly class TimesheetService
         // Since 1.27.0 (Beacon spec 239): the owner's write lock (stores with UserSerialisedTimeEntryRepositoryInterface),
         // taken by every transition and first creation, as the entry writers take it (null = no lock, the 1.26 behaviour).
         private ?TimeEntryRepositoryInterface $entries = null,
+        private string $withdrawReason = self::WITHDRAW_REASON_OPTIONAL,
     ) {
         $this->clock          = $clock ?? new NativeClock();
         $this->userReferences = $userReferences ?? new PassThroughUserReferenceResolver();
@@ -116,11 +137,54 @@ final readonly class TimesheetService
     }
 
     /**
-     * The configured period kind.
+     * The configured period kind (`timesheets.period`).
+     *
+     * @deprecated since 2.8.0, the kind of a period depends on its scope ({@see TimesheetScope::$periods}): use
+     *             {@see self::periodOn()} or {@see self::period()}; this stays the default of a scope without its own periods
      */
     public function periodKind(): TimesheetPeriodKind
     {
         return $this->periodKind;
+    }
+
+    /**
+     * Since 2.8.0 (TT-2): `timesheets.withdraw_reason` (`none`, `optional` or `required`).
+     */
+    public function withdrawReason(): string
+    {
+        return $this->withdrawReason;
+    }
+
+    /**
+     * Since 2.8.0 (TT-1): the scope with this key, through the scope policy's {@see TimesheetScopeLookupInterface} when
+     * it has one, else among the user's own scopes; null when neither knows it (`timesheets.period` then applies).
+     */
+    public function scope(UserInterface $user, string $scopeKey): ?TimesheetScope
+    {
+        $lookup = Ports::scopeLookup($this->scopeProvider);
+        if ($lookup instanceof TimesheetScopeLookupInterface) {
+            $scope = $lookup->scope($scopeKey);
+
+            return $scope instanceof TimesheetScope && $scope->key === $scopeKey ? $scope : null;
+        }
+        foreach ($this->scopeProvider?->scopesFor($user) ?? [] as $scope) {
+            if ($scope->key === $scopeKey) {
+                return $scope;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Since 2.8.0 (TT-1): the period of the scope that contains a local date (`Y-m-d`), of the kind in force on that
+     * date, or null before the first period of the scope.
+     *
+     * @throws InvalidArgumentException When the date is not a valid `Y-m-d`
+     */
+    public function periodOn(UserInterface $user, string $scopeKey, string $localDate): ?Period
+    {
+        return $this->periodIn($this->scope($user, $scopeKey), $localDate);
     }
 
     /**
@@ -139,17 +203,40 @@ final readonly class TimesheetService
      */
     public function period(UserInterface $user, string $scopeKey, ?string $key): Period
     {
-        $current = Period::containing($this->periodKind, $this->today($user, $scopeKey));
+        $scope = $this->scope($user, $scopeKey);
+        if (!$scope instanceof TimesheetScope || !$scope->hasOwnPeriods()) {
+            // Up to 2.7 (and a scope without its own periods): `timesheets.period` from any date.
+            $current = Period::containing($this->periodKind, $this->today($user, $scopeKey));
+            try {
+                $period = match ($key) {
+                    null, '', 'current' => $current,
+                    'previous'          => $current->previous(),
+                    default             => Period::fromKey($this->periodKind, $key),
+                };
+            } catch (InvalidArgumentException $e) {
+                throw new TimesheetException('not_found', $e);
+            }
+            if ($period->start > $current->next()->start) {
+                throw new TimesheetException('not_found');
+            }
+
+            return $period;
+        }
+
+        // Since 2.8.0 (TT-1): the scope's own periods.
+        $current = $this->periodIn($scope, $this->today($user, $scopeKey));
         try {
             $period = match ($key) {
                 null, '', 'current' => $current,
-                'previous'          => $current->previous(),
-                default             => Period::fromKey($this->periodKind, $key),
+                'previous'          => $current instanceof Period ? $this->before($scope, $current) : null,
+                default             => Period::fromAnyKey($key),
             };
         } catch (InvalidArgumentException $e) {
             throw new TimesheetException('not_found', $e);
         }
-        if ($period->start > $current->next()->start) {
+        // The first period of the scope when today is before it.
+        $next = $current instanceof Period ? $this->periodIn($scope, Period::date($current->end)->modify('+1 day')->format('Y-m-d')) : $this->periodIn($scope, (string) $scope->firstPeriodStart());
+        if (!$period instanceof Period || !$this->exists($scope, $period) || !$next instanceof Period || $period->start > $next->start) {
             throw new TimesheetException('not_found');
         }
 
@@ -170,9 +257,17 @@ final readonly class TimesheetService
         if (!$timesheet->isDraft()) {
             return $timesheet;
         }
-        $current = Period::containing($this->periodKind, $this->today($viewer, $scopeKey));
+        $scope = $this->scope($viewer, $scopeKey);
+        if (!$scope instanceof TimesheetScope || !$scope->hasOwnPeriods()) {
+            $current = Period::containing($this->periodKind, $this->today($viewer, $scopeKey));
 
-        return $period->start === $current->start || $period->start === $current->previous()->start ? $this->create($viewer, $scopeKey, $period) : $timesheet;
+            return $period->start === $current->start || $period->start === $current->previous()->start ? $this->create($viewer, $scopeKey, $period, $this->periodKind) : $timesheet;
+        }
+        // Since 2.8.0 (TT-1): the current and previous periods of the scope's own periods (peek() checked it exists).
+        $current = $this->periodIn($scope, $this->today($viewer, $scopeKey));
+        $create  = $current instanceof Period && ($period->start === $current->start || $period->start === $this->before($scope, $current)?->start);
+
+        return $create ? $this->create($viewer, $scopeKey, $period, $period->kind) : $timesheet;
     }
 
     /**
@@ -185,7 +280,7 @@ final readonly class TimesheetService
         if (!$this->enabled || !$this->accessGuard->canView($viewer, $ownerId, $scopeKey)) {
             throw new TimesheetException('not_found');
         }
-        $timesheet = $this->timesheets->findForPeriod($ownerId, $scopeKey, $this->periodKind, $period->start);
+        $timesheet = $this->timesheets->findForPeriod($ownerId, $scopeKey, $this->storedKind($viewer, $scopeKey, $period), $period->start);
         if ($timesheet instanceof Timesheet) {
             return $timesheet;
         }
@@ -257,7 +352,8 @@ final readonly class TimesheetService
         if (!$this->enabled || !$this->accessGuard->canSubmit($owner, $ownerId, $scopeKey)) {
             throw new TimesheetException('not_found');
         }
-        $timesheet = $this->timesheets->findForPeriod($ownerId, $scopeKey, $this->periodKind, $period->start) ?? $this->create($owner, $scopeKey, $period);
+        $kind      = $this->storedKind($owner, $scopeKey, $period);
+        $timesheet = $this->timesheets->findForPeriod($ownerId, $scopeKey, $kind, $period->start) ?? $this->create($owner, $scopeKey, $period, $kind);
         if (!$timesheet->getStatus()->isEditable()) {
             throw new TimesheetException('invalid_transition');
         }
@@ -287,21 +383,29 @@ final readonly class TimesheetService
     /**
      * Withdraws the owner's submitted period back to open.
      *
+     * Since 2.8.0 (TT-2) with a reason, kept as the comment of the `withdrawn` audit row (shown to the approvers, part of
+     * the personal-data export) and on {@see TimesheetWithdrawnEvent::getComment()}: with `timesheets.withdraw_reason:
+     * required` a missing one, and in any mode one outside 10–1000 characters, is `reason_required`; with `none` it is
+     * not kept.
+     *
+     * @param string|null $reason Since 2.8.0: why the owner withdraws (null or blank = none)
+     *
      * @throws TimesheetException
      */
-    public function withdraw(UserInterface $owner, string $scopeKey, Period $period, AuditClient $client = AuditClient::Web): Timesheet
+    public function withdraw(UserInterface $owner, string $scopeKey, Period $period, AuditClient $client = AuditClient::Web, ?string $reason = null): Timesheet
     {
         $ownerId = UserIdResolver::getId($owner);
         if (!$this->enabled || !$this->accessGuard->canSubmit($owner, $ownerId, $scopeKey, TimesheetAccessGuard::WITHDRAW)) {
             throw new TimesheetException('not_found');
         }
-        $timesheet = $this->timesheets->findForPeriod($ownerId, $scopeKey, $this->periodKind, $period->start);
+        $reason    = $this->withdrawReasonOf($reason);
+        $timesheet = $this->timesheets->findForPeriod($ownerId, $scopeKey, $this->storedKind($owner, $scopeKey, $period), $period->start);
         if (!$timesheet instanceof Timesheet || $timesheet->getStatus() !== TimesheetStatus::Submitted) {
             throw new TimesheetException('invalid_transition');
         }
         $now = $this->clock->now();
 
-        return $this->transition($timesheet, TimesheetAction::Withdrawn, $ownerId, TimesheetActorRole::Owner, $client, null, static function (Timesheet $t) use ($now): array {
+        return $this->transition($timesheet, TimesheetAction::Withdrawn, $ownerId, TimesheetActorRole::Owner, $client, $reason, static function (Timesheet $t) use ($now): array {
             $t->applyWithdraw($now);
 
             return [null, null];
@@ -370,7 +474,8 @@ final readonly class TimesheetService
     /**
      * Since 1.39.0: the timesheet an approve / reject / reopen dialog acts on, refused exactly as {@see approve()} /
      * {@see reject()} / {@see reopen()} refuse it before the comment is read (`not_found` without the right,
-     * `invalid_transition` in the wrong status), so the dialog's form is only served to whoever may post it.
+     * `invalid_transition` in the wrong status), so the dialog's form is only served to whoever may post it. Since 2.8.0
+     * also `withdraw` (TT-2): the owner's own submitted timesheet.
      *
      * @throws TimesheetException
      */
@@ -382,6 +487,18 @@ final readonly class TimesheetService
                 throw new TimesheetException('not_found');
             }
             if (!$timesheet->isLocked()) {
+                throw new TimesheetException('invalid_transition');
+            }
+
+            return $timesheet;
+        }
+        if ($action === TimesheetAccessGuard::WITHDRAW) {
+            // Since 2.8.0 (TT-2): the owner's own submitted timesheet.
+            $timesheet = $this->enabled ? $this->timesheets->find($timesheetId) : null;
+            if (!$timesheet instanceof Timesheet || !$this->accessGuard->canSubmit($actor, $timesheet->getOwnerRef(), $timesheet->getScopeKey(), TimesheetAccessGuard::WITHDRAW)) {
+                throw new TimesheetException('not_found');
+            }
+            if ($timesheet->getStatus() !== TimesheetStatus::Submitted) {
                 throw new TimesheetException('invalid_transition');
             }
 
@@ -454,11 +571,14 @@ final readonly class TimesheetService
 
     /**
      * Auto-locks the owner's period (system; creates the row when missing). Returns null when it was already locked.
+     *
+     * @throws TimesheetException `not_found` (since 2.8.0) for a period that does not exist in the scope's own periods
      */
     public function autoLock(UserInterface $owner, string $scopeKey, Period $period): ?Timesheet
     {
         $ownerId   = UserIdResolver::getId($owner);
-        $timesheet = $this->timesheets->findForPeriod($ownerId, $scopeKey, $this->periodKind, $period->start) ?? $this->create($owner, $scopeKey, $period);
+        $kind      = $this->storedKind($owner, $scopeKey, $period);
+        $timesheet = $this->timesheets->findForPeriod($ownerId, $scopeKey, $kind, $period->start) ?? $this->create($owner, $scopeKey, $period, $kind);
         if ($timesheet->isLocked()) {
             return null;
         }
@@ -527,8 +647,12 @@ final readonly class TimesheetService
             throw new TimesheetException('conflict', $e);
         }
 
+        $event = $action === TimesheetAction::Withdrawn
+            // Since 2.8.0 (TT-2): the owner's reason travels with the withdraw event.
+            ? new TimesheetWithdrawnEvent($timesheet->getId(), $timesheet->getOwnerRef(), $timesheet->getScopeKey(), $timesheet->getPeriod()->key, $from, $timesheet->getStatus(), $actorRef, $role, $client, $totals, $comment)
+            : new TimesheetTransitionEvent($timesheet->getId(), $timesheet->getOwnerRef(), $timesheet->getScopeKey(), $timesheet->getPeriod()->key, $from, $timesheet->getStatus(), $actorRef, $role, $client, $totals, $comment !== null);
         $this->eventDispatcher?->dispatch(
-            new TimesheetTransitionEvent($timesheet->getId(), $timesheet->getOwnerRef(), $timesheet->getScopeKey(), $timesheet->getPeriod()->key, $from, $timesheet->getStatus(), $actorRef, $role, $client, $totals, $comment !== null),
+            $event,
             match ($action) {
                 TimesheetAction::Submitted => TimeTrackEvents::TIMESHEET_SUBMITTED,
                 TimesheetAction::Withdrawn => TimeTrackEvents::TIMESHEET_WITHDRAWN,
@@ -570,14 +694,14 @@ final readonly class TimesheetService
         return $clean;
     }
 
-    private function create(UserInterface $owner, string $scopeKey, Period $period): Timesheet
+    private function create(UserInterface $owner, string $scopeKey, Period $period, TimesheetPeriodKind $kind): Timesheet
     {
         try {
             // Since 1.27.0 (Beacon spec 239): read again under the owner's lock, so two first views (or a view and a
             // submit) at once share one row instead of failing on the unique key (which closed the entity manager).
             // @igor-ignore - the closure runs once inside this call, it is not stored.
-            return $this->inOwnerLock($owner, function () use ($owner, $scopeKey, $period): Timesheet {
-                $existing = $this->entries instanceof UserSerialisedTimeEntryRepositoryInterface ? $this->timesheets->findForPeriod(UserIdResolver::getId($owner), $scopeKey, $this->periodKind, $period->start) : null;
+            return $this->inOwnerLock($owner, function () use ($owner, $scopeKey, $period, $kind): Timesheet {
+                $existing = $this->entries instanceof UserSerialisedTimeEntryRepositoryInterface ? $this->timesheets->findForPeriod(UserIdResolver::getId($owner), $scopeKey, $kind, $period->start) : null;
                 if ($existing instanceof Timesheet) {
                     return $existing;
                 }
@@ -590,6 +714,78 @@ final readonly class TimesheetService
             // Two first views at once on a store without the owner's lock: the other request created the row.
             throw new TimesheetException('conflict', $e);
         }
+    }
+
+    /**
+     * Since 2.8.0 (TT-2): the withdraw reason as kept: null with `none` or when none is given (refused with
+     * `required`), else cleaned and 10–1000 characters long.
+     *
+     * @throws TimesheetException `reason_required`
+     */
+    private function withdrawReasonOf(?string $reason): ?string
+    {
+        if ($this->withdrawReason === self::WITHDRAW_REASON_NONE) {
+            return null;
+        }
+        $clean = $reason === null ? '' : NoteSanitizer::clean($reason);
+        if ($clean === '' && $this->withdrawReason !== self::WITHDRAW_REASON_REQUIRED) {
+            return null;
+        }
+        $length = mb_strlen($clean);
+        if ($length < self::COMMENT_MIN_LENGTH || $length > TimesheetAuditTrail::COMMENT_MAX_LENGTH) {
+            throw new TimesheetException('reason_required');
+        }
+
+        return $clean;
+    }
+
+    /**
+     * Since 2.8.0 (TT-1): the kind the stored row of the period has: `timesheets.period` for a scope without its own
+     * periods (as up to 2.7), else the period's own kind once it is checked to exist in the scope.
+     *
+     * @throws TimesheetException `not_found` for a period that does not exist in the scope's own periods
+     */
+    private function storedKind(UserInterface $user, string $scopeKey, Period $period): TimesheetPeriodKind
+    {
+        $scope = $this->scope($user, $scopeKey);
+        if (!$scope instanceof TimesheetScope || !$scope->hasOwnPeriods()) {
+            return $this->periodKind;
+        }
+        if (!$this->exists($scope, $period)) {
+            throw new TimesheetException('not_found');
+        }
+
+        return $period->kind;
+    }
+
+    /**
+     * Since 2.8.0 (TT-1): the period containing the local date (`Y-m-d`), of the kind in force on it in the scope (its
+     * own periods, else `timesheets.period`), or null before the scope's first period. For loops that resolved the scope
+     * once ({@see self::scope()}).
+     *
+     * @throws InvalidArgumentException When the date is not a valid `Y-m-d`
+     */
+    public function periodIn(?TimesheetScope $scope, string $localDate): ?Period
+    {
+        $kind = $scope instanceof TimesheetScope && $scope->hasOwnPeriods() ? $scope->periodKindOn($localDate) : $this->periodKind;
+
+        return $kind instanceof TimesheetPeriodKind ? Period::containing($kind, $localDate) : null;
+    }
+
+    /**
+     * Since 2.8.0: the period right before one of the scope's own periods (its kind may differ), or null before the first.
+     */
+    private function before(TimesheetScope $scope, Period $period): ?Period
+    {
+        return $this->periodIn($scope, Period::date($period->start)->modify('-1 day')->format('Y-m-d'));
+    }
+
+    /**
+     * Since 2.8.0: whether a period exists in the scope's own periods (its kind is the one in force on its start).
+     */
+    private function exists(TimesheetScope $scope, Period $period): bool
+    {
+        return $scope->periodKindOn($period->start) === $period->kind;
     }
 
     /**

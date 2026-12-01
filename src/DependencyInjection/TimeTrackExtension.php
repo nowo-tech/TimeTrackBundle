@@ -964,7 +964,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
      */
     private function registerTimesheets(ContainerBuilder $container, array $config, Reference $emRef, ?Reference $registryRef = null): void
     {
-        /** @var array{enabled: bool, scope_mode: string, scope_provider: string|null, approver_provider: string|null, period: string, default_timezone: string, submit_requires_period_end: bool, auto_lock_after_days: int|null, allow_self_approval: bool, admin_roles_view: bool, reopen_roles: list<string>, approver_sees_notes: bool, audit_blocked_edits: bool, retention_years: int} $timesheets */
+        /** @var array{enabled: bool, scope_mode: string, scope_provider: string|null, approver_provider: string|null, period: string, withdraw_reason: string, default_timezone: string, submit_requires_period_end: bool, auto_lock_after_days: int|null, allow_self_approval: bool, admin_roles_view: bool, reopen_roles: list<string>, approver_sees_notes: bool, audit_blocked_edits: bool, retention_years: int} $timesheets */
         $timesheets = $config['timesheets'];
         $enabled    = $timesheets['enabled'];
         $registryRef ??= new Reference('doctrine', ContainerInterface::NULL_ON_INVALID_REFERENCE);
@@ -1011,6 +1011,8 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
                 '$timesheets'      => new Reference(TimesheetRepositoryInterface::class),
                 '$enabled'         => $enabled,
                 '$eventDispatcher' => new Reference('event_dispatcher', ContainerInterface::NULL_ON_INVALID_REFERENCE),
+                // Since 2.8.0 (TT-6): the scope policy's TimesheetScopeActivityInterface, for ownerless entries.
+                '$scopeProvider' => $scopeRef,
             ]));
         $guardRef = new Reference(PeriodLockGuard::class);
 
@@ -1310,7 +1312,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
      */
     private function registerTimesheetWorkflow(ContainerBuilder $container, array $config, Reference $scopeRef): void
     {
-        /** @var array{enabled: bool, period: string, submit_requires_period_end: bool, auto_lock_after_days: int|null, audit_blocked_edits: bool, retention_years: int, approver_sees_notes: bool} $timesheets */
+        /** @var array{enabled: bool, period: string, withdraw_reason: string, submit_requires_period_end: bool, auto_lock_after_days: int|null, audit_blocked_edits: bool, retention_years: int, approver_sees_notes: bool} $timesheets */
         $timesheets = $config['timesheets'];
         /** @var array{enabled: bool, overtime: array{ratify_on_approval: bool}} $workingTime */
         $workingTime = $config['working_time'];
@@ -1351,6 +1353,8 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
                 '$logger'                  => $loggerRef,
                 '$scopeProvider'           => $scopeRef,
                 '$entries'                 => new Reference(TimeEntryRepositoryInterface::class),
+                // Since 2.8.0 (TT-2).
+                '$withdrawReason' => $timesheets['withdraw_reason'],
             ])
             ->addTag('monolog.logger', ['channel' => 'time_track']));
         $container->setDefinition(AuditChainVerifier::class, (new Definition(AuditChainVerifier::class))
@@ -1374,10 +1378,11 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
             ->setArgument('$clock', $clockRef)
             ->setArgument('$logger', $loggerRef);
         // Since 1.13: client API working-time routes.
-        /** @var array{workday_provider: string|null, links_working_time_route: string|null, leave_provider: string|null, links_leave_route: string|null, rate_limit: array{cache_pool: string}} $api */
+        /** @var array{workday_provider: string|null, links_working_time_route: string|null, leave_provider: string|null, links_leave_route: string|null, balance_provider: string|null, rate_limit: array{cache_pool: string}} $api */
         $api     = $config['client_api'];
         $workday = $api['workday_provider'];
         $leave   = $api['leave_provider'];
+        $balance = $api['balance_provider'];
         $container->setDefinition(ClientIdempotencyStore::class, (new Definition(ClientIdempotencyStore::class))
             ->setArguments(['$cache' => new Reference($api['rate_limit']['cache_pool'])]));
         $container->setDefinition(ClientWorkingTimeContext::class, (new Definition(ClientWorkingTimeContext::class))
@@ -1396,6 +1401,10 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
                 '$leaveProvider' => is_string($leave) && $leave !== '' ? new Reference($leave) : null,
                 '$leaveRoute'    => $api['links_leave_route'],
                 '$logger'        => $loggerRef,
+                // Since 2.8.0 (TT-3, TT-4): the request's context, the scope policy's context map, the host balance.
+                '$contexts'      => new Reference(ClientContextResolver::class, ContainerInterface::NULL_ON_INVALID_REFERENCE),
+                '$scopeProvider' => $scopeRef,
+                '$balanceSource' => is_string($balance) && $balance !== '' ? new Reference($balance) : null,
             ]));
         $container->getDefinition(TimeTrackWorkingTimeApiController::class)
             ->setArgument('$clock', $clockRef);

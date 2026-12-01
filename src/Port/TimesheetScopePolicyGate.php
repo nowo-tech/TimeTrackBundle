@@ -6,6 +6,7 @@ namespace Nowo\TimeTrackBundle\Port;
 
 use Nowo\TimeTrackBundle\Dto\TimeEntryView;
 use Nowo\TimeTrackBundle\Port\Internal\TimesheetScopeProviderInterface;
+use Nowo\TimeTrackBundle\Timesheet\TimesheetScopeActivityInterface;
 use Nowo\TimeTrackBundle\Timesheet\TimesheetScopePolicyInterface;
 use Symfony\Component\Security\Core\User\UserInterface;
 
@@ -25,6 +26,14 @@ final readonly class TimesheetScopePolicyGate implements TimesheetScopeProviderI
      */
     public function __construct(private TimesheetScopePolicyInterface $policy)
     {
+    }
+
+    /**
+     * Since 2.8.0: the host policy behind the gate (its optional extras, e.g. {@see TimesheetScopeActivityInterface}).
+     */
+    public function policy(): TimesheetScopePolicyInterface
+    {
+        return $this->policy;
     }
 
     /**

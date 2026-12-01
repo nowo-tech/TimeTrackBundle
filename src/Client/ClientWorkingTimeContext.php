@@ -9,14 +9,18 @@ use DateTimeZone;
 use Nowo\TimeTrackBundle\Controller\TimeTrackClientApiController;
 use Nowo\TimeTrackBundle\Entity\TimeEntry;
 use Nowo\TimeTrackBundle\Entity\Timesheet;
+use Nowo\TimeTrackBundle\Exception\TimesheetException;
 use Nowo\TimeTrackBundle\Port\Internal\ClientUserLocaleProviderInterface;
 use Nowo\TimeTrackBundle\Port\Internal\ClientUserProfileProviderInterface;
+use Nowo\TimeTrackBundle\Port\Internal\TimesheetScopeProviderInterface;
 use Nowo\TimeTrackBundle\Port\Internal\WorkdayProviderInterface;
 use Nowo\TimeTrackBundle\Port\Ports;
+use Nowo\TimeTrackBundle\Port\TimeTrackUserRefs;
 use Nowo\TimeTrackBundle\Service\TimerService;
 use Nowo\TimeTrackBundle\Support\UserIdResolver;
 use Nowo\TimeTrackBundle\Timesheet\PeriodLockGuard;
 use Nowo\TimeTrackBundle\Timesheet\TimesheetAccessGuard;
+use Nowo\TimeTrackBundle\Timesheet\TimesheetContextScopeInterface;
 use Nowo\TimeTrackBundle\Timesheet\TimesheetScope;
 use Nowo\TimeTrackBundle\Timesheet\TimesheetService;
 use Nowo\TimeTrackBundle\Workday\WorkdayState;
@@ -43,6 +47,10 @@ use function strtolower;
  * scopes; the first is the current one), and the entries no bundle path may change. Since 1.22 (Beacon spec 204
  * FR-029) also the user's current leave (`GET workday.leave`, `GET me` `features.leave` / `links.leave`) from the
  * optional {@see ClientUserLeaveProviderInterface}. Stateless between calls (worker mode, kernel reset false).
+ *
+ * Since 2.8.0: with a client API context policy and a scope policy implementing {@see TimesheetContextScopeInterface}
+ * (TT-3), the timesheet routes use the scope of the request's context ({@see self::requestScope()}); with a host
+ * balance source (`client_api.balance_provider`, TT-4) the balance is the host's ({@see self::balanceSource()}).
  */
 final readonly class ClientWorkingTimeContext
 {
@@ -66,7 +74,69 @@ final readonly class ClientWorkingTimeContext
         private ?ClientUserLeaveProviderInterface $leaveProvider = null,
         private ?string $leaveRoute = null,
         private ?LoggerInterface $logger = null,
+        // Since 2.8.0 (TT-3): the context check of the API guard (null = off) and the scope policy (its context map).
+        private ?ClientContextResolver $contexts = null,
+        private ?TimesheetScopeProviderInterface $scopeProvider = null,
+        // Since 2.8.0 (TT-4): `client_api.balance_provider` (null = the bundle's balance service).
+        private ?ClientBalanceSourceInterface $balanceSource = null,
     ) {
+    }
+
+    /**
+     * Since 2.8.0 (TT-4): the host balance source, or null (the bundle's {@see WorkingTimeBalanceService} answers).
+     */
+    public function balanceSource(): ?ClientBalanceSourceInterface
+    {
+        return $this->balanceSource;
+    }
+
+    /**
+     * Since 2.8.0 (TT-3, TT-4): the context a client API request runs in: the one its header named and the context policy
+     * allowed, else the user's default one (the policy's first, the context a request without the header is served in),
+     * else null; `''` without a context policy (a single context).
+     */
+    public function requestContext(ClientApiPrincipal $principal): ?string
+    {
+        if (!$this->contexts instanceof ClientContextResolver || !$this->contexts->isEnabled()) {
+            return '';
+        }
+        if ($principal->contextKey !== null) {
+            return $principal->contextKey;
+        }
+        $first = ($this->contexts->contextsOf($principal->user, $principal->token->getScopeFamily()) ?? [])[0]['key'] ?? null;
+
+        return is_string($first) && $first !== '' ? $first : null;
+    }
+
+    /**
+     * Since 2.8.0 (TT-3): the timesheet scope of a client API request. With a context policy and a scope policy
+     * implementing {@see TimesheetContextScopeInterface}: the scope the host maps the request's context to, when it is one
+     * of the user's; a requested key that is not that scope, no context, and a policy that fails all give null (404).
+     * Otherwise {@see self::scope()} (the requested scope, else the user's first), as up to 2.7.
+     */
+    public function requestScope(ClientApiPrincipal $principal, ?string $requested): ?TimesheetScope
+    {
+        $map = Ports::contextScopes($this->scopeProvider);
+        if (!$map instanceof TimesheetContextScopeInterface || !$this->contexts instanceof ClientContextResolver || !$this->contexts->isEnabled()) {
+            return $this->scope($principal->user, $requested);
+        }
+        $context = $this->requestContext($principal);
+        if ($context === null) {
+            return null;
+        }
+        try {
+            $scope = $map->scopeForContext(TimeTrackUserRefs::fromUser($principal->user), $context);
+        } catch (Throwable $e) {
+            // Fails closed; the message may hold host data, so only the class is logged.
+            $this->logger?->warning('TimeTrack timesheet scope of the client context failed.', ['bundle' => 'time_track', 'action' => 'client_context_scope', 'exception' => $e::class]);
+
+            return null;
+        }
+        if (!$scope instanceof TimesheetScope || !$this->accessGuard->hasScope($principal->user, $scope->key)) {
+            return null;
+        }
+
+        return $requested === null || $requested === '' || $requested === $scope->key ? $scope : null;
     }
 
     /**
@@ -183,16 +253,18 @@ final readonly class ClientWorkingTimeContext
     /**
      * `GET me.features` additions.
      *
+     * @param ClientApiPrincipal|null $principal Since 2.8.0: the request (its context: TT-3 timesheets, TT-4 host balance)
+     *
      * @return array{workday: bool, timesheets: bool, balance: bool}
      */
-    public function features(UserInterface $user): array
+    public function features(UserInterface $user, ?ClientApiPrincipal $principal = null): array
     {
-        $scope = $this->scope($user, null);
+        $scope = $principal instanceof ClientApiPrincipal ? $this->requestScope($principal, null) : $this->scope($user, null);
 
         return [
             'workday'    => $this->workdayProvider?->today($user) instanceof WorkdayState,
             'timesheets' => $this->timesheets->isEnabled() && $scope instanceof TimesheetScope,
-            'balance'    => $scope instanceof TimesheetScope && $this->balance->isAvailable($user, $scope->key),
+            'balance'    => $this->hasBalance($user, $scope, $principal),
         ];
     }
 
@@ -224,21 +296,44 @@ final readonly class ClientWorkingTimeContext
 
     /**
      * `GET me.timesheet`: the current period of the current scope, or null. Read only: a missing row is reported as
-     * `open` and never created (audit GB-L1).
+     * `open` and never created (audit GB-L1). Since 2.8.0 with `periodKind` (the scope's), in the request's context
+     * scope with `$principal` (TT-3), and null before the first period of the scope.
      *
-     * @return array{scopeKey: string, periodKey: string, status: string, lockedThrough: string|null}|null
+     * @param ClientApiPrincipal|null $principal Since 2.8.0: the request (its context)
+     *
+     * @return array{scopeKey: string, periodKey: string, status: string, lockedThrough: string|null, periodKind: string}|null
      */
-    public function timesheetSummary(UserInterface $user): ?array
+    public function timesheetSummary(UserInterface $user, ?ClientApiPrincipal $principal = null): ?array
     {
-        $scope = $this->scope($user, null);
+        $scope = $principal instanceof ClientApiPrincipal ? $this->requestScope($principal, null) : $this->scope($user, null);
         if (!$this->timesheets->isEnabled() || !$scope instanceof TimesheetScope) {
             return null;
         }
-        // The user's own current period in one of their scopes: peek() cannot refuse it, and it never writes.
-        $period    = $this->timesheets->period($user, $scope->key, 'current');
-        $timesheet = $this->timesheets->peek($user, UserIdResolver::getId($user), $scope->key, $period);
+        try {
+            // The user's own current period in one of their scopes: peek() cannot refuse it, and it never writes.
+            $period    = $this->timesheets->period($user, $scope->key, 'current');
+            $timesheet = $this->timesheets->peek($user, UserIdResolver::getId($user), $scope->key, $period);
+        } catch (TimesheetException) {
+            // Since 2.8.0 (TT-1): today is before the first period of the scope.
+            return null;
+        }
 
-        return ['scopeKey' => $scope->key, 'periodKey' => $period->key, 'status' => $timesheet->getStatus()->value, 'lockedThrough' => self::lockedThrough($timesheet)];
+        return ['scopeKey' => $scope->key, 'periodKey' => $period->key, 'status' => $timesheet->getStatus()->value, 'lockedThrough' => self::lockedThrough($timesheet), 'periodKind' => $period->kind->value];
+    }
+
+    /**
+     * `GET me.features.balance`: the host balance source in the request's context (TT-4), else the bundle's balance in
+     * the user's scope.
+     */
+    private function hasBalance(UserInterface $user, ?TimesheetScope $scope, ?ClientApiPrincipal $principal): bool
+    {
+        if ($this->balanceSource instanceof ClientBalanceSourceInterface) {
+            $context = $principal instanceof ClientApiPrincipal ? $this->requestContext($principal) : null;
+
+            return $context !== null && $this->balanceSource->isAvailable(TimeTrackUserRefs::fromUser($user), $context);
+        }
+
+        return $scope instanceof TimesheetScope && $this->balance->isAvailable($user, $scope->key);
     }
 
     /**

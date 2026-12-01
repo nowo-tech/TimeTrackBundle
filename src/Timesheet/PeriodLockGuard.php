@@ -15,6 +15,8 @@ use Nowo\TimeTrackBundle\Event\TimeTrackEvents;
 use Nowo\TimeTrackBundle\Exception\PeriodLockedException;
 use Nowo\TimeTrackBundle\Exception\PeriodSubmittedException;
 use Nowo\TimeTrackBundle\Exception\PeriodWriteRefusedException;
+use Nowo\TimeTrackBundle\Port\Internal\TimesheetScopeProviderInterface;
+use Nowo\TimeTrackBundle\Port\Ports;
 use Nowo\TimeTrackBundle\Repository\FormerOwnerTimesheetRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\LockingGuardTimesheetRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\SharedLockGuardTimesheetRepositoryInterface;
@@ -23,6 +25,7 @@ use Nowo\TimeTrackBundle\Support\StorageTime;
 use Nowo\TimeTrackBundle\Support\UserIdResolver;
 use Symfony\Component\Security\Core\User\UserInterface;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
+use Throwable;
 
 use function gmdate;
 use function max;
@@ -36,6 +39,11 @@ use function min;
  * user (fail-safe). Hosts that write entries themselves MUST call {@see self::assertWritable()} too.
  *
  * With timesheets off (`timesheets.enabled: false`) the guard allows everything without a query.
+ *
+ * Since 2.8.0 (Beacon spec 273, TT-6) an entry with no owner and no person reference (an import of nobody) is
+ * read-only only where a timesheet can exist: with a null scope (fail closed), when the scope policy does not implement
+ * {@see TimesheetScopeActivityInterface}, or when it says the scope keeps timesheets (or fails). Up to 2.7 it was
+ * read-only in every scope while timesheets were on.
  */
 final readonly class PeriodLockGuard
 {
@@ -44,12 +52,15 @@ final readonly class PeriodLockGuard
      * @param bool $enabled `timesheets.enabled`
      * @param EventDispatcherInterface|null $eventDispatcher Dispatches {@see PeriodLockRefusedEvent}
      * @param BlockedEditRecorderInterface|null $blockedEditRecorder Writes an `edit_blocked` audit row per refusal (`timesheets.audit_blocked_edits`)
+     * @param TimesheetScopePolicyInterface|TimesheetScopeProviderInterface|null $scopeProvider Since 2.8.0 (TT-6): the scope policy, asked through its
+     *                                                                                          optional {@see TimesheetScopeActivityInterface} for ownerless entries
      */
     public function __construct(
         private TimesheetRepositoryInterface $timesheets,
         private bool $enabled = true,
         private ?EventDispatcherInterface $eventDispatcher = null,
         private ?BlockedEditRecorderInterface $blockedEditRecorder = null,
+        private TimesheetScopeProviderInterface|TimesheetScopePolicyInterface|null $scopeProvider = null,
     ) {
     }
 
@@ -219,7 +230,8 @@ final readonly class PeriodLockGuard
 
     /**
      * Since 1.15: the opposite of {@see self::isEntryWritable()} by ids, for bulk paths that only read ids. It does not
-     * check {@see self::isEnabled()}: callers ask only while the guard is on.
+     * check {@see self::isEnabled()}: callers ask only while the guard is on. Since 2.8.0 (TT-6) a row with no owner and no
+     * person reference is blocked only where a timesheet can exist ({@see self::isOwnerlessBlocked()}).
      */
     public function isRowBlocked(?string $userId, ?string $personRef, ?string $scopeKey, DateTimeInterface $startedAt): bool
     {
@@ -228,7 +240,7 @@ final readonly class PeriodLockGuard
         }
         $formerUserId = TimeEntry::formerUserIdOf($personRef);
         if ($formerUserId === null) {
-            return $personRef === null;
+            return $personRef === null && $this->isOwnerlessBlocked($scopeKey);
         }
         // The account may be gone, and its timesheets with no `user_id`: they are found by `owner_ref`. A store that cannot
         // do that fails closed.
@@ -297,6 +309,24 @@ final readonly class PeriodLockGuard
         }
 
         return $blocked;
+    }
+
+    /**
+     * Since 2.8.0 (TT-6): whether an entry with no owner and no person reference is read-only in the scope: always with a
+     * null scope (it could be in any) and without the scope policy's {@see TimesheetScopeActivityInterface}; else when
+     * the policy says the scope keeps timesheets, or fails (fail closed).
+     */
+    public function isOwnerlessBlocked(?string $scopeKey): bool
+    {
+        $activity = Ports::scopeActivity($this->scopeProvider);
+        if ($scopeKey === null || !$activity instanceof TimesheetScopeActivityInterface) {
+            return true;
+        }
+        try {
+            return $activity->hasTimesheets($scopeKey);
+        } catch (Throwable) {
+            return true;
+        }
     }
 
     /**

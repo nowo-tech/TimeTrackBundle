@@ -13,8 +13,10 @@ use Symfony\Contracts\EventDispatcher\Event;
  * Since 1.13: a timesheet transition was committed ({@see TimeTrackEvents::TIMESHEET_SUBMITTED}, `…_WITHDRAWN`,
  * `…_APPROVED`, `…_REJECTED`, `…_REOPENED`, `…_AUTO_LOCKED`). Ids only: the comment itself is never part of the event
  * (only whether there is one); hosts notify approvers and owners from it, inside the recipient's working hours.
+ * Since 2.8.0 a withdraw dispatches the subclass {@see TimesheetWithdrawnEvent}, which carries the owner's reason (the
+ * class is no longer final for it; extend it only in the bundle).
  */
-final class TimesheetTransitionEvent extends Event
+class TimesheetTransitionEvent extends Event
 {
     /**
      * @param array<string, mixed>|null $totals Snapshot (submit / approve), ids and numbers only

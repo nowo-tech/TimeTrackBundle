@@ -10,6 +10,7 @@ use InvalidArgumentException;
 use Nowo\TimeTrackBundle\Client\ClientApiAuditor;
 use Nowo\TimeTrackBundle\Client\ClientApiGuard;
 use Nowo\TimeTrackBundle\Client\ClientApiPrincipal;
+use Nowo\TimeTrackBundle\Client\ClientBalanceSourceInterface;
 use Nowo\TimeTrackBundle\Client\ClientIdempotencyStore;
 use Nowo\TimeTrackBundle\Client\ClientResponseFactory;
 use Nowo\TimeTrackBundle\Client\ClientWorkingTimeContext;
@@ -19,9 +20,11 @@ use Nowo\TimeTrackBundle\Entity\TimesheetEvent;
 use Nowo\TimeTrackBundle\Enum\AuditClient;
 use Nowo\TimeTrackBundle\Enum\ClientApiAuditAction;
 use Nowo\TimeTrackBundle\Enum\ClientScope;
+use Nowo\TimeTrackBundle\Enum\TimesheetPeriodKind;
 use Nowo\TimeTrackBundle\Enum\TimesheetStatus;
 use Nowo\TimeTrackBundle\Exception\TimesheetException;
 use Nowo\TimeTrackBundle\Port\Internal\WorkdayProviderInterface;
+use Nowo\TimeTrackBundle\Port\TimeTrackUserRefs;
 use Nowo\TimeTrackBundle\Routing\TimeTrackRouteLoader;
 use Nowo\TimeTrackBundle\Support\UserIdResolver;
 use Nowo\TimeTrackBundle\Timesheet\Period;
@@ -178,7 +181,8 @@ final readonly class TimeTrackWorkingTimeApiController
 
     /**
      * GET balance `?from&to&scope`: the hours balance (≤ 92 days, inside 2000–2099, ending at most 366 days after today;
-     * default: the current period), with `source` and `legalRecord`.
+     * default: the current period), with `source` and `legalRecord`. Since 2.8.0 (TT-4) with a host balance source
+     * (`client_api.balance_provider`) the host's report in the request's context ({@see self::hostBalance()}).
      */
     #[Route('/api/time-track/balance', name: 'nowo_time_track_api_balance', methods: ['GET', 'OPTIONS'])]
     public function balance(Request $request): Response
@@ -187,11 +191,17 @@ final readonly class TimeTrackWorkingTimeApiController
         if ($principal instanceof Response) {
             return $principal;
         }
+        $source = $this->context->balanceSource();
+        if ($source instanceof ClientBalanceSourceInterface) {
+            return $this->hostBalance($request, $principal, $source);
+        }
         $scope = $this->context->scope($principal->user, $request->query->getString('scope') ?: null);
         if (!$scope instanceof TimesheetScope || !$this->context->balance()->isEnabled()) {
             return $this->notFound($request);
         }
-        $current = Period::containing($this->context->timesheets()->periodKind(), $this->context->balance()->today($principal->user, $scope->key));
+        $today = $this->context->balance()->today($principal->user, $scope->key);
+        // Since 2.8.0 (TT-1): the period of the scope (before its first period: the current ISO week).
+        $current = $this->context->timesheets()->periodOn($principal->user, $scope->key, $today) ?? Period::containing(TimesheetPeriodKind::Week, $today);
         $from    = $request->query->getString('from') ?: $current->start;
         $to      = $request->query->getString('to') ?: $current->end;
         try {
@@ -205,6 +215,35 @@ final readonly class TimeTrackWorkingTimeApiController
         }
 
         return $report instanceof BalanceReport ? $this->responseFactory->json(['scope' => $this->scopeArray($scope)] + $report->toArray(), Response::HTTP_OK, $request) : $this->notFound($request);
+    }
+
+    /**
+     * Since 2.8.0 (TT-4): `GET balance` from the host's balance source, in the request's context (`?scope=` is ignored):
+     * `from` / `to` default to the current ISO week, must be `Y-m-d` dates inside 2000–2099, `from` ≤ `to`, at most 92
+     * days (400 `invalid_request`, also for a range the host refuses); no context, a source that has no balance for the
+     * user there and a null report answer 404. The body is the report with `scope: null` and `context`.
+     */
+    private function hostBalance(Request $request, ClientApiPrincipal $principal, ClientBalanceSourceInterface $source): Response
+    {
+        $context = $this->context->requestContext($principal);
+        $user    = TimeTrackUserRefs::fromUser($principal->user);
+        if ($context === null || !$source->isAvailable($user, $context)) {
+            return $this->notFound($request);
+        }
+        $week = Period::containing(TimesheetPeriodKind::Week, $this->context->timesheets()->today($principal->user, ''));
+        $from = $request->query->getString('from') ?: $week->start;
+        $to   = $request->query->getString('to') ?: $week->end;
+        try {
+            $days = Period::date($from)->diff(Period::date($to));
+            if ($days->invert === 1 || $days->days >= self::BALANCE_MAX_DAYS || !Period::inWindow($from) || !Period::inWindow($to)) {
+                throw new InvalidArgumentException('range');
+            }
+            $report = $source->report($user, $context, $from, $to);
+        } catch (InvalidArgumentException) {
+            return $this->responseFactory->error('invalid_request', 'from and to must be Y-m-d dates, from ≤ to, at most 92 days, in a range the host accepts.', Response::HTTP_BAD_REQUEST, $request);
+        }
+
+        return $report instanceof BalanceReport ? $this->responseFactory->json(['scope' => null, 'context' => $context] + $report->toArray(), Response::HTTP_OK, $request) : $this->notFound($request);
     }
 
     /**
@@ -236,7 +275,9 @@ final readonly class TimeTrackWorkingTimeApiController
     }
 
     /**
-     * POST timesheets/{periodKey}/withdraw `{scope?}`: withdraws a submitted period.
+     * POST timesheets/{periodKey}/withdraw `{scope?, reason?}`: withdraws a submitted period. Since 2.8.0 (TT-2) with the
+     * owner's reason (10–1000 characters; 422 `reason_required` when `timesheets.withdraw_reason: required` and none is
+     * given, or one out of range; a non-string reason is 400 `invalid_request`).
      */
     #[Route('/api/time-track/timesheets/{periodKey}/withdraw', name: 'nowo_time_track_api_timesheet_withdraw', methods: ['POST', 'OPTIONS'])]
     public function timesheetWithdraw(Request $request, string $periodKey): Response
@@ -250,13 +291,18 @@ final readonly class TimeTrackWorkingTimeApiController
         if ($principal instanceof Response) {
             return $principal;
         }
-        $scope  = $this->payload($request)['scope'] ?? null;
+        $payload = $this->payload($request);
+        $scope   = $payload['scope'] ?? null;
+        $reason  = $submit ? null : $payload['reason'] ?? null;
+        if ($reason !== null && !is_string($reason)) {
+            return $this->responseFactory->error('invalid_request', 'reason must be a string.', Response::HTTP_BAD_REQUEST, $request);
+        }
         $client = AuditClient::fromClientType($principal->token->getClientType());
 
-        return $this->run($request, $principal, is_string($scope) ? $scope : null, function (TimesheetScope $scope) use ($principal, $periodKey, $submit, $client, $request): Timesheet {
+        return $this->run($request, $principal, is_string($scope) ? $scope : null, function (TimesheetScope $scope) use ($principal, $periodKey, $submit, $client, $request, $reason): Timesheet {
             $service = $this->context->timesheets();
             $period  = $service->period($principal->user, $scope->key, $periodKey);
-            $sheet   = $submit ? $service->submit($principal->user, $scope->key, $period, $client) : $service->withdraw($principal->user, $scope->key, $period, $client);
+            $sheet   = $submit ? $service->submit($principal->user, $scope->key, $period, $client) : $service->withdraw($principal->user, $scope->key, $period, $client, $reason);
             $this->auditor->record($submit ? ClientApiAuditAction::TimesheetSubmitted : ClientApiAuditAction::TimesheetWithdrawn, $principal->user, $principal->token->getCredentialId(), $principal->token->getClientType(), $request->getClientIp(), null, $principal->token->getScopeFamily());
 
             return $sheet;
@@ -264,13 +310,14 @@ final readonly class TimeTrackWorkingTimeApiController
     }
 
     /**
-     * Runs a timesheet operation in the user's scope and answers the timesheet, or the error.
+     * Runs a timesheet operation in the user's scope and answers the timesheet, or the error. Since 2.8.0 (TT-3) the
+     * scope of the request's context when the host maps contexts to scopes ({@see ClientWorkingTimeContext::requestScope()}).
      *
      * @param callable(TimesheetScope): Timesheet $operation
      */
     private function run(Request $request, ClientApiPrincipal $principal, ?string $scopeKey, callable $operation): JsonResponse
     {
-        $scope = $this->context->scope($principal->user, $scopeKey);
+        $scope = $this->context->requestScope($principal, $scopeKey);
         if (!$scope instanceof TimesheetScope || !$this->context->timesheets()->isEnabled()) {
             return $this->notFound($request);
         }
@@ -330,6 +377,8 @@ final readonly class TimeTrackWorkingTimeApiController
                 'comment'    => $e->getComment(),
             ], $service->events($timesheet)),
             'allowedActions' => $actions,
+            // Since 2.8.0 (TT-2): whether a withdraw takes a reason (`timesheets.withdraw_reason`).
+            'withdrawReason' => $service->withdrawReason(),
         ];
     }
 

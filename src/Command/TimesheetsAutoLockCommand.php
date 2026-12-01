@@ -14,6 +14,7 @@ use Nowo\TimeTrackBundle\Repository\TimeEntryRepositoryInterface;
 use Nowo\TimeTrackBundle\Support\StorageTime;
 use Nowo\TimeTrackBundle\Support\UserIdResolver;
 use Nowo\TimeTrackBundle\Timesheet\Period;
+use Nowo\TimeTrackBundle\Timesheet\TimesheetScope;
 use Nowo\TimeTrackBundle\Timesheet\TimesheetService;
 use Nowo\TimeTrackBundle\Timesheet\TimesheetTimezoneResolver;
 use Psr\Clock\ClockInterface;
@@ -34,7 +35,9 @@ use function sprintf;
 /**
  * Since 1.13: locks every period that ended more than `timesheets.auto_lock_after_days` days ago (contract §5.7;
  * hosts schedule it daily). Rows are created only for users with at least one scoped entry in the period (never for
- * every user); a locked period is skipped. Each lock is audited (`auto_locked`, actor `system`).
+ * every user); a locked period is skipped. Each lock is audited (`auto_locked`, actor `system`). Since 2.8.0 each period
+ * has the kind in force in its scope ({@see TimesheetScope::$periods}); entries before a
+ * scope's first period lock nothing.
  */
 #[AsCommand(
     name: 'nowo:time-track:timesheets:auto-lock',
@@ -95,13 +98,15 @@ final class TimesheetsAutoLockCommand extends Command
                 // @igor-ignore - immutable local value of this run, not a shared service.
                 $cutoff  = $to->setTimezone(new DateTimeZone($timezone))->format('Y-m-d');
                 $ownerId = UserIdResolver::getId($owner);
+                // Since 2.8.0 (TT-1): the scope's own periods (resolved once per owner and scope), else timesheets.period.
+                $scope   = $this->timesheets->scope($owner, $scopeKey);
                 $periods = [];
                 foreach ($this->entries->findByUserAndPeriod($ownerId, $from, $to) as $entry) {
                     if ($entry->getScopeKey() !== $scopeKey) {
                         continue;
                     }
-                    $period = Period::containing($this->timesheets->periodKind(), StorageTime::localDate($entry->getStartedAt(), $timezone));
-                    if ($period->end < $cutoff) {
+                    $period = $this->timesheets->periodIn($scope, StorageTime::localDate($entry->getStartedAt(), $timezone));
+                    if ($period instanceof Period && $period->end < $cutoff) {
                         $periods[$period->key] = $period;
                     }
                 }

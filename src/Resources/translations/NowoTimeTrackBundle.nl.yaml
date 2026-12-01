@@ -105,6 +105,7 @@ timesheet:
   locked_through: "Vergrendeld tot en met %date%"
   decision_comment: "Opmerking van de beoordelaar:"
   comment: "Opmerking"
+  withdraw_reason: "Reden van intrekken"
   status:
     open: "Open"
     submitted: "Ingediend"
@@ -132,6 +133,7 @@ timesheet:
     stale: "De registraties zijn sinds het indienen gewijzigd. Herlaad en controleer opnieuw."
     conflict: "Iemand anders heeft tegelijk iets gewijzigd. Herlaad en probeer opnieuw."
     comment_required: "Schrijf een opmerking van 10 tot 1000 tekens."
+    withdraw_reason_required: "Geef een reden van 10 tot 1000 tekens voor het intrekken."
     invalid_request: "Het formulier is ongeldig of verlopen. Herlaad en probeer opnieuw."
     period_locked: "Deze periode is vergrendeld."
     period_submitted: "Deze periode is ingediend ter goedkeuring."

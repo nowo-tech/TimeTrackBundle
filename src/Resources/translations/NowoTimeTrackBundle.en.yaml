@@ -105,6 +105,7 @@ timesheet:
   locked_through: "Locked through %date%"
   decision_comment: "Reviewer comment:"
   comment: "Comment"
+  withdraw_reason: "Reason for withdrawing"
   status:
     open: "Open"
     submitted: "Submitted"
@@ -132,6 +133,7 @@ timesheet:
     stale: "The entries changed since the submit. Reload and check again."
     conflict: "Someone else changed this at the same time. Reload and try again."
     comment_required: "Write a comment of 10 to 1000 characters."
+    withdraw_reason_required: "Write a reason of 10 to 1000 characters for the withdrawal."
     invalid_request: "The form is invalid or expired. Reload and try again."
     period_locked: "This period is locked."
     period_submitted: "This period is submitted for approval."

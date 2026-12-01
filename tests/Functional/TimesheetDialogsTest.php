@@ -270,7 +270,7 @@ final class TimesheetDialogsTest extends FunctionalTestCase
         $week      = $sheets->period($this->user, 'org-a', 'previous');
         $submitted = $sheets->submit($this->user, 'org-a', $week);
         self::assertSame($submitted->getId(), $sheets->decisionTarget($this->approver, $submitted->getId(), 'approve')->getId());
-        foreach ([[$this->approver, 'reopen', 'invalid_transition'], [$this->user, 'reopen', 'not_found'], [$this->user, 'approve', 'not_found'], [$this->approver, 'withdraw', 'invalid_request']] as [$actor, $action, $code]) {
+        foreach ([[$this->approver, 'reopen', 'invalid_transition'], [$this->user, 'reopen', 'not_found'], [$this->user, 'approve', 'not_found'], [$this->approver, 'withdraw', 'not_found'], [$this->user, 'submit', 'invalid_request']] as [$actor, $action, $code]) {
             try {
                 $sheets->decisionTarget($actor, $submitted->getId(), $action);
                 self::fail($action . ' ' . $code);
@@ -278,8 +278,16 @@ final class TimesheetDialogsTest extends FunctionalTestCase
                 self::assertSame($code, $e->errorCode());
             }
         }
+        // Since 2.8.0 (TT-2): the owner's withdraw dialog targets their own submitted timesheet.
+        self::assertSame($submitted->getId(), $sheets->decisionTarget($this->user, $submitted->getId(), 'withdraw')->getId());
         $approved = $sheets->approve($this->approver, $submitted->getId());
         self::assertSame($approved->getId(), $sheets->decisionTarget($this->approver, $approved->getId(), 'reopen')->getId());
+        try {
+            $sheets->decisionTarget($this->user, $approved->getId(), 'withdraw');
+            self::fail('withdraw of an approved timesheet');
+        } catch (TimesheetException $e) {
+            self::assertSame('invalid_transition', $e->errorCode());
+        }
 
         // A movement dated in the approved (locked) week: 409, the dialog stays open.
         $date   = $week->start;
