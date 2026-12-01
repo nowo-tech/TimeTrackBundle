@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+- [[2.7.1] - 2026-12-01](#271---2026-12-01)
   - [Fixed (Unreleased)](#fixed-unreleased)
 - [[2.7.0] - 2026-12-01](#270---2026-12-01)
   - [Added (2.7.0)](#added-270)
@@ -66,7 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Added](#added-1)
   - [Tests](#tests-1)
 - [[1.39.0] - 2026-11-23](#1390---2026-11-23)
-  - [Fixed (Unreleased)](#fixed-unreleased)
+  - [Fixed (Unreleased)](#fixed-unreleased-1)
   - [Added (Unreleased)](#added-unreleased)
   - [Deprecated (Unreleased)](#deprecated-unreleased)
 - [[1.38.0] - 2026-11-23](#1380---2026-11-23)
@@ -87,7 +88,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Changed](#changed-3)
 - [[1.34.0] - 2026-11-20](#1340---2026-11-20)
   - [Added (Unreleased)](#added-unreleased-1)
-  - [Fixed (Unreleased)](#fixed-unreleased-1)
+  - [Fixed (Unreleased)](#fixed-unreleased-2)
 - [[1.33.0] - 2026-11-20](#1330---2026-11-20)
   - [Added (1.33.0)](#added-1330)
   - [Changed (1.33.0)](#changed-1330)
@@ -297,6 +298,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Documentation](#documentation-12)
 
 ## [Unreleased]
+
+## [2.7.1] - 2026-12-01
 
 ### Fixed (Unreleased)
 
@@ -3154,7 +3157,8 @@ Allows nowo-tech/ui-kit-bundle 2.x (^1.4 || ^2.2) so hosts can move to UiKit 2.2
 
 - Installation, configuration, usage, TaskBoard integration, browser extension, desktop agent, security, and spec-driven development guides.
 
-[Unreleased]: https://github.com/nowo-tech/TimeTrackBundle/compare/v2.7.0...HEAD
+[Unreleased]: https://github.com/nowo-tech/TimeTrackBundle/compare/v2.7.1...HEAD
+[2.7.1]: https://github.com/nowo-tech/TimeTrackBundle/compare/v2.7.0...v2.7.1
 [2.7.0]: https://github.com/nowo-tech/TimeTrackBundle/compare/v2.6.0...v2.7.0
 [2.6.0]: https://github.com/nowo-tech/TimeTrackBundle/compare/v2.5.1...v2.6.0
 [2.5.1]: https://github.com/nowo-tech/TimeTrackBundle/compare/v2.5.0...v2.5.1
