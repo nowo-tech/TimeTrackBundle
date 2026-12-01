@@ -102,7 +102,10 @@ final readonly class DoctrineOrmDeviceAuthorizationRepository implements DeviceA
         return $this->pending(['id' => $id]);
     }
 
-    /** Conditional DQL update approved → consumed; true when this call won. */
+    /**
+     * Conditional DQL update approved → consumed; true when this call won. Since 2.7.1 (audit ZGC-L1) only while the
+     * request has not expired: an expired approved request is left to the expiry, which revokes its credential.
+     */
     public function markConsumed(DeviceAuthorization $authorization): bool
     {
         $updated = TimeTrackSavepoint::execute($this->entityManager->createQueryBuilder()
@@ -110,9 +113,11 @@ final readonly class DoctrineOrmDeviceAuthorizationRepository implements DeviceA
             ->set('d.status', ':consumed')
             ->where('d.id = :id')
             ->andWhere('d.status = :approved')
+            ->andWhere('d.expiresAt > :now')
             ->setParameter('consumed', DeviceAuthorizationStatus::Consumed->value)
             ->setParameter('approved', DeviceAuthorizationStatus::Approved->value)
             ->setParameter('id', $authorization->getId())
+            ->setParameter('now', $this->clock->now())
             ->getQuery(), $this->entityManager);
 
         return $updated === 1;
@@ -141,13 +146,46 @@ final readonly class DoctrineOrmDeviceAuthorizationRepository implements DeviceA
         return $expired;
     }
 
-    /** Deletes the expired requests in one DQL statement. */
+    /**
+     * Since 2.7.1 (audit ZGC-I2): the ids of the expired approved requests, oldest first, at most `$limit`. Scalars
+     * only, so a purge never holds hundreds of managed requests; each one is then locked and read again
+     * ({@see self::lockById()}).
+     *
+     * @return list<string>
+     */
+    public function findExpiredApprovedIds(int $limit = 500): array
+    {
+        /** @var list<string> $ids */
+        $ids = $this->entityManager->createQueryBuilder()
+            ->select('d.id')
+            ->from(DeviceAuthorization::class, 'd')
+            ->where('d.expiresAt <= :now')
+            ->andWhere('d.status = :approved')
+            ->setParameter('now', $this->clock->now())
+            ->setParameter('approved', DeviceAuthorizationStatus::Approved->value)
+            ->orderBy('d.expiresAt', 'ASC')
+            ->addOrderBy('d.id', 'ASC')
+            ->setMaxResults(max(1, $limit))
+            ->getQuery()
+            ->getSingleColumnResult();
+
+        return $ids;
+    }
+
+    /**
+     * Deletes the expired requests in one DQL statement. Since 2.7.1 (audits ZGC-L1, ZGC-L2) approved requests are kept:
+     * the credentials minted for them must be revoked first, one by one under the row lock
+     * (`DeviceAuthorizationService::purgeExpired()` does both). A request approved while this statement waited for its
+     * lock is re-checked by the database and kept as well.
+     */
     public function purgeExpired(): int
     {
         return TimeTrackSavepoint::execute($this->entityManager->createQueryBuilder()
             ->delete(DeviceAuthorization::class, 'd')
             ->where('d.expiresAt <= :now')
+            ->andWhere('d.status <> :approved')
             ->setParameter('now', $this->clock->now())
+            ->setParameter('approved', DeviceAuthorizationStatus::Approved->value)
             ->getQuery(), $this->entityManager);
     }
 

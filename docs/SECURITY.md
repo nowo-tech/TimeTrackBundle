@@ -121,17 +121,19 @@ Operations: purge expired tokens and device requests with `php bin/console nowo:
   with a link token it drops the families its owner may not use. At approval each offered family is approved only when
   ticked by the person, still registered and granted by `ClientCapabilitiesResolver::canGrant` for **the approving
   person**, re-checked under the request's row lock; a host page that calls `approve()` without `$families` approves
-  only the request's own family, so it can never grant a family the person was not shown. A forged checkbox value fails
-  the form (403). At each family's exchange the account, the registration and the capability are checked again
-  (refusal: `access_denied` for that family, its credential revoked best effort, audited `device_denied`). Each family
-  gets its own host credential, revocable on its own, and its token is handed out once (no replay). The approval page,
-  CSRF, framing headers, user-code lookup limit and per-IP limits are those of the single-family flow; a host's
-  re-authentication (2FA) in front of its approval page applies unchanged. A family that may no longer be approved when
-  the form is posted (the list changed, or a forged value) shows the request again; nothing is decided. Every refusal
-  and denial is audited once per offered family. Host credentials minted for a family (or a single request) whose
-  token was never fetched are revoked, best effort, when the request expires (`device/token` on the expired code, the
-  capacity purge of `device/code`, `nowo:time-track:client-tokens:purge`; audited `device_denied`, reason
-  `device_code_expired`).
+  only the request's own family, so it can never grant a family the person was not shown. At each family's exchange
+  the account, the registration and the capability are checked again (refusal: `access_denied` for that family, its
+  credential revoked best effort, audited `device_denied`). Each family gets its own host credential, revocable on its
+  own, and its token is handed out once (no replay). The approval page, CSRF, framing headers, user-code lookup limit
+  and per-IP limits are those of the single-family flow; a host's re-authentication (2FA) in front of its approval page
+  applies unchanged. A family that may no longer be approved when the form is posted (the list changed, or a forged
+  value) shows the request again; nothing is decided. Every refusal and denial is audited once per offered family. Host
+  credentials minted for a family (or a single request) whose token was never fetched are revoked, best effort, when
+  the request expires (`device/token` on the expired code, the capacity purge of `device/code`,
+  `nowo:time-track:client-tokens:purge`; audited `device_denied`, reason `device_code_expired`). Since 2.7.1 (audits
+  ZGC-L1, ZGC-L2) each expired request is locked and read again before its credentials are revoked (after the commit),
+  every expired approval is revoked (in batches, not the first 500 only), no token is handed out after the expiry, and
+  a token fetched just before is never revoked.
 
 ## Client capabilities (2.4)
 

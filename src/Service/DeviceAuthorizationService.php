@@ -47,6 +47,7 @@ use Throwable;
 use function array_filter;
 use function array_values;
 use function base64_encode;
+use function count;
 use function hash;
 use function in_array;
 use function max;
@@ -90,6 +91,9 @@ final readonly class DeviceAuthorizationService
 
     /** Since 2.7.0 (audit ZFZ-L4): audit reason of a credential revoked because its token was never fetched. */
     public const EXPIRED_UNCLAIMED = 'device_code_expired';
+
+    /** Since 2.7.1 (audit ZGC-L2): expired approved requests revoked and removed per batch of {@see self::purgeExpired()}. */
+    public const PURGE_BATCH_SIZE = 500;
 
     /** Retry-After (seconds) when the global cap of unexpired requests is reached. */
     public const CAPACITY_RETRY_AFTER = 60;
@@ -470,10 +474,9 @@ final readonly class DeviceAuthorizationService
         }
 
         if ($authorization->isExpired($now)) {
-            // @igor-ignore - Request-scoped value or I/O delegate (response, clock value, repository call); no worker state.
-            $this->repository->remove($authorization);
-            // Since 2.7.0 (audit ZFZ-L4): credentials minted for tokens never fetched are revoked, best effort.
-            $this->revokeUnclaimed($authorization, $clientIp);
+            // Since 2.7.0 (audit ZFZ-L4): credentials minted for tokens never fetched are revoked, best effort. Since
+            // 2.7.1 (audit ZGC-L1) from the request as read again under its row lock, after the removal commits.
+            $this->expire($authorization, $clientIp);
 
             return DevicePollResult::error(DevicePollResult::EXPIRED);
         }
@@ -499,16 +502,34 @@ final readonly class DeviceAuthorizationService
      * credentials minted for an approved request (or family) whose token was never fetched are revoked, best effort
      * ({@see OrphanedCredentialRevokerInterface}; audited `device_denied` with reason `device_code_expired`). Needs a store
      * implementing {@see ExpiredDeviceAuthorizationRepositoryInterface} (the bundle's); otherwise it only purges.
+     *
+     * Since 2.7.1 (audits ZGC-L1, ZGC-L2, ZGC-I2) each expired approved request is locked and read again (the bundle's
+     * Doctrine store), removed, committed, and only then are its unfetched credentials revoked: a token fetched or an
+     * approval committed meanwhile is seen, never revoked twice nor left unrevoked. The approved requests go in batches
+     * of `$batchSize` until none is left (up to 2.7.0 only the first 500 were revoked and every expired row was deleted);
+     * the bundle's store reads ids only and its final `DELETE` keeps approved rows.
+     *
+     * @param int $batchSize Since 2.7.1: approved requests read per batch (at least 1)
      */
-    public function purgeExpired(): int
+    public function purgeExpired(int $batchSize = self::PURGE_BATCH_SIZE): int
     {
-        if ($this->repository instanceof ExpiredDeviceAuthorizationRepositoryInterface) {
-            foreach ($this->repository->findExpiredApproved() as $expired) {
-                $this->revokeUnclaimed($expired, null);
-            }
+        $batchSize  = max(1, $batchSize);
+        $repository = $this->repository;
+        $removed    = 0;
+        if ($repository instanceof ExpiredDeviceAuthorizationRepositoryInterface) {
+            do {
+                $batch = $repository instanceof DoctrineOrmDeviceAuthorizationRepository ? $repository->findExpiredApprovedIds($batchSize) : $repository->findExpiredApproved($batchSize);
+                $done  = 0;
+                foreach ($batch as $expired) {
+                    $done += $this->expire($expired, null) ? 1 : 0;
+                }
+                $removed += $done;
+                // A full batch is followed by the next one; a batch that removed nothing ends it (no endless loop on a
+                // store that does not delete).
+            } while (count($batch) >= $batchSize && $done > 0);
         }
 
-        return $this->repository->purgeExpired();
+        return $removed + $repository->purgeExpired();
     }
 
     /**
@@ -545,10 +566,58 @@ final readonly class DeviceAuthorizationService
         return hash('sha256', $code);
     }
 
-    private function revokeUnclaimed(DeviceAuthorization $authorization, ?string $clientIp): void
+    /**
+     * Since 2.7.1 (audit ZGC-L1): removes an expired request as read again under its row lock (the bundle's Doctrine
+     * store; as given otherwise), then, after the commit, revokes the credentials minted for the tokens it never handed
+     * out. Whoever locks the row first wins: an exchange that issued a family before shows it `issued` (not revoked); an
+     * exchange after finds the row gone (`expired_token`). False when the request is gone or not expired.
+     *
+     * @param DeviceAuthorization|string $request The request, or its id (the bundle's store)
+     */
+    private function expire(DeviceAuthorization|string $request, ?string $clientIp): bool
     {
-        foreach ($authorization->getUnclaimedCredentials() as $family => $credentialId) {
-            $this->revokeRefused($authorization->getUser(), $credentialId, $authorization->getClientType(), $family, $clientIp, self::EXPIRED_UNCLAIMED);
+        $repository = $this->repository;
+        // @igor-ignore - the closure runs once inside this call, it is not stored.
+        $unit = function () use ($repository, $request): ?array {
+            $current = $repository instanceof DoctrineOrmDeviceAuthorizationRepository ? $repository->lockById($request instanceof DeviceAuthorization ? $request->getId() : $request) : $request;
+
+            return $current instanceof DeviceAuthorization && $current->isExpired($this->clock->now()) ? $this->takeExpired($repository, $current) : null;
+        };
+        /** @var array{user: object|null, clientType: ClientType, credentials: array<string, string>}|null $taken */
+        $taken = $repository instanceof DoctrineOrmDeviceAuthorizationRepository ? $repository->runner()->run($unit) : $unit();
+        if ($taken === null) {
+            return false;
+        }
+        $this->revokeTaken($taken, $clientIp);
+
+        return true;
+    }
+
+    /**
+     * Since 2.7.1 (audit ZGC-L1): inside the request's lock, what to revoke once the unit commits (the unfetched
+     * credentials, from the row as read under the lock), and the request removed.
+     *
+     * @return array{user: object|null, clientType: ClientType, credentials: array<string, string>}
+     */
+    private function takeExpired(DeviceAuthorizationRepositoryInterface $repository, DeviceAuthorization $current): array
+    {
+        $taken = ['user' => $current->getUser(), 'clientType' => $current->getClientType(), 'credentials' => $current->getUnclaimedCredentials()];
+        // @igor-ignore - Request-scoped value or I/O delegate (response, clock value, repository call); no worker state.
+        $repository->remove($current);
+
+        return $taken;
+    }
+
+    /**
+     * Since 2.7.1: revokes, after the commit, what {@see self::takeExpired()} took (audited `device_denied` with reason
+     * `device_code_expired`, best effort).
+     *
+     * @param array{user: object|null, clientType: ClientType, credentials: array<string, string>} $taken
+     */
+    private function revokeTaken(array $taken, ?string $clientIp): void
+    {
+        foreach ($taken['credentials'] as $family => $credentialId) {
+            $this->revokeRefused($taken['user'], $credentialId, $taken['clientType'], $family, $clientIp, self::EXPIRED_UNCLAIMED);
         }
     }
 
@@ -597,6 +666,7 @@ final readonly class DeviceAuthorizationService
     /**
      * Since 2.7.0: the token exchange of one family of a multi-family request. The family's state is read and moved
      * under the request's row lock (the bundle's Doctrine store), so two parallel polls of one family mint one token.
+     * Since 2.7.1 (audit ZGC-L1) the expiry is checked again under that lock too.
      */
     private function pollFamily(DeviceAuthorization $authorization, string $family, ?string $clientIp): DevicePollResult
     {
@@ -611,26 +681,34 @@ final readonly class DeviceAuthorizationService
         // @igor-ignore - the closure runs once inside this call, it is not stored.
         $unit = function () use ($repository, $authorization, $family): array {
             $current = $repository instanceof DoctrineOrmDeviceAuthorizationRepository ? $repository->lockById($authorization->getId()) : $authorization;
+            if ($current instanceof DeviceAuthorization && $current->isExpired($this->clock->now())) {
+                // Since 2.7.1 (audit ZGC-L1): expired since the unlocked read: no token; the unfetched credentials are
+                // revoked after the commit, as at the expiry.
+                return [null, DevicePollResult::EXPIRED, $this->takeExpired($repository, $current)];
+            }
             // Gone meanwhile (expired and purged, or every family answered), or this family's token already fetched.
             $state = $current instanceof DeviceAuthorization ? $current->getFamilyState($family) : DeviceAuthorization::FAMILY_ISSUED;
             if (!$current instanceof DeviceAuthorization || $state === DeviceAuthorization::FAMILY_ISSUED) {
-                return [null, DevicePollResult::EXPIRED];
+                return [null, DevicePollResult::EXPIRED, null];
             }
             if ($state !== DeviceAuthorization::FAMILY_APPROVED) {
                 if ($state === DeviceAuthorization::FAMILY_DENIED) {
                     $this->answerFamily($repository, $current, $family, DeviceAuthorization::FAMILY_CLOSED);
                 }
 
-                return [null, DevicePollResult::DENIED];
+                return [null, DevicePollResult::DENIED, null];
             }
             $refusal = $this->familyRefusal($current, $family);
             $this->answerFamily($repository, $current, $family, $refusal === null ? DeviceAuthorization::FAMILY_ISSUED : DeviceAuthorization::FAMILY_CLOSED);
 
-            return [$current, $refusal];
+            return [$current, $refusal, null];
         };
-        /** @var array{0: DeviceAuthorization|null, 1: string|null} $outcome */
-        $outcome         = $repository instanceof DoctrineOrmDeviceAuthorizationRepository ? $repository->runner()->run($unit) : $unit();
-        [$current, $why] = $outcome;
+        /** @var array{0: DeviceAuthorization|null, 1: string|null, 2: array{user: object|null, clientType: ClientType, credentials: array<string, string>}|null} $outcome */
+        $outcome                 = $repository instanceof DoctrineOrmDeviceAuthorizationRepository ? $repository->runner()->run($unit) : $unit();
+        [$current, $why, $taken] = $outcome;
+        if ($taken !== null) {
+            $this->revokeTaken($taken, $clientIp);
+        }
         if (!$current instanceof DeviceAuthorization) {
             return DevicePollResult::error((string) $why);
         }

@@ -37,12 +37,16 @@ interface DeviceAuthorizationRepositoryInterface
     public function findPendingById(string $id): ?DeviceAuthorization;
 
     /**
-     * Atomically moves an approved request to consumed; false when another exchange won (single use).
+     * Atomically moves an approved request to consumed; false when another exchange won (single use). Since 2.7.1 (audit
+     * ZGC-L1) a store should also answer false once the request expired (the bundle's store does): the expiry then
+     * revokes the credential minted at approval.
      */
     public function markConsumed(DeviceAuthorization $authorization): bool;
 
     /**
-     * Deletes the expired requests and returns how many were deleted.
+     * Deletes the expired requests and returns how many were deleted. Since 2.7.1 (audits ZGC-L1, ZGC-L2) the bundle's
+     * store keeps the approved ones: `DeviceAuthorizationService::purgeExpired()` revokes and removes those first, then
+     * calls this.
      */
     public function purgeExpired(): int;
 
