@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+- [[2.7.0] - 2026-12-01](#270---2026-12-01)
   - [Added (2.7.0)](#added-270)
   - [Changed (2.7.0)](#changed-270)
   - [Security (2.7.0)](#security-270)
@@ -296,6 +297,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-01
+
 ### Added (2.7.0)
 
 - **Sliding client-session expiry, opt-in** (Beacon Desktop request; off by default after audit ZFZ). New
@@ -334,7 +337,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A multi-family approval is deny by default: only the ticked families are minted; a host page calling `approve()`
   without `$families` approves the request's own family only. Every family is re-checked under the request's lock at
   approval and again at its exchange (still registered, still grantable, account active).
-
 
 ## [2.6.0] - 2026-11-29
 
@@ -3122,7 +3124,8 @@ Allows nowo-tech/ui-kit-bundle 2.x (^1.4 || ^2.2) so hosts can move to UiKit 2.2
 
 - Installation, configuration, usage, TaskBoard integration, browser extension, desktop agent, security, and spec-driven development guides.
 
-[Unreleased]: https://github.com/nowo-tech/TimeTrackBundle/compare/v2.6.0...HEAD
+[Unreleased]: https://github.com/nowo-tech/TimeTrackBundle/compare/v2.7.0...HEAD
+[2.7.0]: https://github.com/nowo-tech/TimeTrackBundle/compare/v2.6.0...v2.7.0
 [2.6.0]: https://github.com/nowo-tech/TimeTrackBundle/compare/v2.5.1...v2.6.0
 [2.5.1]: https://github.com/nowo-tech/TimeTrackBundle/compare/v2.5.0...v2.5.1
 [2.5.0]: https://github.com/nowo-tech/TimeTrackBundle/compare/v2.4.1...v2.5.0
