@@ -1,0 +1,9 @@
+{#
+  Device verification, step 2 of a request offering several scope families (since 2.7.0, Q-BD-6 option B): UiKit form
+  scaffold. Variable: page (View\FormPage from TimeTrackPages::deviceFamiliesPage(): header page.device +
+  device.confirm_intro_families with Deny in the header (POST, CSRF; data-testid time-track-device-deny), form
+  DeviceDecisionType with one `families` checkbox per family the user may approve (all ticked), submit device.approve
+  (primary first); data-testid time-track-device-families).
+  Data blocks: none (the scaffold prints the form).
+#}
+{% extends '@NowoUiKit/page/form.html.twig' %}

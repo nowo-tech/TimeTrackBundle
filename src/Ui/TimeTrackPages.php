@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use LogicException;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamily;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyRegistry;
+use Nowo\TimeTrackBundle\Client\DeviceScopeRequest;
 use Nowo\TimeTrackBundle\Dto\TaskReference;
 use Nowo\TimeTrackBundle\Dto\TimeEntryPage;
 use Nowo\TimeTrackBundle\Entity\ActiveTimer;
@@ -242,6 +243,55 @@ final readonly class TimeTrackPages
             layout: $this->layout(),
             attributes: ['data-testid' => 'time-track-device-confirm'],
         );
+    }
+
+    /**
+     * Since 2.7.0 (Q-BD-6 option B): device verification step 2 of a request offering several families: one checkbox per
+     * family the user may approve inside the Approve form (all ticked; primary action first), Deny in the header (POST,
+     * CSRF bound to action and request id, like {@see self::deviceConfirmPage()}).
+     *
+     * @param FormView $approveForm CSRF form of Approve with the `families` checkboxes
+     * @param FormView $denyForm CSRF form of Deny
+     */
+    public function deviceFamiliesPage(DeviceAuthorization $authorization, FormView $approveForm, FormView $denyForm): FormPage
+    {
+        return new FormPage(
+            new PageHeader(self::label('page.device'), self::label('device.confirm_intro_families', [
+                '%client%'  => $authorization->getClientName(),
+                '%network%' => $authorization->getIpPrefix() ?? '—',
+                '%expires%' => $authorization->getExpiresAt()->format('Y-m-d H:i'),
+            ])),
+            $approveForm,
+            self::label('device.approve'),
+            secondaryActions: [new Action(kind: 'custom', label: self::label('device.deny'), method: 'POST', variant: 'secondary', attributes: ['data-testid' => 'time-track-device-deny'], form: $denyForm)],
+            bundle: self::BUNDLE,
+            layout: $this->layout(),
+            attributes: ['data-testid' => 'time-track-device-families'],
+        );
+    }
+
+    /**
+     * Since 2.7.0: the checkbox labels of the families (label => family key): the family's label and its scopes.
+     *
+     * @param list<DeviceScopeRequest> $families
+     * @param string|null $timeLabel Label of the bundle's own family (null = {@see DeviceScopeFamilyRegistry::TIME_LABEL})
+     *
+     * @return array<string, string>
+     */
+    public function familyChoices(array $families, ?string $timeLabel = null): array
+    {
+        $choices = [];
+        foreach ($families as $request) {
+            $family = $request->family === DeviceScopeFamily::TIME ? null : $this->families?->get($request->family);
+            $labels = [];
+            foreach ($request->scopes as $scope) {
+                $labels[] = $family instanceof DeviceScopeFamily ? $family->labelOf($scope) : $scope;
+            }
+            $name                                                 = $request->family === DeviceScopeFamily::TIME ? ($timeLabel ?? DeviceScopeFamilyRegistry::TIME_LABEL) : ($family->label ?? $request->family);
+            $choices[$name . ' (' . implode(', ', $labels) . ')'] = $request->family;
+        }
+
+        return $choices;
     }
 
     /**

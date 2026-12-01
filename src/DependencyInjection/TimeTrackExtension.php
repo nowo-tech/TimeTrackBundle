@@ -1541,7 +1541,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
         $api = $config['client_api'];
         /** @var array{provider: string|null, extension: array<string, string|null>, desktop: array<string, string|null>, min_supported_version: array{provider: string|null, extension: string|null, desktop: string|null, web: string|null}} $distribution */
         $distribution = $config['client_distribution'];
-        /** @var array{cors_allowed_origins: list<string>} $clients */
+        /** @var array{cors_allowed_origins: list<string>, session_idle_ttl: int, session_absolute_ttl: int} $clients */
         $clients = $config['clients'];
         /** @var array{allow_unauthenticated: bool} $security */
         $security = $config['security'];
@@ -1594,7 +1594,11 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
                 '$idleCheckThresholdMinutes'     => $api['idle_check']['threshold_minutes'],
                 '$idleCheckAnswerTimeoutMinutes' => $api['idle_check']['answer_timeout_minutes'],
                 '$idleCheckUserCanDisable'       => $api['idle_check']['user_can_disable'],
+                '$sessionIdleTtlSeconds'         => $clients['session_idle_ttl'],
+                '$sessionAbsoluteTtlSeconds'     => $clients['session_absolute_ttl'],
             ]));
+        // Since 2.7.0: the sliding client-token expiry reads its windows through the settings port on every touch.
+        $container->getDefinition(ClientAuthService::class)->setArgument('$settingsProvider', new Reference(ClientApiSettingsProviderInterface::class));
         $container->setDefinition(ConfigClientDistributionProvider::class, (new Definition(ConfigClientDistributionProvider::class))
             ->setArguments(['$extension' => $distribution['extension'], '$desktop' => $distribution['desktop']]));
         $minVersion = $distribution['min_supported_version'];

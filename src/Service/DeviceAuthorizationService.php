@@ -43,13 +43,17 @@ use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\Security\Core\User\UserInterface;
 use Throwable;
 
+use function array_filter;
+use function array_values;
 use function base64_encode;
 use function hash;
+use function in_array;
 use function max;
 use function mb_substr;
 use function preg_replace;
 use function random_bytes;
 use function random_int;
+use function reset;
 use function rtrim;
 use function strlen;
 use function strtoupper;
@@ -148,6 +152,22 @@ final readonly class DeviceAuthorizationService
      */
     public function startFamily(ClientType $clientType, string $clientName, DeviceScopeRequest $scopes, ?string $clientIp = null, ?string $deviceKey = null, ?string $linkOwnerId = null): DeviceCodeGrant
     {
+        return $this->startFamilies($clientType, $clientName, [$scopes], $clientIp, $deviceKey, $linkOwnerId);
+    }
+
+    /**
+     * Since 2.7.0 (Beacon Desktop Q-BD-6 option B): creates one pending request offering several scope families; one
+     * approval mints one token per ticked family, each fetched once with `device/token {deviceCode, scopeFamily}`. The
+     * first family is the request's own (`scopeFamily`, the default of `device/token`). Same caps as one family.
+     *
+     * @param non-empty-list<DeviceScopeRequest> $families Families and scopes, parsed by {@see DeviceScopeFamilyRegistry::resolveMany()} (no family twice)
+     * @param string|null $deviceKey Device key of a token the device proved it holds (null = a new device key)
+     * @param string|null $linkOwnerId User id of that token: only this user may approve the request (audit ZBV-M1)
+     *
+     * @throws DeviceFlowCapacityExceededException When a cap is reached
+     */
+    public function startFamilies(ClientType $clientType, string $clientName, array $families, ?string $clientIp = null, ?string $deviceKey = null, ?string $linkOwnerId = null): DeviceCodeGrant
+    {
         $ttl      = max(60, $this->codeTtlSeconds);
         $ipPrefix = IpPrefix::of($clientIp);
         $this->checkCapacity($ipPrefix, $ttl);
@@ -155,23 +175,50 @@ final readonly class DeviceAuthorizationService
         $deviceCode = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
         $userCode   = $this->newUserCode();
         $now        = $this->clock->now();
+        $primary    = $families[0];
 
-        $this->repository->save(new DeviceAuthorization(
+        $authorization = new DeviceAuthorization(
             self::hash($deviceCode),
             self::hash($userCode),
             $clientType,
             $this->cleanClientName($clientName, $clientType),
-            $scopes->scopes,
+            $primary->scopes,
             // @igor-ignore - Request-scoped value or I/O delegate (response, clock value, repository call); no worker state.
             $now->add(new DateInterval('PT' . $ttl . 'S')),
             $now,
             $ipPrefix,
-            $scopes->family,
+            $primary->family,
             $deviceKey ?? Uuid::generate()->toString(),
             $deviceKey !== null ? $linkOwnerId : null,
-        ));
+        );
+        $authorization->offerFamilies($families);
+        $this->repository->save($authorization);
 
         return new DeviceCodeGrant($deviceCode, self::formatUserCode($userCode), $ttl, max(1, $this->intervalSeconds));
+    }
+
+    /**
+     * Since 2.7.0: the families the user may be granted ({@see ClientCapabilitiesProviderInterface}, asked with
+     * {@see ClientCapabilitiesProviderInterface::ANY_CONTEXT}; all of them without a provider), in the order given.
+     *
+     * @param list<DeviceScopeRequest> $families
+     *
+     * @return list<DeviceScopeRequest>
+     */
+    public function grantableFamilies(array $families, object $user): array
+    {
+        return array_values(array_filter($families, fn (DeviceScopeRequest $family): bool => $this->canGrant($user, $family->family)));
+    }
+
+    /**
+     * Since 2.7.0: the offered families of a request the user may approve now: still registered with every scope, and
+     * grantable to the user. An approval page shows one checkbox per family returned (empty: nothing to approve).
+     *
+     * @return list<DeviceScopeRequest>
+     */
+    public function approvableFamilies(DeviceAuthorization $authorization, object $user): array
+    {
+        return array_values(array_filter($authorization->getOfferedFamilies(), fn (DeviceScopeRequest $family): bool => $this->isRequestAvailable($family) && $this->canGrant($user, $family->family)));
     }
 
     /**
@@ -210,86 +257,127 @@ final readonly class DeviceAuthorizationService
      * and issues nothing. Up to 1.26 each approval issued a credential, and the later one overwrote the earlier one's
      * id, so a credential stayed issued with no device ever receiving it.
      *
-     * @throws DeviceAuthorizationNotPendingException When the request was decided, exchanged or expired meanwhile (nothing issued)
-     * @throws DeviceAuthorizationRefusedException Since 2.2.0: the device linked another user's token, or the family is no longer registered (request denied, nothing issued)
+     * Since 2.7.0 (Q-BD-6 option B) a request may offer several families: `$families` names the ticked ones (deny by
+     * default: null = the request's own family only, so a host page that does not show the other families never grants
+     * them). Each ticked family that is still registered and grantable gets its own host credential under the same
+     * device key, audited `device_approved` with its family; every other offered family is denied (audited
+     * `device_denied`). A single-family request behaves as before.
      *
-     * @return string The credential id the host issued
+     * @param list<string>|null $families Since 2.7.0: the ticked family keys (null = the request's own family)
+     *
+     * @throws DeviceAuthorizationNotPendingException When the request was decided, exchanged or expired meanwhile (nothing issued)
+     * @throws DeviceAuthorizationRefusedException Since 2.2.0: the device linked another user's token, or no ticked family may be granted (request denied, nothing issued)
+     *
+     * @return string The credential id the host issued (the first one when several families were approved)
      */
-    public function approve(DeviceAuthorization $authorization, UserInterface $user, ?string $clientIp = null): string
+    public function approve(DeviceAuthorization $authorization, UserInterface $user, ?string $clientIp = null, ?array $families = null): string
     {
         // @igor-ignore - the closure runs once inside this call, it is not stored.
-        [$current, $outcome] = $this->decide($authorization, function (DeviceAuthorization $current) use ($user): array {
-            // Since 2.2.0 (audit ZBV-M1, ZBV-L1): refused under the lock — and the request denied, nothing minted —
-            // when the device linked another user's token, or the family or one of its scopes is no longer registered.
-            $refusal = match (true) {
-                $current->getLinkOwnerId() !== null && $current->getLinkOwnerId() !== UserIdResolver::getId($user) => DeviceAuthorizationRefusedException::LINK_MISMATCH,
-                !$this->isFamilyAvailable($current)                                                                => DeviceAuthorizationRefusedException::FAMILY_UNAVAILABLE,
-                !$this->isGrantableTo($current, $user)                                                             => DeviceAuthorizationRefusedException::FAMILY_NOT_GRANTED,
-                default                                                                                            => null,
-            };
+        [$current, $outcome] = $this->decide($authorization, function (DeviceAuthorization $current) use ($user, $families): array {
+            $ticked  = $families ?? [$current->getScopeFamily()];
+            $refusal = null;
+            $minted  = [];
+            $denied  = [];
+            if ($current->getLinkOwnerId() !== null && $current->getLinkOwnerId() !== UserIdResolver::getId($user)) {
+                // Since 2.2.0 (audit ZBV-M1): the device linked another user's token.
+                $refusal = DeviceAuthorizationRefusedException::LINK_MISMATCH;
+            } else {
+                foreach ($current->getOfferedFamilies() as $offered) {
+                    // Since 2.2.0 (audit ZBV-L1) / 2.4.0 (spec 262): refused under the lock when no longer registered or grantable.
+                    $reason = match (true) {
+                        !in_array($offered->family, $ticked, true) => DeviceAuthorizationRefusedException::NOTHING_SELECTED,
+                        !$this->isRequestAvailable($offered)       => DeviceAuthorizationRefusedException::FAMILY_UNAVAILABLE,
+                        !$this->canGrant($user, $offered->family)  => DeviceAuthorizationRefusedException::FAMILY_NOT_GRANTED,
+                        default                                    => null,
+                    };
+                    if ($reason !== null) {
+                        $denied[$offered->family] = $reason;
+
+                        continue;
+                    }
+                    $minted[$offered->family] = '';
+                }
+                if ($minted === []) {
+                    $refusal = $current->isMultiFamily() ? $this->overallRefusal($denied) : (string) reset($denied);
+                }
+            }
             if ($refusal !== null) {
                 $current->deny($this->userReferences->reference($user));
 
-                return ['refused' => $refusal];
+                return ['refused' => $refusal, 'denied' => []];
             }
             // Since 2.2.0: the family-aware issuer gets the family, its scopes and the device key (a request created
             // before 2.2 gets a new device key now).
-            $deviceKey    = $current->getDeviceKey() ?? Uuid::generate()->toString();
-            $credentialId = $this->credentialIssuer->issueForFamily($user, new DeviceCredentialRequest(
-                TimeTrackUserRefs::fromUser($user),
-                $current->getClientType(),
-                $current->getClientName(),
-                $current->getScopeFamily(),
-                $current->getScopeValues(),
-                $deviceKey,
-            ));
-            $current->approve($this->userReferences->reference($user), $credentialId, $deviceKey);
+            $deviceKey = $current->getDeviceKey() ?? Uuid::generate()->toString();
+            foreach ($current->getOfferedFamilies() as $offered) {
+                if (isset($minted[$offered->family])) {
+                    $minted[$offered->family] = $this->credentialIssuer->issueForFamily($user, new DeviceCredentialRequest(
+                        TimeTrackUserRefs::fromUser($user),
+                        $current->getClientType(),
+                        $current->getClientName(),
+                        $offered->family,
+                        $offered->scopes,
+                        $deviceKey,
+                    ));
+                }
+            }
+            /* @var non-empty-array<string, string> $minted */
+            if ($current->isMultiFamily()) {
+                $current->approveFamilies($this->userReferences->reference($user), $minted, $deviceKey);
+            } else {
+                $current->approve($this->userReferences->reference($user), reset($minted), $deviceKey);
+            }
 
-            return ['credential' => $credentialId];
+            return ['credentials' => $minted, 'denied' => $denied];
         });
+        foreach ($outcome['denied'] as $family => $reason) {
+            $this->auditor->record(ClientApiAuditAction::DeviceDenied, $user, null, $current->getClientType(), $clientIp, $reason, $family);
+        }
         if (isset($outcome['refused'])) {
             $this->auditor->record(ClientApiAuditAction::DeviceDenied, $user, null, $current->getClientType(), $clientIp, $outcome['refused'], $current->getScopeFamily());
 
             throw new DeviceAuthorizationRefusedException($outcome['refused']);
         }
-        $credentialId = (string) $outcome['credential'];
-        $this->auditor->record(ClientApiAuditAction::DeviceApproved, $user, $credentialId, $current->getClientType(), $clientIp, null, $current->getScopeFamily());
+        $credentials = $outcome['credentials'];
+        foreach ($credentials as $family => $credentialId) {
+            $this->auditor->record(ClientApiAuditAction::DeviceApproved, $user, $credentialId, $current->getClientType(), $clientIp, null, $family);
+        }
 
-        return $credentialId;
+        return reset($credentials);
     }
 
     /**
      * Since 2.2.0 (audit ZBV-L1): whether the request's scope family and every one of its scopes are still registered
      * (always true for `time`). A request that fails it is never approved or exchanged, and the default page does not
-     * show it.
+     * show it. Since 2.7.0, for a multi-family request: any offered family.
      */
     public function isFamilyAvailable(DeviceAuthorization $authorization): bool
     {
-        if ($authorization->getScopeFamily() === DeviceScopeFamily::TIME) {
-            return true;
-        }
-        $family = $this->families->get($authorization->getScopeFamily());
-        if (!$family instanceof DeviceScopeFamily) {
-            return false;
-        }
-        foreach ($authorization->getScopeValues() as $scope) {
-            if (!$family->has($scope)) {
-                return false;
+        foreach ($authorization->getOfferedFamilies() as $family) {
+            if ($this->isRequestAvailable($family)) {
+                return true;
             }
         }
 
-        return true;
+        return false;
     }
 
     /**
      * Since 2.4.0 (Beacon spec 262 block B): whether the host lets the user use the request's scope family
      * ({@see ClientCapabilitiesProviderInterface}, asked with {@see ClientCapabilitiesProviderInterface::ANY_CONTEXT}; always true without a provider). A request
      * that fails it is never approved or exchanged, and the default page does not show it: host approval pages should
-     * check it before showing a request (the approval refuses it anyway).
+     * check it before showing a request (the approval refuses it anyway). Since 2.7.0, for a multi-family request: any
+     * offered family ({@see self::approvableFamilies()} lists them).
      */
     public function isGrantableTo(DeviceAuthorization $authorization, object $user): bool
     {
-        return !$this->capabilities instanceof ClientCapabilitiesResolver || $this->capabilities->canGrant($user, $authorization->getScopeFamily());
+        foreach ($authorization->getOfferedFamilies() as $family) {
+            if ($this->canGrant($user, $family->family)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -357,8 +445,13 @@ final readonly class DeviceAuthorizationService
 
     /**
      * Token exchange of the device (`POST device/token`).
+     *
+     * Since 2.7.0 `$scopeFamily` names the family whose token the device fetches (null = the request's own family, the
+     * `scopeFamily` of `device/code`). A family the request does not offer, or that was not ticked, answers
+     * `access_denied` for that family only; a family whose token was already fetched answers `expired_token` (no
+     * replay). A multi-family request goes once every family was answered, or at its expiry.
      */
-    public function poll(string $deviceCode, ?string $clientIp = null): DevicePollResult
+    public function poll(string $deviceCode, ?string $clientIp = null, ?string $scopeFamily = null): DevicePollResult
     {
         $authorization = $deviceCode === '' ? null : $this->repository->findByDeviceCodeHash(self::hash($deviceCode));
         $now           = $this->clock->now();
@@ -371,6 +464,15 @@ final readonly class DeviceAuthorizationService
             $this->repository->remove($authorization);
 
             return DevicePollResult::error(DevicePollResult::EXPIRED);
+        }
+
+        $family = $scopeFamily ?? $authorization->getScopeFamily();
+        if ($authorization->isMultiFamily()) {
+            return $this->pollFamily($authorization, $family, $clientIp);
+        }
+        if ($family !== $authorization->getScopeFamily()) {
+            // Since 2.7.0: a family the single-family request does not name; the request is left as it is.
+            return DevicePollResult::error(DevicePollResult::DENIED);
         }
 
         return match ($authorization->getStatus()) {
@@ -412,6 +514,148 @@ final readonly class DeviceAuthorizationService
     public static function hash(string $code): string
     {
         return hash('sha256', $code);
+    }
+
+    /**
+     * Since 2.7.0: whether a family and every one of its scopes are still registered (always true for `time`).
+     */
+    private function isRequestAvailable(DeviceScopeRequest $request): bool
+    {
+        if ($request->family === DeviceScopeFamily::TIME) {
+            return true;
+        }
+        $family = $this->families->get($request->family);
+        if (!$family instanceof DeviceScopeFamily) {
+            return false;
+        }
+        foreach ($request->scopes as $scope) {
+            if (!$family->has($scope)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function canGrant(object $user, string $family): bool
+    {
+        return !$this->capabilities instanceof ClientCapabilitiesResolver || $this->capabilities->canGrant($user, $family);
+    }
+
+    /**
+     * Since 2.7.0: the reason a multi-family approval minted nothing: the user ticked nothing, else the first refusal.
+     *
+     * @param array<string, string> $denied Family => reason
+     */
+    private function overallRefusal(array $denied): string
+    {
+        foreach ($denied as $reason) {
+            if ($reason !== DeviceAuthorizationRefusedException::NOTHING_SELECTED) {
+                return $reason;
+            }
+        }
+
+        return DeviceAuthorizationRefusedException::NOTHING_SELECTED;
+    }
+
+    /**
+     * Since 2.7.0: the token exchange of one family of a multi-family request. The family's state is read and moved
+     * under the request's row lock (the bundle's Doctrine store), so two parallel polls of one family mint one token.
+     */
+    private function pollFamily(DeviceAuthorization $authorization, string $family, ?string $clientIp): DevicePollResult
+    {
+        if ($authorization->getFamilyState($family) === null) {
+            return DevicePollResult::error(DevicePollResult::DENIED);
+        }
+        if ($authorization->getStatus() === DeviceAuthorizationStatus::Pending) {
+            return $this->pending($authorization);
+        }
+
+        $repository = $this->repository;
+        // @igor-ignore - the closure runs once inside this call, it is not stored.
+        $unit = function () use ($repository, $authorization, $family): array {
+            $current = $repository instanceof DoctrineOrmDeviceAuthorizationRepository ? $repository->lockById($authorization->getId()) : $authorization;
+            // Gone meanwhile (expired and purged, or every family answered), or this family's token already fetched.
+            $state = $current instanceof DeviceAuthorization ? $current->getFamilyState($family) : DeviceAuthorization::FAMILY_ISSUED;
+            if (!$current instanceof DeviceAuthorization || $state === DeviceAuthorization::FAMILY_ISSUED) {
+                return [null, DevicePollResult::EXPIRED];
+            }
+            if ($state !== DeviceAuthorization::FAMILY_APPROVED) {
+                if ($state === DeviceAuthorization::FAMILY_DENIED) {
+                    $this->answerFamily($repository, $current, $family, DeviceAuthorization::FAMILY_CLOSED);
+                }
+
+                return [null, DevicePollResult::DENIED];
+            }
+            $refusal = $this->familyRefusal($current, $family);
+            $this->answerFamily($repository, $current, $family, $refusal === null ? DeviceAuthorization::FAMILY_ISSUED : DeviceAuthorization::FAMILY_CLOSED);
+
+            return [$current, $refusal];
+        };
+        /** @var array{0: DeviceAuthorization|null, 1: string|null} $outcome */
+        $outcome         = $repository instanceof DoctrineOrmDeviceAuthorizationRepository ? $repository->runner()->run($unit) : $unit();
+        [$current, $why] = $outcome;
+        if (!$current instanceof DeviceAuthorization) {
+            return DevicePollResult::error((string) $why);
+        }
+        if ($why !== null) {
+            $this->revokeRefused($current->getUser(), $current->getFamilyCredentialId($family), $current->getClientType(), $family, $clientIp, $why);
+
+            return DevicePollResult::error(DevicePollResult::DENIED);
+        }
+
+        /** @var UserInterface $user checked by familyRefusal() (a security user) */
+        $user         = $current->getUser();
+        $credentialId = $current->getFamilyCredentialId($family);
+        $scopes       = [];
+        foreach ($current->getOfferedFamilies() as $offered) {
+            if ($offered->family === $family) {
+                $scopes = $offered->scopes;
+            }
+        }
+        $token = $this->authService->issueFamilyToken($user, $current->getClientType(), $credentialId, $family, $scopes, $current->getDeviceKey(), $current->getClientName());
+        $this->auditor->record(ClientApiAuditAction::TokenIssued, $user, $credentialId, $current->getClientType(), $clientIp, null, $family);
+
+        return DevicePollResult::issued($token);
+    }
+
+    /**
+     * Since 2.7.0: why an approved family of a multi-family request gets no token now (null = it may), with the checks
+     * of the single-family exchange: account inactive, family unregistered, family no longer grantable.
+     */
+    private function familyRefusal(DeviceAuthorization $authorization, string $family): ?string
+    {
+        $user    = $authorization->getUser();
+        $request = null;
+        foreach ($authorization->getOfferedFamilies() as $offered) {
+            if ($offered->family === $family) {
+                $request = $offered;
+            }
+        }
+
+        return match (true) {
+            !$user instanceof UserInterface                                                                      => 'account_inactive',
+            $this->accountChecker instanceof ClientAccountChecker && !$this->accountChecker->isUserActive($user) => 'account_inactive',
+            !$request instanceof DeviceScopeRequest || !$this->isRequestAvailable($request)                      => DeviceAuthorizationRefusedException::FAMILY_UNAVAILABLE,
+            !$this->canGrant($user, $family)                                                                     => DeviceAuthorizationRefusedException::FAMILY_NOT_GRANTED,
+            default                                                                                              => null,
+        };
+    }
+
+    /**
+     * Since 2.7.0: records the answer given to the device for one family, under the request's lock; the request goes
+     * once every offered family was answered.
+     */
+    private function answerFamily(DeviceAuthorizationRepositoryInterface $repository, DeviceAuthorization $authorization, string $family, string $state): void
+    {
+        $authorization->markFamily($family, $state);
+        if ($authorization->allFamiliesAnswered()) {
+            // @igor-ignore - Request-scoped value or I/O delegate (response, clock value, repository call); no worker state.
+            $repository->remove($authorization);
+
+            return;
+        }
+        $repository->save($authorization);
     }
 
     private function cleanClientName(string $clientName, ClientType $clientType): string
@@ -475,25 +719,34 @@ final readonly class DeviceAuthorizationService
      */
     private function refuseExchange(DeviceAuthorization $authorization, ?object $user, ?string $clientIp, string $reason): DevicePollResult
     {
-        $denied       = $this->consumeDenied($authorization);
-        $credentialId = $authorization->getCredentialId();
-        $this->auditor->record(ClientApiAuditAction::DeviceDenied, $user, $credentialId, $authorization->getClientType(), $clientIp, $reason, $authorization->getScopeFamily());
+        $denied = $this->consumeDenied($authorization);
+        $this->revokeRefused($user, $authorization->getCredentialId(), $authorization->getClientType(), $authorization->getScopeFamily(), $clientIp, $reason);
+
+        return $denied;
+    }
+
+    /**
+     * Audits a refused exchange as `device_denied` with the credential minted at approval and the reason, then asks the
+     * minter, best effort, to revoke that credential ({@see OrphanedCredentialRevokerInterface}); a failing revoke is
+     * logged.
+     */
+    private function revokeRefused(?object $user, ?string $credentialId, ClientType $clientType, string $family, ?string $clientIp, string $reason): void
+    {
+        $this->auditor->record(ClientApiAuditAction::DeviceDenied, $user, $credentialId, $clientType, $clientIp, $reason, $family);
         if ($credentialId === null || !$this->credentialIssuer instanceof OrphanedCredentialRevokerInterface) {
-            return $denied;
+            return;
         }
         try {
-            $this->credentialIssuer->revokeOrphanedCredential($credentialId, $authorization->getScopeFamily());
+            $this->credentialIssuer->revokeOrphanedCredential($credentialId, $family);
         } catch (Throwable $exception) {
             $this->logger->warning('TimeTrack could not revoke the credential of a refused device exchange; revoke it in the host.', [
                 'bundle'    => 'time_track',
                 'action'    => 'device_credential_orphaned',
                 'reason'    => $reason,
-                'family'    => $authorization->getScopeFamily(),
+                'family'    => $family,
                 'exception' => $exception::class,
             ]);
         }
-
-        return $denied;
     }
 
     private function exchange(DeviceAuthorization $authorization, ?string $clientIp): DevicePollResult

@@ -24,7 +24,10 @@ use Symfony\Component\Security\Core\Exception\AccessDeniedException;
 use Symfony\Component\Security\Core\User\UserInterface;
 use Symfony\Contracts\Translation\TranslatorInterface;
 
+use function array_filter;
+use function array_values;
 use function in_array;
+use function is_array;
 
 /**
  * Optional default device verification page (contract v0.2 §2/§6; route `client_api.device_flow.default_page`, on by
@@ -37,6 +40,9 @@ final class TimeTrackDeviceVerificationController extends AbstractController
     public const TEMPLATE_CODE = '@NowoTimeTrackBundle/time_track/device_code.html.twig';
 
     public const TEMPLATE_CONFIRM = '@NowoTimeTrackBundle/time_track/device_confirm.html.twig';
+
+    /** Since 2.7.0: step 2 of a request offering several scope families (one checkbox per family). */
+    public const TEMPLATE_FAMILIES = '@NowoTimeTrackBundle/time_track/device_families.html.twig';
 
     /**
      * @param bool $allowUnauthenticated Demo-only bypass of the access checker (the page still needs a signed-in user)
@@ -95,11 +101,12 @@ final class TimeTrackDeviceVerificationController extends AbstractController
             }
             // Since 2.4.0 (Beacon spec 262): a family the host does not let this user use is never shown; the request is
             // denied at once, so the device stops polling (`access_denied`) instead of waiting for the expiry.
-            if ($authorization instanceof DeviceAuthorization && !$this->deviceService->isGrantableTo($authorization, $user)) {
+            // Since 2.7.0: a multi-family request with no family the user may approve is handled the same way.
+            if ($authorization instanceof DeviceAuthorization && (!$this->deviceService->isGrantableTo($authorization, $user) || $this->deviceService->approvableFamilies($authorization, $user) === [])) {
                 return $this->notGranted($authorization, $user, $request);
             }
             if ($authorization instanceof DeviceAuthorization) {
-                return $this->confirm($authorization);
+                return $this->confirm($authorization, $user);
             }
 
             if ($form->get('user_code')->getErrors()->count() === 0) {
@@ -118,7 +125,7 @@ final class TimeTrackDeviceVerificationController extends AbstractController
             return $this->result('device.expired', 'warning');
         }
 
-        $form = $this->decisionForm($authorization, $decision);
+        $form = $this->decisionForm($authorization, $decision, $user);
         $form->handleRequest($request);
         if (!$form->isSubmitted() || !$form->isValid()) {
             throw new AccessDeniedException('Invalid CSRF token.');
@@ -126,7 +133,14 @@ final class TimeTrackDeviceVerificationController extends AbstractController
 
         try {
             if ($decision === 'approve') {
-                $this->deviceService->approve($authorization, $user, $request->getClientIp());
+                // Since 2.7.0 (Q-BD-6 option B): only the ticked families are approved; nothing ticked denies the request.
+                $ticked = $authorization->isMultiFamily() ? $this->tickedFamilies($form) : null;
+                if ($ticked === []) {
+                    $this->deviceService->deny($authorization, $user, $request->getClientIp(), DeviceAuthorizationRefusedException::NOTHING_SELECTED);
+
+                    return $this->result('device.denied', 'info');
+                }
+                $this->deviceService->approve($authorization, $user, $request->getClientIp(), $ticked);
 
                 return $this->result('device.approved', 'success');
             }
@@ -147,6 +161,20 @@ final class TimeTrackDeviceVerificationController extends AbstractController
         return $this->result('device.denied', 'info');
     }
 
+    /**
+     * Since 2.7.0: the family keys ticked in the approve form.
+     *
+     * @param FormInterface<mixed> $form
+     *
+     * @return list<string>
+     */
+    private function tickedFamilies(FormInterface $form): array
+    {
+        $ticked = $form->has('families') ? $form->get('families')->getData() : [];
+
+        return is_array($ticked) ? array_values(array_filter($ticked, is_string(...))) : [];
+    }
+
     private function notGranted(DeviceAuthorization $authorization, UserInterface $user, Request $request): Response
     {
         $this->deviceService->denyNotGranted($authorization, $user, $request->getClientIp());
@@ -154,10 +182,13 @@ final class TimeTrackDeviceVerificationController extends AbstractController
         return $this->result('device.not_granted', 'warning');
     }
 
-    private function confirm(DeviceAuthorization $authorization): Response
+    private function confirm(DeviceAuthorization $authorization, UserInterface $user): Response
     {
-        $approve = $this->decisionForm($authorization, 'approve')->createView();
-        $deny    = $this->decisionForm($authorization, 'deny')->createView();
+        $approve = $this->decisionForm($authorization, 'approve', $user)->createView();
+        $deny    = $this->decisionForm($authorization, 'deny', $user)->createView();
+        if ($authorization->isMultiFamily()) {
+            return $this->render(self::TEMPLATE_FAMILIES, ['page' => $this->pages->deviceFamiliesPage($authorization, $approve, $deny)] + $this->pages->layoutContext());
+        }
 
         return $this->render(self::TEMPLATE_CONFIRM, ['page' => $this->pages->deviceConfirmPage($authorization, $approve, $deny)] + $this->pages->layoutContext());
     }
@@ -170,11 +201,17 @@ final class TimeTrackDeviceVerificationController extends AbstractController
     /**
      * @return FormInterface<mixed>
      */
-    private function decisionForm(DeviceAuthorization $authorization, string $decision): FormInterface
+    private function decisionForm(DeviceAuthorization $authorization, string $decision, UserInterface $user): FormInterface
     {
+        // Since 2.7.0: the approve form of a multi-family request has one checkbox per family the user may approve.
+        $families = $decision === 'approve' && $authorization->isMultiFamily()
+            ? $this->pages->familyChoices($this->deviceService->approvableFamilies($authorization, $user), $this->translator?->trans('device.family_time', [], 'NowoTimeTrackBundle'))
+            : [];
+
         return $this->factory()->createNamed('', DeviceDecisionType::class, ['decision' => $decision, 'request' => $authorization->getId()], [
             'csrf_token_id' => $this->deviceService->csrfTokenId($decision, $authorization),
             'id_suffix'     => $decision,
+            'families'      => $families,
         ]);
     }
 

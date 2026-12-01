@@ -580,6 +580,12 @@ $result   = $personalData->erase($userId, TimeEntryErasure::FreeText); // keep t
   Pass cells through `TimeEntryCsv::cell()` for a CSV. Most sections select scalars; `formerPersonEntries` and the
   calendar sections load entities into the bundle's entity manager (dropped at the request boundary with the private
   manager; with the shared one they stay managed until you clear it). Nothing is written.
+- **Retention of sessions (2.7.0):** a client session row (client type, name, scopes, issue / last-use / expiry times,
+  no token) now lives while it is used, up to `clients.session_absolute_ttl` after sign-in (default 90 days; before 2.7
+  `clients.token_ttl`), then `PurgeExpiredClientTokensCommand` removes it. A device request of several families keeps,
+  for at most `client_api.device_flow.code_ttl`, the offered families with each one's state and host credential id; it
+  is exported in `deviceSignIns` like any request and erased with them. Mention the session lifetime in your privacy
+  notice if you raise it.
 - **Erasure** deletes the client sessions, device sign-ins, monitoring upload intents and monitoring acknowledgements, and
   treats the entries as you choose:
   - `TimeEntryErasure::Anonymise` (default, as `FormerPersonTimeEntries::anonymiseUser()`): the time stays, the person

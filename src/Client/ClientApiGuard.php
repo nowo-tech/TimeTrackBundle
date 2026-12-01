@@ -161,14 +161,16 @@ final readonly class ClientApiGuard
             return ClientTokenCheck::refused('invalid_token');
         }
 
-        // Since 1.29 (audit SO-I1): the last-used time is written only for an account that passed the check.
-        $this->authService->touchIfStale($token);
-
         if (!$this->credentialState->isActive($token)) {
             $this->auditor->denied('credential_inactive', $token, $clientIp);
 
             return ClientTokenCheck::refused('invalid_token');
         }
+
+        // Since 1.29 (audit SO-I1): the last-used time is written only for an account that passed the check. Since 2.7.0
+        // also only for an active credential, because the touch now slides the expiry: a disabled account or a revoked
+        // credential never extends its token.
+        $this->authService->touchIfStale($token);
 
         $settings = $this->settingsProvider->getSettings();
         $retry    = $this->rateLimiter->hit('token', $token->getTokenHash(), $settings->perTokenLimit, $settings->windowSeconds);
@@ -224,7 +226,7 @@ final readonly class ClientApiGuard
      * any API request (valid, account active, credential active), whatever its family. Null (audited) otherwise. The
      * owner is stored on the request: only that user may approve it (audit ZBV-M1).
      *
-     * @return array{deviceKey: string, ownerId: string}|null
+     * @return array{deviceKey: string, ownerId: string, user: UserInterface}|null Since 2.7.0 also the token owner (`user`)
      */
     public function deviceLinkOf(string $plainToken, ?string $clientIp): ?array
     {
@@ -247,7 +249,7 @@ final readonly class ClientApiGuard
             return null;
         }
 
-        return ['deviceKey' => $token->getDeviceKey() ?? $token->getId(), 'ownerId' => UserIdResolver::getId($user)];
+        return ['deviceKey' => $token->getDeviceKey() ?? $token->getId(), 'ownerId' => UserIdResolver::getId($user), 'user' => $user];
     }
 
     /**

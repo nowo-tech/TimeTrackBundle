@@ -8,6 +8,7 @@ use App\Entity\User;
 use DateTimeImmutable;
 use Doctrine\ORM\Mapping as ORM;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamily;
+use Nowo\TimeTrackBundle\Client\DeviceScopeRequest;
 use Nowo\TimeTrackBundle\Enum\ClientScope;
 use Nowo\TimeTrackBundle\Enum\ClientType;
 use Nowo\TimeTrackBundle\Enum\DeviceAuthorizationStatus;
@@ -16,8 +17,11 @@ use Nowo\TimeTrackBundle\ValueObject\Uuid;
 use function array_filter;
 use function array_unique;
 use function array_values;
+use function count;
+use function in_array;
 use function is_string;
 use function preg_match;
+use function reset;
 
 /**
  * Device authorization request of the device flow (RFC 8628 shape). Device code and user code are stored as SHA-256
@@ -53,6 +57,31 @@ class DeviceAuthorization
     /** @var list<string> */
     #[ORM\Column(type: 'json')]
     private array $scopes;
+
+    /**
+     * Since 2.7.0 (Beacon Desktop Q-BD-6 option B): the families one approval offers when the device asked for more than
+     * one, in the order asked (the first is `scope_family` / `scopes`), each with its own state and credential; null =
+     * a single-family request (every request before 2.7).
+     *
+     * @var list<array{family: string, scopes: list<string>, state: string, credentialId: string|null}>|null
+     */
+    #[ORM\Column(type: 'json', nullable: true)]
+    private ?array $families = null;
+
+    /** Since 2.7.0: a family the user has not decided yet. */
+    public const FAMILY_PENDING = 'pending';
+
+    /** Since 2.7.0: a ticked family whose token was not fetched yet. */
+    public const FAMILY_APPROVED = 'approved';
+
+    /** Since 2.7.0: an unticked or refused family the device was not told about yet. */
+    public const FAMILY_DENIED = 'denied';
+
+    /** Since 2.7.0: a family whose token was fetched (never again: no replay). */
+    public const FAMILY_ISSUED = 'issued';
+
+    /** Since 2.7.0: a denied family the device was told about (`access_denied`). */
+    public const FAMILY_CLOSED = 'closed';
 
     /**
      * Creates a pending request.
@@ -91,6 +120,130 @@ class DeviceAuthorization
         $this->scopes = $this->scopeFamily === DeviceScopeFamily::TIME
             ? ClientScope::values(ClientScope::normalize($scopes))
             : array_values(array_unique(array_filter($scopes, static fn (mixed $scope): bool => is_string($scope) && preg_match(DeviceScopeFamily::SCOPE_PATTERN, $scope) === 1)));
+    }
+
+    /**
+     * Since 2.7.0: offers several families in one request (the first must be the request's own family; fewer than two
+     * keeps the single-family request).
+     *
+     * @param list<DeviceScopeRequest> $families
+     */
+    public function offerFamilies(array $families): void
+    {
+        if (count($families) < 2 || $families[0]->family !== $this->scopeFamily) {
+            return;
+        }
+        $offered = [];
+        foreach ($families as $index => $family) {
+            $offered[] = ['family' => $family->family, 'scopes' => $index === 0 ? $this->getScopeValues() : $family->scopes, 'state' => self::FAMILY_PENDING, 'credentialId' => null];
+        }
+        // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.
+        $this->families = $offered;
+    }
+
+    /** Since 2.7.0: whether the request offers several families. */
+    public function isMultiFamily(): bool
+    {
+        return $this->families !== null;
+    }
+
+    /**
+     * Since 2.7.0: the offered families with their scopes, the request's own family first (one entry for a
+     * single-family request).
+     *
+     * @return list<DeviceScopeRequest>
+     */
+    public function getOfferedFamilies(): array
+    {
+        if ($this->families === null) {
+            return [new DeviceScopeRequest($this->scopeFamily, $this->getScopeValues())];
+        }
+        $offered = [];
+        foreach ($this->families as $family) {
+            $offered[] = new DeviceScopeRequest($family['family'], $family['scopes']);
+        }
+
+        return $offered;
+    }
+
+    /**
+     * Since 2.7.0: the state of an offered family of a multi-family request (null when not offered or single-family).
+     */
+    public function getFamilyState(string $family): ?string
+    {
+        foreach ($this->families ?? [] as $entry) {
+            if ($entry['family'] === $family) {
+                return $entry['state'];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Since 2.7.0: the credential the host minted for a family (the request's credential for a single-family request).
+     */
+    public function getFamilyCredentialId(string $family): ?string
+    {
+        if ($this->families === null) {
+            return $family === $this->scopeFamily ? $this->credentialId : null;
+        }
+        foreach ($this->families as $entry) {
+            if ($entry['family'] === $family) {
+                return $entry['credentialId'];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Since 2.7.0: approves the ticked families of a multi-family request with the credentials the host minted (family
+     * => credential id); every other offered family is denied. The request's credential is the first minted one.
+     *
+     * @param non-empty-array<string, string> $credentials
+     */
+    public function approveFamilies(object $user, array $credentials, string $deviceKey): void
+    {
+        $families = $this->families ?? [];
+        foreach ($families as $index => $entry) {
+            $credential                       = $credentials[$entry['family']] ?? null;
+            $families[$index]['state']        = $credential !== null ? self::FAMILY_APPROVED : self::FAMILY_DENIED;
+            $families[$index]['credentialId'] = $credential;
+        }
+        // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.
+        $this->families = $families;
+        $this->approve($user, reset($credentials), $deviceKey);
+    }
+
+    /**
+     * Since 2.7.0: moves an offered family of a multi-family request to a new state.
+     */
+    public function markFamily(string $family, string $state): void
+    {
+        $families = $this->families ?? [];
+        foreach ($families as $index => $entry) {
+            if ($entry['family'] === $family) {
+                $families[$index]['state'] = $state;
+            }
+        }
+        // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.
+        $this->families = $families;
+    }
+
+    /**
+     * Since 2.7.0: whether every offered family of a multi-family request was answered to the device (issued or
+     * closed), so the request can go.
+     */
+    public function allFamiliesAnswered(): bool
+    {
+        foreach ($this->families ?? [] as $entry) {
+            if (!in_array($entry['state'], [self::FAMILY_ISSUED, self::FAMILY_CLOSED], true)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** Since 2.2.0: the requested scope family. */
@@ -231,6 +384,14 @@ class DeviceAuthorization
      */
     public function deny(object $user): void
     {
+        if ($this->families !== null) {
+            $families = $this->families;
+            foreach ($families as $index => $entry) {
+                $families[$index]['state'] = self::FAMILY_DENIED;
+            }
+            // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.
+            $this->families = $families;
+        }
         // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.
         $this->status = DeviceAuthorizationStatus::Denied;
         // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.

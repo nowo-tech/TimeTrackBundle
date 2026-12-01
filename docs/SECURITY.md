@@ -6,6 +6,7 @@
 - [Attack surface](#attack-surface)
 - [Threat model](#threat-model)
 - [Client API](#client-api)
+- [Sliding sessions and multi-family approval (2.7)](#sliding-sessions-and-multi-family-approval-27)
 - [Client capabilities (2.4)](#client-capabilities-24)
 - [Scope families and tenant context (2.2)](#scope-families-and-tenant-context-22)
 - [Reports](#reports)
@@ -53,7 +54,7 @@ Threat model of the client API (1.9 contract v0.2, 1.10 contract v0.3):
 
 | Threat | Mitigation |
 | ------ | ---------- |
-| Stolen session token | SHA-256 at rest; short TTL (`clients.token_ttl`); never logged nor put in audit events; per-request user checker on the token's user (since 1.29, `client_api.user_checker`, on by default: disabled, locked or expired account → `401` and the token is deleted; also before login and device exchange; refuses nothing with Symfony's default `InMemoryUserChecker`, which the build logs, `required: true` fails it); per-request `ClientCredentialStateInterface` (revoked credential, disabled user, sign out everywhere after `issuedAt` → `401`); `ClientTokenRevoker::revokeByCredential()` on credential deletion; `ClientTokenRevoker::revokeById()` (1.34.0) for one session (owner or admin roles, unknown and foreign ids answer alike); logout |
+| Stolen session token | SHA-256 at rest; short initial TTL (`clients.token_ttl`), since 2.7.0 sliding only while used, capped at `clients.session_absolute_ttl` after issue (default 90 days) and only after the account and credential checks pass; never logged nor put in audit events; per-request user checker on the token's user (since 1.29, `client_api.user_checker`, on by default: disabled, locked or expired account → `401` and the token is deleted; also before login and device exchange; refuses nothing with Symfony's default `InMemoryUserChecker`, which the build logs, `required: true` fails it); per-request `ClientCredentialStateInterface` (revoked credential, disabled user, sign out everywhere after `issuedAt` → `401`); `ClientTokenRevoker::revokeByCredential()` on credential deletion; `ClientTokenRevoker::revokeById()` (1.34.0) for one session (owner or admin roles, unknown and foreign ids answer alike); logout |
 | Second hidden token list | Tokens are not listed to users; the host credential list is the only one (device approval creates a host credential through `ClientCredentialMinterInterface`) |
 | Over-privileged client | Fixed scopes per token (`timer:read`, `timer:write`, `tasks:read`, `entries:read`), checked per endpoint (`403 insufficient_scope`); no write access to entries. Scopes fail closed: only an absent list grants every scope; an empty list or an unknown / misspelled / future scope is refused (`400 invalid_scope` on `device/code`, `InvalidArgumentException` from `ClientAuthResult::success()`), and a stored list is never widened (tokens issued before 1.9, without stored scopes, keep every scope) |
 | IDOR on tasks | `TaskAccessPolicyInterface::mayTrack()` per `timer/start` / `timer/switch`, deny by default; missing and foreign task → same `403 task_forbidden` |
@@ -101,6 +102,27 @@ Operations: purge expired tokens and device requests with `php bin/console nowo:
   and the leave warnings log the reason only (no user id, date, label or exception message). `GET workday` answers
   carry `Cache-Control: no-store, private` and `Vary: Authorization`. The bundle's reminder suppression fails open when
   the provider throws: the host register must suppress reminders on leave days itself (FR-025).
+
+## Sliding sessions and multi-family approval (2.7)
+
+- **Sliding expiry.** A used token's expiry moves to min(now + `session_idle_ttl`, issued + `session_absolute_ttl`) once
+  per 5-minute touch. The touch runs only after the account check (user checker) and the credential check
+  (`ClientCredentialStateInterface`), so a disabled account or a revoked credential never extends its token, even while
+  its row still exists. One conditional `UPDATE … WHERE expires_at > now AND expires_at < new` never revives an expired
+  token, never touches a deleted (revoked) one and never moves an expiry backwards or past the absolute cap. The cap
+  counts from the immutable issue time, so a stolen token is usable at most `session_absolute_ttl` after sign-in;
+  revoking the credential or "sign out everywhere" still ends it at once. Lower both keys (or set the cap to
+  `token_ttl`) for stricter hosts; provider values are clamped, an idle window above the cap fails closed to the cap.
+- **Several families, deny by default.** `device/code` drops unknown families and scopes (it never widens a request);
+  with a link token it drops the families its owner may not use. At approval each offered family is approved only when
+  ticked by the person, still registered and granted by `ClientCapabilitiesResolver::canGrant` for **the approving
+  person**, re-checked under the request's row lock; a host page that calls `approve()` without `$families` approves
+  only the request's own family, so it can never grant a family the person was not shown. A forged checkbox value fails
+  the form (403). At each family's exchange the account, the registration and the capability are checked again
+  (refusal: `access_denied` for that family, its credential revoked best effort, audited `device_denied`). Each family
+  gets its own host credential, revocable on its own, and its token is handed out once (no replay). The approval page,
+  CSRF, framing headers, user-code lookup limit and per-IP limits are those of the single-family flow; a host's
+  re-authentication (2FA) in front of its approval page applies unchanged.
 
 ## Client capabilities (2.4)
 

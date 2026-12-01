@@ -10,6 +10,9 @@ defaults (`clients.routes.*`, `route_prefix`). Host wiring: [USAGE](USAGE.md#hos
 
 - [Paths and versions (1.29)](#paths-and-versions-129)
 - [Account check on every token use (1.29)](#account-check-on-every-token-use-129)
+- [Changes in 2.7 (sliding sessions and several families)](#changes-in-27-sliding-sessions-and-several-families)
+  - [Sliding session expiry](#sliding-session-expiry)
+  - [Several families in one approval](#several-families-in-one-approval)
 - [Changes in 2.5.1 (notification preview maximums)](#changes-in-251-notification-preview-maximums)
 - [Changes in 2.5 (correct, void and history)](#changes-in-25-correct-void-and-history)
   - [Entry fields (2.5)](#entry-fields-25)
@@ -181,6 +184,67 @@ signs in again. With `revoke_tokens: false` the token works again as soon as the
 after the token lookup and before the last-used update, `ClientCredentialStateInterface`, the rate limit and the scope
 check. Options:
 [CONFIGURATION](CONFIGURATION.md#client-api-129).
+
+## Changes in 2.7 (sliding sessions and several families)
+
+Additive (Beacon Desktop request, Q-BD-6 option B). A 2.6 client changes nothing.
+
+### Sliding session expiry
+
+- A token's `expiresAt` (as answered by `login` / `device/token`) is its **initial** expiry (`clients.token_ttl`).
+- Each authenticated request refreshes the token's last use at most every 5 minutes; that refresh also moves the expiry
+  to `min(now + clients.session_idle_ttl, issued + clients.session_absolute_ttl)` (defaults 30 days / 90 days). A token
+  used at least once per idle window stays valid until the absolute cap, then the client signs in again.
+- Never for a token that expired, was revoked, whose account is disabled or whose credential is inactive (those answer
+  `401 invalid_token` as before). Clients should treat `401 invalid_token` as "sign in again", whatever expiry they saw.
+
+### Several families in one approval
+
+`POST device/code`:
+
+```json
+{
+  "clientType": "desktop",
+  "clientName": "Beacon Desktop",
+  "families": [
+    {"family": "time", "scopes": ["timer:read", "timer:write"]},
+    {"family": "chat", "scopes": ["chat:read", "chat:write"]}
+  ]
+}
+```
+
+- `families`: 1–16 entries, each family once. `scopes` may be omitted for `time` only (its default scopes). Do not send
+  `family` / `scopes` with it (`400 invalid_request`).
+- Unknown families, unknown scopes and families left without scopes are **dropped** (a newer client against an older
+  host still connects what the host knows). With a Bearer link token (see 2.2), the families its owner may not be
+  granted are dropped too. Nothing left (or a malformed entry): `400 invalid_scope`.
+- The answer adds `families` (always; one entry for a request without `families`): the families offered, in the order
+  asked. `scopeFamily` is the first one.
+
+```json
+{
+  "deviceCode": "…", "userCode": "BCDF-GHJK", "expiresIn": 600, "interval": 5,
+  "scopeFamily": "time",
+  "families": [{"family": "time", "scopes": ["timer:read", "timer:write"]}, {"family": "chat", "scopes": ["chat:read", "chat:write"]}],
+  "verificationUri": "https://…", "verificationUriComplete": "https://…?code=BCDF-GHJK"
+}
+```
+
+The approval page shows one checkbox per offered family the person may use (the host's capabilities provider decides),
+all ticked; only the ticked ones are approved. Nothing ticked, or Deny, denies every family.
+
+`POST device/token {deviceCode, scopeFamily?}` — `scopeFamily` defaults to the request's first family:
+
+| Answer | When |
+|--------|------|
+| `400 authorization_pending` / `slow_down` | not decided yet (one polling interval for the whole request) |
+| `200 {token, expiresAt, scopes, scopeFamily}` | the family was ticked: once per family, each a separate revocable credential under one device |
+| `400 expired_token` | unknown or expired code, or that family's token was already fetched (no replay) |
+| `400 access_denied` | that family was not ticked, was never offered, the whole request was denied, or it was refused at exchange (account disabled, module lost, family unregistered) — for that family only |
+
+Suggested flow: poll the first family until it answers; then fetch each other offered family once. A scope upgrade
+(more families or scopes later) is a new `device/code` with the device's Bearer token and `families`: same flow, same
+device row.
 
 ## Changes in 2.5.1 (notification preview maximums)
 

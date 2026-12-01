@@ -99,8 +99,8 @@ final class FamilyCredentialAndAuthenticatorTest extends TestCase
 
         self::assertNull($stack->guard->deviceLinkOf('unknown', null));
         $tokenId = $stack->tokens->findValidByTokenHash(ClientAuthService::hashToken($old['token']))?->getId();
-        self::assertSame(['deviceKey' => $tokenId, 'ownerId' => 'u-1'], $stack->guard->deviceLinkOf($old['token'], null), 'a token issued without a device key is its own device');
-        self::assertSame(['deviceKey' => 'dev-9', 'ownerId' => 'u-1'], $stack->guard->deviceLinkOf($new['token'], null));
+        self::assertSame(['deviceKey' => $tokenId, 'ownerId' => 'u-1', 'user' => $user], $stack->guard->deviceLinkOf($old['token'], null), 'a token issued without a device key is its own device');
+        self::assertSame(['deviceKey' => 'dev-9', 'ownerId' => 'u-1', 'user' => $user], $stack->guard->deviceLinkOf($new['token'], null));
 
         $state->active = false;
         self::assertNull($stack->guard->deviceLinkOf($new['token'], null));

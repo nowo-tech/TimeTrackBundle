@@ -9,18 +9,21 @@ use Nowo\FormKitBundle\Form\FormOptionsTrait;
 use Nowo\TimeTrackBundle\Service\DeviceAuthorizationService;
 use Override;
 use Symfony\Component\Form\AbstractType;
+use Symfony\Component\Form\Extension\Core\Type\ChoiceType;
 use Symfony\Component\Form\Extension\Core\Type\HiddenType;
 use Symfony\Component\Form\FormBuilderInterface;
 use Symfony\Component\Form\FormInterface;
 use Symfony\Component\Form\FormView;
 use Symfony\Component\OptionsResolver\OptionsResolver;
 
+use function array_values;
+
 /**
  * Approve / deny form of a device request on the default verification page: hidden `decision` and `request` fields
  * (flat names, empty block prefix) and a CSRF token bound to the action and the request id
  * ({@see DeviceAuthorizationService::csrfTokenId()}, required option `csrf_token_id`).
  *
- * @extends AbstractType<array{decision?: string|null, request?: string|null}>
+ * @extends AbstractType<array{decision?: string|null, request?: string|null, families?: list<string>}>
  */
 #[FormKitConfig(TimerActionType::FORM_KIT_PROFILE)]
 final class DeviceDecisionType extends AbstractType
@@ -43,6 +46,31 @@ final class DeviceDecisionType extends AbstractType
 
             $this->addWithDefaults($builder, $name, HiddenType::class, ['label' => null]);
         }
+
+        /** @var array<string, string> $families */
+        $families = $options['families'];
+        if ($families === []) {
+            return;
+        }
+        // Since 2.7.0 (Q-BD-6 option B): one checkbox per family the user may approve, all ticked; only the ticked
+        // families posted are approved (deny by default).
+        $choice = [
+            'choices'                   => $families,
+            'expanded'                  => true,
+            'multiple'                  => true,
+            'required'                  => false,
+            'data'                      => array_values($families),
+            'label'                     => 'device.families',
+            'help'                      => 'device.families_help',
+            'translation_domain'        => 'NowoTimeTrackBundle',
+            'choice_translation_domain' => false,
+        ];
+        if (!isset($this->formOptionsMerger)) {
+            $builder->add('families', ChoiceType::class, $choice);
+
+            return;
+        }
+        $this->addWithDefaults($builder, 'families', ChoiceType::class, $choice);
     }
 
     /**
@@ -59,7 +87,8 @@ final class DeviceDecisionType extends AbstractType
     }
 
     /**
-     * POST, CSRF on (`csrf_token_id` required), `id_suffix` keeps the two forms' HTML ids unique.
+     * POST, CSRF on (`csrf_token_id` required), `id_suffix` keeps the two forms' HTML ids unique. Since 2.7.0 `families`
+     * (label => family key) adds one checkbox per family of a multi-family request (approve form only).
      */
     #[Override]
     public function configureOptions(OptionsResolver $resolver): void
@@ -69,10 +98,12 @@ final class DeviceDecisionType extends AbstractType
             'csrf_protection' => true,
             'csrf_field_name' => '_token',
             'id_suffix'       => 'decision',
+            'families'        => [],
         ]);
         $resolver->setRequired('csrf_token_id');
         $resolver->setAllowedTypes('csrf_token_id', 'string');
         $resolver->setAllowedTypes('id_suffix', 'string');
+        $resolver->setAllowedTypes('families', 'array');
     }
 
     /**

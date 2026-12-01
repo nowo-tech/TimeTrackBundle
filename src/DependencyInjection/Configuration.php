@@ -8,6 +8,7 @@ use DateTimeZone;
 use Nowo\TimeTrackBundle\Bridge\NullTeamContextProvider;
 use Nowo\TimeTrackBundle\Bridge\StubTaskProvider;
 use Nowo\TimeTrackBundle\Calendar\MicrosoftCalendarOAuthClient;
+use Nowo\TimeTrackBundle\Client\ClientApiSettings;
 use Nowo\TimeTrackBundle\Client\ConfigDeviceScopeFamilyProvider;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamily;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyRegistry;
@@ -347,8 +348,18 @@ final class Configuration implements ConfigurationInterface
                     ->defaultFalse()
                 ->end()
                 ->integerNode('token_ttl')
-                    ->info('Bearer token lifetime in seconds.')
+                    ->info('Bearer token lifetime in seconds at issue (the initial expiry; since 2.7.0 a used token slides, see session_idle_ttl).')
                     ->defaultValue(86_400)
+                    ->min(60)
+                ->end()
+                ->integerNode('session_idle_ttl')
+                    ->info('Since 2.7.0: sliding client-token expiry in seconds. Each refresh of a token\'s last-used time (at most every 5 minutes) moves its expiry to min(now + session_idle_ttl, issued + session_absolute_ttl); it never shortens it and never revives an expired or revoked token. Must not exceed session_absolute_ttl. Default 30 days. Also served by the client_api.settings_provider port.')
+                    ->defaultValue(ClientApiSettings::SESSION_IDLE_TTL)
+                    ->min(60)
+                ->end()
+                ->integerNode('session_absolute_ttl')
+                    ->info('Since 2.7.0: hard cap in seconds after the issue time of a client token: sliding never moves an expiry past issued + session_absolute_ttl. Default 90 days. Also served by the client_api.settings_provider port.')
+                    ->defaultValue(ClientApiSettings::SESSION_ABSOLUTE_TTL)
                     ->min(60)
                 ->end()
                 ->integerNode('idle_threshold_seconds')
@@ -769,7 +780,12 @@ final class Configuration implements ConfigurationInterface
         $clients = $rootNode->children()->arrayNode('clients');
         $clients
             ->info('Browser extension and Tauri desktop agent API (Bearer token auth).')
-            ->addDefaultsIfNotSet();
+            ->addDefaultsIfNotSet()
+            ->validate()
+                // Since 2.7.0: the idle window of the sliding expiry must fit in the absolute cap.
+                ->ifTrue(static fn (mixed $v): bool => is_array($v) && isset($v['session_idle_ttl'], $v['session_absolute_ttl']) && $v['session_idle_ttl'] > $v['session_absolute_ttl'])
+                ->thenInvalid('clients.session_idle_ttl must not exceed clients.session_absolute_ttl.')
+            ->end();
         $this->addClientsEnabledToLoginRateLimitSections($clients);
         $this->addClientsRoutesSection($clients);
     }

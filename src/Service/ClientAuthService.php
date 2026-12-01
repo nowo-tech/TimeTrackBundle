@@ -8,6 +8,9 @@ use DateInterval;
 use DateTimeImmutable;
 use Doctrine\Persistence\ManagerRegistry;
 use Nowo\TimeTrackBundle\Client\ClientAccountChecker;
+use Nowo\TimeTrackBundle\Client\ClientApiGuard;
+use Nowo\TimeTrackBundle\Client\ClientApiSettings;
+use Nowo\TimeTrackBundle\Client\ClientApiSettingsProviderInterface;
 use Nowo\TimeTrackBundle\Client\ClientAuthenticatorInterface;
 use Nowo\TimeTrackBundle\Client\ClientAuthResult;
 use Nowo\TimeTrackBundle\Client\ClientCapabilitiesProviderInterface;
@@ -20,6 +23,7 @@ use Nowo\TimeTrackBundle\Enum\ClientType;
 use Nowo\TimeTrackBundle\Integration\PassThroughUserReferenceResolver;
 use Nowo\TimeTrackBundle\Port\Internal\UserReferenceResolverInterface;
 use Nowo\TimeTrackBundle\Repository\ClientTokenRepositoryInterface;
+use Nowo\TimeTrackBundle\Repository\SlidingClientTokenRepositoryInterface;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -59,6 +63,7 @@ final readonly class ClientAuthService
      * @param ClockInterface|null $clock Time source (defaults to the system clock)
      * @param LoggerInterface|null $logger Operational log (defaults to no logging)
      * @param ClientAccountChecker|null $accountChecker Since 1.29: refuses the login of a refused account (no check when null)
+     * @param ClientApiSettingsProviderInterface|null $settingsProvider Since 2.7.0: the sliding-expiry windows, read on every touch (null = fixed expiry, as up to 2.6)
      */
     public function __construct(
         private ClientAuthenticatorInterface $authenticator,
@@ -70,6 +75,7 @@ final readonly class ClientAuthService
         ?UserReferenceResolverInterface $userReferences = null,
         private ?ClientAccountChecker $accountChecker = null,
         private ?ClientCapabilitiesResolver $capabilities = null,
+        private ?ClientApiSettingsProviderInterface $settingsProvider = null,
     ) {
         $this->clock          = $clock ?? new NativeClock();
         $this->logger         = $logger ?? new NullLogger();
@@ -285,6 +291,12 @@ final readonly class ClientAuthService
 
     /**
      * Since 1.29 (public): refreshes the last-used time of a token every 5 minutes.
+     *
+     * Since 2.7.0 the same refresh slides the expiry to min(now + `clients.session_idle_ttl`, issued +
+     * `clients.session_absolute_ttl`) through one conditional update ({@see SlidingClientTokenRepositoryInterface}): it
+     * never shortens the expiry, never moves it past the absolute cap, and never touches an expired or revoked (deleted)
+     * token. Callers check the account and the credential first ({@see ClientApiGuard::check()}). The windows are read
+     * from the settings port on each call (worker mode: nothing is kept between requests).
      */
     public function touchIfStale(ClientToken $entity): void
     {
@@ -297,6 +309,32 @@ final readonly class ClientAuthService
 
         $entity->touch($now);
         $this->tokenRepository->save($entity);
+        $this->slideExpiry($entity, $now);
+    }
+
+    /**
+     * Since 2.7.0: the expiry a token used at `$now` slides to (min of the idle window and the absolute cap).
+     */
+    public function slidingExpiryOf(ClientToken $entity, DateTimeImmutable $now, ClientApiSettings $settings): DateTimeImmutable
+    {
+        // @igor-ignore - DateTimeImmutable::add() returns a new instance; the clock value is not mutated.
+        $idle = $now->add(new DateInterval('PT' . $settings->sessionIdleTtlSeconds . 'S'));
+        // @igor-ignore - DateTimeImmutable::add() returns a new instance; the entity value is not mutated.
+        $absolute = $entity->getIssuedAt()->add(new DateInterval('PT' . $settings->sessionAbsoluteTtlSeconds . 'S'));
+
+        return $idle < $absolute ? $idle : $absolute;
+    }
+
+    private function slideExpiry(ClientToken $entity, DateTimeImmutable $now): void
+    {
+        if (!$this->settingsProvider instanceof ClientApiSettingsProviderInterface || !$this->tokenRepository instanceof SlidingClientTokenRepositoryInterface) {
+            return;
+        }
+        $expiresAt = $this->slidingExpiryOf($entity, $now, $this->settingsProvider->getSettings());
+        if ($expiresAt <= $now || $expiresAt <= $entity->getExpiresAt()) {
+            return;
+        }
+        $this->tokenRepository->slideExpiry($entity->getId(), $now, $expiresAt);
     }
 
     private function accountActive(ClientAuthResult $result): bool

@@ -2,6 +2,10 @@
 
 ## Table of contents
 
+- [To 2.7.0](#to-270)
+  - [Schema (2.7.0)](#schema-270)
+  - [Sliding session expiry](#sliding-session-expiry)
+  - [Several families in one approval](#several-families-in-one-approval)
 - [To 2.6.0](#to-260)
 - [To 2.5.1](#to-251)
 - [To 2.5.0](#to-250)
@@ -134,6 +138,92 @@
 - [To 1.3.0](#to-130)
   - [Twig Extra Bundle (REQ-TWIG-004)](#twig-extra-bundle-req-twig-004)
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
+
+## To 2.7.0
+
+From **2.6.x** (a minor: one schema change, no code change needed). TimeTrack 2.7.0 keeps client sessions alive while
+they are used (sliding expiry) and lets one device approval mint several scope families (Beacon Desktop Q-BD-6 option B).
+
+### Schema (2.7.0)
+
+Apply the reference scripts of `docs/sql/2.7.0` (default table prefix; adapt it if you changed `table_prefix`). They add
+one nullable JSON column, `families`, to `time_track_device_codes`; no row is rewritten and every existing request stays
+a single-family request. The sliding expiry needs no column: its absolute cap counts from the existing `created_at`
+(the issue time). A Doctrine Migrations host can copy `demo/symfony8/migrations/Version20261201000000.php` (MySQL).
+
+MySQL 8.4 (`mysql-up.sql`):
+
+```sql
+-- TimeTrackBundle 2.7.0, MySQL 8.4, default table prefix. Multi-family device approval (Beacon Desktop Q-BD-6 option B): one nullable JSON column on the device requests that lists the families one approval offers, each with its state and the credential the host minted. Existing rows keep NULL (a single-family request, unchanged). No row is rewritten. The sliding client-token expiry needs no column: it caps at created_at (the issue time).
+ALTER TABLE time_track_device_codes ADD families JSON DEFAULT NULL, ALGORITHM=INSTANT;
+```
+
+Rollback (`mysql-down.sql`):
+
+```sql
+-- TimeTrackBundle 2.7.0 rollback to 2.6, MySQL 8.4. Drops the offered families: a pending multi-family request becomes a request for its first family only (2.6 behaviour); a request whose other families were approved but not fetched loses them (the device signs in again for them).
+ALTER TABLE time_track_device_codes DROP families;
+```
+
+MariaDB 10.6+ / 11.4 (`mariadb-up.sql`):
+
+```sql
+-- TimeTrackBundle 2.7.0, MariaDB 10.6+ / 11.4, default table prefix. Multi-family device approval (Beacon Desktop Q-BD-6 option B): one nullable JSON column on the device requests that lists the families one approval offers, each with its state and the credential the host minted. Existing rows keep NULL (a single-family request, unchanged). No row is rewritten. The sliding client-token expiry needs no column: it caps at created_at (the issue time).
+ALTER TABLE time_track_device_codes ADD families JSON DEFAULT NULL, ALGORITHM=INSTANT;
+```
+
+PostgreSQL 16 (`postgresql-up.sql`):
+
+```sql
+-- TimeTrackBundle 2.7.0, PostgreSQL 16 (default table prefix). Multi-family device approval (Beacon Desktop Q-BD-6 option B): one nullable JSON column on the device requests that lists the families one approval offers, each with its state and the credential the host minted. Existing rows keep NULL (a single-family request, unchanged). No row is rewritten. The sliding client-token expiry needs no column: it caps at created_at (the issue time). Adding a nullable column is metadata-only. Run with psql.
+\set ON_ERROR_STOP on
+BEGIN;
+ALTER TABLE time_track_device_codes ADD families JSON DEFAULT NULL;
+COMMIT;
+```
+
+SQLite 3.35+ (`sqlite-up.sql`):
+
+```sql
+-- TimeTrackBundle 2.7.0, SQLite 3.35+ (default table prefix). Multi-family device approval (Beacon Desktop Q-BD-6 option B): one nullable JSON column on the device requests that lists the families one approval offers, each with its state and the credential the host minted. Existing rows keep NULL (a single-family request, unchanged). No row is rewritten. The sliding client-token expiry needs no column: it caps at created_at (the issue time). ADD COLUMN needs no table rebuild. Run with the sqlite3 CLI.
+.bail on
+BEGIN;
+ALTER TABLE time_track_device_codes ADD COLUMN families CLOB DEFAULT NULL;
+COMMIT;
+```
+
+### Sliding session expiry
+
+- **Behaviour change, on by default:** each refresh of a token's last-used time (at most every 5 minutes, only after
+  the account and credential checks pass) moves its expiry to min(now + `clients.session_idle_ttl`, issued +
+  `clients.session_absolute_ttl`). Defaults: 30 days idle, 90 days absolute. A token used at least once a month stays
+  signed in for up to 90 days; an unused one still expires at its initial expiry.
+- **`clients.token_ttl` is now the initial expiry only** (default 1 day): the lifetime of a token that is never used
+  after sign-in. Hosts that raised or lowered it to keep people signed in (for example Beacon's `token_ttl: 43200`) can
+  drop it and set the two new keys instead. A `token_ttl` above the idle window is never shortened by the slide.
+- The slide never revives an expired token, never touches a revoked (deleted) token, a disabled account or an inactive
+  credential, never moves an expiry backwards and never past the absolute cap. It is one conditional `UPDATE`, safe
+  under parallel requests and in worker mode.
+- `clients.session_idle_ttl` must not exceed `clients.session_absolute_ttl` (the container build fails otherwise); both
+  are at least 60 seconds. Hosts with `client_api.settings_provider` serve them through `ClientApiSettings`
+  (`sessionIdleTtlSeconds`, `sessionAbsoluteTtlSeconds`, new trailing constructor arguments); out-of-range values from a
+  provider are clamped (an idle window above the cap becomes the cap).
+- To keep the 2.6 fixed lifetime as closely as possible, set `session_absolute_ttl` to your `token_ttl` (the slide can
+  then never pass the issue time + `token_ttl`).
+
+### Several families in one approval
+
+- **Nothing to do for existing clients:** `device/code` without `families` and `device/token` without `scopeFamily`
+  behave as in 2.6. The `device/code` answer gains a `families` list (one entry for a single-family request).
+- **Hosts with their own approval page (Beacon):** `DeviceAuthorizationService::approve()` takes a new optional
+  `$families` argument (the ticked family keys). Without it only the request's own family is approved, so a page that
+  does not know about families never grants one the person did not see. To support several families: list
+  `approvableFamilies($request, $user)` (already filtered by the capabilities provider), show one checkbox per family,
+  pass the ticked keys, and call `deny()` when nothing is ticked. Keep your page's re-authentication (2FA) step as is:
+  the multi-family approval goes through the same page and service call.
+- `ClientApiGuard::deviceLinkOf()` also returns the token owner (`user`).
+- A credential minter is now asked once per ticked family in one approval (same device key); each family's credential
+  is revocable on its own.
 
 ## To 2.6.0
 
