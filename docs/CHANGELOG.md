@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+  - [Fixed (Unreleased)](#fixed-unreleased)
 - [[2.7.0] - 2026-12-01](#270---2026-12-01)
   - [Added (2.7.0)](#added-270)
   - [Changed (2.7.0)](#changed-270)
@@ -296,6 +297,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Documentation](#documentation-12)
 
 ## [Unreleased]
+
+### Fixed (Unreleased)
+
+- **Expired device approvals are revoked from the row as locked, never from an older read** (audit ZGC-L1). The
+  revocation of the credentials minted for tokens never fetched (2.7.0, ZFZ-L4) worked on the request as read without
+  a lock: a family token fetched meanwhile could have its credential revoked (the device had to sign in again), and an
+  approval committed meanwhile was deleted with its credential left unrevoked. Now `device/token` at the expiry and the
+  purge lock each expired request and read it again, remove it, commit, and only then revoke what it still holds. The
+  per-family exchange checks the expiry again under the request's lock (an expired family mints nothing and its
+  credentials are revoked), and `DoctrineOrmDeviceAuthorizationRepository::markConsumed()` refuses an expired request
+  (`AND expiresAt > :now`): the expiry revokes its credential instead. Whoever locks the row first wins.
+- **The device-request purge revokes every expired approval, not the first 500** (audit ZGC-L2).
+  `DeviceAuthorizationService::purgeExpired()` revokes and removes the expired approved requests in batches
+  (`PURGE_BATCH_SIZE`, 500; new optional `$batchSize` argument) until none is left, and the bundle store's
+  `purgeExpired()` `DELETE` now keeps approved rows (re-checked by the database after a lock wait, so an approval that
+  commits while it runs is kept for the next purge). Up to 2.7.0 every expired row was deleted, so approvals beyond the
+  first 500 lost their revocation.
+- **No duplicate revocations or audits** when two expiries of one request (a poll and a purge, two purges) run at once
+  (audit ZGC-I1): the second finds the row gone and revokes nothing.
+- **The purge no longer loads up to 500 managed requests** on the unauthenticated `device/code` path (audit ZGC-I2):
+  the bundle's store reads the ids only (new `DoctrineOrmDeviceAuthorizationRepository::findExpiredApprovedIds()`); each
+  request is then locked, removed and detached one by one.
+- **Docs** (audits ZGC-I3, ZGC-I5, ZGC-I6): SECURITY no longer says a forged family checkbox fails the form with 403
+  (since 2.7.0 it shows the request again, nothing decided); CONFIGURATION and UPGRADING say that switching sliding on
+  or off, or changing the windows, at runtime is not retroactive, and that with sliding on the effective idle window is
+  at least 300 s (the 5-minute touch).
+- **Tests** (audits ZGC-I7, ZFZ-I6): `DeviceExpiryRaceTest` plays each race deterministically (SQLite, MySQL, MariaDB,
+  PostgreSQL), and `LoadReadinessDatabaseTest` runs a purge in another process against an uncommitted approval of an
+  expired request (MySQL, MariaDB, PostgreSQL).
 
 ## [2.7.0] - 2026-12-01
 

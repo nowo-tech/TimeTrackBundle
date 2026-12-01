@@ -12,7 +12,9 @@ declare(strict_types=1);
  * Actions: `ledger`, `start`, `revoke` (1.34.0: revoke every stored client session by its id, as the owner),
  * `start-without-task` (1.36.0: start a timer without a task and keep it; only one may ever run), `correct` (1.40.0:
  * read the only entry by id and add 1 to its metadata counter `n` through `TimeEntryOperationsInterface::correct()` with
- * the version read), `revoke-session` (1.40.0: `revoke` through `ClientSessionRevokerInterface::revokeSession()` by id).
+ * the version read), `revoke-session` (1.40.0: `revoke` through `ClientSessionRevokerInterface::revokeSession()` by id),
+ * `device-purge` (2.7.1, audit ZGC-L1: `DeviceAuthorizationService::purgeExpired()`; the credentials it revoked are counted
+ * in `refused.device_code_expired`).
  */
 
 use Doctrine\ORM\EntityManagerInterface;
@@ -20,12 +22,16 @@ use Nowo\TimeTrackBundle\Client\ClientSessionRevokerInterface;
 use Nowo\TimeTrackBundle\Client\ClientTokenRevoker;
 use Nowo\TimeTrackBundle\Entry\TimeEntryCorrection;
 use Nowo\TimeTrackBundle\Entry\TimeEntryOperationsInterface;
+use Nowo\TimeTrackBundle\Enum\ClientApiAuditAction;
 use Nowo\TimeTrackBundle\Enum\ClientType;
 use Nowo\TimeTrackBundle\Enum\LedgerKind;
+use Nowo\TimeTrackBundle\Event\ClientApiEvent;
+use Nowo\TimeTrackBundle\Event\TimeTrackEvents;
 use Nowo\TimeTrackBundle\Exception\ActiveTimerConflictException;
 use Nowo\TimeTrackBundle\Exception\LedgerRefusedException;
 use Nowo\TimeTrackBundle\Exception\TimeEntryCorrectionException;
 use Nowo\TimeTrackBundle\Query\TimeEntryQueryInterface;
+use Nowo\TimeTrackBundle\Service\DeviceAuthorizationService;
 use Nowo\TimeTrackBundle\Service\TimerService;
 use Nowo\TimeTrackBundle\Tests\Fixtures\FunctionalEntity\AppUser;
 use Nowo\TimeTrackBundle\Tests\Stub\StubTimesheetApproverProvider;
@@ -35,6 +41,7 @@ use Nowo\TimeTrackBundle\Tests\Support\FunctionalKernel;
 use Nowo\TimeTrackBundle\WorkingTime\BalanceLedger;
 use Nowo\TransactionContract\TransientStorageFailure;
 use Symfony\Component\DependencyInjection\ContainerInterface;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
@@ -45,6 +52,7 @@ $kernel = new FunctionalKernel([
     'timesheets'   => ['enabled' => true, 'scope_provider' => FixedScopeProvider::class, 'approver_provider' => StubTimesheetApproverProvider::class],
     'working_time' => ['enabled' => true, 'calendar_provider' => FixedWorkingCalendar::class],
     'entries'      => ['allow_without_task' => true],
+    'client_api'   => ['device_flow' => ['enabled' => true]],
 ], debug: false);
 $kernel->boot();
 $container = $kernel->getContainer()->get('test.service_container');
@@ -60,7 +68,9 @@ $revoker   = $container->get(ClientTokenRevoker::class);
 $sessions2 = $container->get(ClientSessionRevokerInterface::class);
 $entryOps  = $container->get(TimeEntryOperationsInterface::class);
 $query     = $container->get(TimeEntryQueryInterface::class);
-if (!$em instanceof EntityManagerInterface || !$scopes instanceof FixedScopeProvider || !$approvers instanceof StubTimesheetApproverProvider || !$ledger instanceof BalanceLedger || !$timers instanceof TimerService || !$revoker instanceof ClientTokenRevoker || !$sessions2 instanceof ClientSessionRevokerInterface || !$entryOps instanceof TimeEntryOperationsInterface || !$query instanceof TimeEntryQueryInterface) {
+$devices   = $container->get(DeviceAuthorizationService::class);
+$events    = $container->get('event_dispatcher');
+if (!$em instanceof EntityManagerInterface || !$scopes instanceof FixedScopeProvider || !$approvers instanceof StubTimesheetApproverProvider || !$ledger instanceof BalanceLedger || !$timers instanceof TimerService || !$revoker instanceof ClientTokenRevoker || !$sessions2 instanceof ClientSessionRevokerInterface || !$entryOps instanceof TimeEntryOperationsInterface || !$query instanceof TimeEntryQueryInterface || !$devices instanceof DeviceAuthorizationService || !$events instanceof EventDispatcherInterface) {
     throw new LogicException('The functional kernel lacks a service of the worker.');
 }
 $owner    = $em->find(AppUser::class, (int) $ownerId);
@@ -72,6 +82,11 @@ $scopes->memberships  = [$ownerId => ['org-a'], $approverId => ['org-a']];
 $approvers->approvers = ['org-a' => [$approverId => [$ownerId]]];
 
 $report = ['ok' => 0, 'refused' => [], 'errors' => [], 'detached' => 0];
+$events->addListener(TimeTrackEvents::CLIENT_API, static function (ClientApiEvent $event) use (&$report): void {
+    if ($event->action === ClientApiAuditAction::DeviceDenied && $event->reason === DeviceAuthorizationService::EXPIRED_UNCLAIMED) {
+        $report['refused'][DeviceAuthorizationService::EXPIRED_UNCLAIMED] = ($report['refused'][DeviceAuthorizationService::EXPIRED_UNCLAIMED] ?? 0) + 1;
+    }
+});
 fgets(\STDIN); // The start signal.
 // 1.34.0 `revoke`: every process revokes the same sessions (ids read once, before the loop), in the same order.
 $sessions = $action === 'revoke' || $action === 'revoke-session' ? array_map(strval(...), $em->getConnection()->fetchFirstColumn('SELECT id FROM time_track_client_tokens ORDER BY id')) : [];
@@ -91,6 +106,11 @@ for ($i = 0; $i < (int) $count; ++$i) {
                 $report['refused']['transient'] = ($report['refused']['transient'] ?? 0) + 1;
             }
             $report['detached'] += $em->contains($owner) ? 0 : 1;
+
+            continue;
+        }
+        if ($action === 'device-purge') {
+            $report['ok'] += $devices->purgeExpired();
 
             continue;
         }

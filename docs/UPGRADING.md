@@ -2,6 +2,7 @@
 
 ## Table of contents
 
+- [To 2.7.1](#to-271)
 - [To 2.7.0](#to-270)
   - [Schema (2.7.0)](#schema-270)
   - [Sliding session expiry](#sliding-session-expiry)
@@ -138,6 +139,26 @@
 - [To 1.3.0](#to-130)
   - [Twig Extra Bundle (REQ-TWIG-004)](#twig-extra-bundle-req-twig-004)
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
+
+## To 2.7.1
+
+From **2.7.0** (a patch: no schema change, no code change needed).
+
+- **Custom device-request stores:** `DeviceAuthorizationService::purgeExpired()` now removes the expired approved
+  requests itself (each read again, removed, then its unfetched credentials revoked) in batches of
+  `DeviceAuthorizationService::PURGE_BATCH_SIZE` (500) until none is left, and only then calls the store's
+  `purgeExpired()`. The bundle's Doctrine store keeps approved rows in that final `DELETE`, and its `markConsumed()`
+  answers false once the request expired; a store of your own should do the same (an expired approved request is then
+  revoked at the next purge or poll instead of exchanged). Calling the bundle store's `purgeExpired()` directly no
+  longer deletes approved rows: purge through the service (the `nowo:time-track:client-tokens:purge` command does).
+- **Sliding expiry settings are not retroactive.** Switching `clients.session_sliding` on or off, or changing
+  `session_idle_ttl` / `session_absolute_ttl`, at runtime (settings provider) or in a deploy acts on the next slide of
+  each token: an expiry already written is never shortened (a lower cap, or sliding turned off, does not end tokens
+  that already slid past it; revoke them, or "sign out everywhere", to end them now) and turning sliding on does not
+  extend tokens until they are next used.
+- **Effective idle window with sliding on: at least 300 s.** A used token is refreshed at most every 5 minutes, so a
+  `session_idle_ttl` below 300 s can let a token in steady use expire between two refreshes. Use 300 s or more (the
+  value is not clamped).
 
 ## To 2.7.0
 

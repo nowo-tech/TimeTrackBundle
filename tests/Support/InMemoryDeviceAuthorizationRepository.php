@@ -67,7 +67,7 @@ final class InMemoryDeviceAuthorizationRepository implements DeviceAuthorization
 
     public function markConsumed(DeviceAuthorization $authorization): bool
     {
-        if (isset($this->consumed[$authorization->getId()]) || $authorization->getStatus() !== DeviceAuthorizationStatus::Approved) {
+        if (isset($this->consumed[$authorization->getId()]) || $authorization->getStatus() !== DeviceAuthorizationStatus::Approved || $authorization->isExpired($this->now())) {
             return false;
         }
 
@@ -89,11 +89,12 @@ final class InMemoryDeviceAuthorizationRepository implements DeviceAuthorization
         return array_slice($expired, 0, $limit);
     }
 
+    /** Since 2.7.1 (audits ZGC-L1, ZGC-L2): keeps the approved requests, as the bundle's Doctrine store does. */
     public function purgeExpired(): int
     {
         $purged = 0;
         foreach ($this->items as $id => $item) {
-            if ($item->isExpired($this->now())) {
+            if ($item->isExpired($this->now()) && $item->getStatus() !== DeviceAuthorizationStatus::Approved) {
                 unset($this->items[$id]);
                 ++$purged;
             }

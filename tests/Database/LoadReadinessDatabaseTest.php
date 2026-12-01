@@ -12,6 +12,7 @@ use Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
 use Doctrine\DBAL\Platforms\PostgreSQLPlatform;
 use Doctrine\DBAL\Tools\DsnParser;
 use Nowo\TimeTrackBundle\Client\ClientTokenRevoker;
+use Nowo\TimeTrackBundle\Entity\DeviceAuthorization;
 use Nowo\TimeTrackBundle\Entity\TimeEntry;
 use Nowo\TimeTrackBundle\Entry\TimeEntryCorrection;
 use Nowo\TimeTrackBundle\Entry\TimeEntryOperationsInterface;
@@ -19,6 +20,8 @@ use Nowo\TimeTrackBundle\Enum\ClientScope;
 use Nowo\TimeTrackBundle\Enum\ClientSessionRevocation;
 use Nowo\TimeTrackBundle\Enum\ClientType;
 use Nowo\TimeTrackBundle\Enum\TimeEntrySource;
+use Nowo\TimeTrackBundle\Event\ClientApiEvent;
+use Nowo\TimeTrackBundle\Event\TimeTrackEvents;
 use Nowo\TimeTrackBundle\EventSubscriber\StorageFailureSubscriber;
 use Nowo\TimeTrackBundle\Exception\PeriodLockedException;
 use Nowo\TimeTrackBundle\Exception\TimeEntryCorrectionException;
@@ -29,6 +32,7 @@ use Nowo\TimeTrackBundle\Query\TimeEntryQueryInterface;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmTimeEntryRepository;
 use Nowo\TimeTrackBundle\Repository\TimeEntryRepositoryInterface;
 use Nowo\TimeTrackBundle\Service\ClientAuthService;
+use Nowo\TimeTrackBundle\Service\DeviceAuthorizationService;
 use Nowo\TimeTrackBundle\Tests\Fixtures\FunctionalEntity\AppUser;
 use Nowo\TimeTrackBundle\Tests\Functional\FunctionalTestCase;
 use Nowo\TimeTrackBundle\Tests\Stub\StubTimesheetApproverProvider;
@@ -39,6 +43,7 @@ use Nowo\TimeTrackBundle\Tests\Support\TimesheetFixtures;
 use Nowo\TimeTrackBundle\Timesheet\PeriodLockGuard;
 use Nowo\TransactionContract\TransientStorageFailure;
 use Nowo\TransactionDoctrine\ConflictCode;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
 use function array_map;
 use function fclose;
@@ -66,6 +71,8 @@ use const PHP_BINARY;
  *   is `conflict`); a correction behind the owner's lock fails with nothing committed and the retry corrects; two
  *   processes revoking the same sessions through `revokeSession()` revoke each once.
  * - 2.5.0: a void behind the owner's lock answers 409 + `CONFLICT_001` with nothing written; the retry voids.
+ * - 2.7.1: a purge in another process racing an uncommitted approval of an expired device request never deletes it
+ *   unrevoked.
  */
 final class LoadReadinessDatabaseTest extends FunctionalTestCase
 {
@@ -77,6 +84,7 @@ final class LoadReadinessDatabaseTest extends FunctionalTestCase
             'manual_entries' => ['enabled' => true],
             'timesheets'     => ['enabled' => true, 'scope_provider' => FixedScopeProvider::class, 'approver_provider' => StubTimesheetApproverProvider::class],
             'working_time'   => ['enabled' => true, 'calendar_provider' => FixedWorkingCalendar::class],
+            'client_api'     => ['device_flow' => ['enabled' => true]],
         ];
     }
 
@@ -457,6 +465,56 @@ final class LoadReadinessDatabaseTest extends FunctionalTestCase
         self::assertSame(3600, (int) $connection->fetchOne('SELECT duration_seconds FROM time_track_entries WHERE id = ?', [$entry->getId()]));
     }
 
+    /**
+     * 2.7.1 (audits ZGC-L1, ZGC-I7): a purge in another process runs while an approval of an expired request holds the
+     * request's row lock and has not committed. Whoever locks the row first wins, and either way the credential is
+     * revoked exactly once: the purge waits, its `DELETE` sees the approval and keeps the row, and the next purge revokes
+     * it; or (a slow worker) the purge reads the committed approval and revokes it itself. Up to 2.7.0 the purge's
+     * `DELETE` waited for the lock and then deleted the approved row unrevoked (an orphan credential).
+     */
+    public function testAPurgeRacingAnApprovalNeverDeletesItUnrevoked(): void
+    {
+        $request = new DeviceAuthorization(DeviceAuthorizationService::hash('race-device'), DeviceAuthorizationService::hash('race-user'), ClientType::Desktop, 'Laptop', ['timer:read'], new DateTimeImmutable('-1 hour'), new DateTimeImmutable('-2 hours'));
+        $this->entityManager()->persist($request);
+        $this->entityManager()->flush();
+        $revoked = [];
+        $events  = self::getContainer()->get('event_dispatcher');
+        self::assertInstanceOf(EventDispatcherInterface::class, $events);
+        $events->addListener(TimeTrackEvents::CLIENT_API, static function (ClientApiEvent $event) use (&$revoked): void {
+            if ($event->reason === DeviceAuthorizationService::EXPIRED_UNCLAIMED) {
+                $revoked[] = (string) $event->credentialId;
+            }
+        });
+
+        // The approval: the request's row lock, then the approved state, not committed yet.
+        $approval = $this->otherConnection();
+        $approval->beginTransaction();
+        try {
+            $approval->fetchOne('SELECT id FROM time_track_device_codes WHERE id = ? FOR UPDATE', [$request->getId()]);
+            $approval->executeStatement('UPDATE time_track_device_codes SET status = ?, user_id = ?, credential_id = ? WHERE id = ?', ['approved', $this->user->getId(), 'cred-race', $request->getId()]);
+            $running = $this->spawn('device-purge', 1, 1);
+            usleep(1_000_000); // The purge reached the request's lock.
+            $approval->commit();
+        } finally {
+            $approval->close();
+        }
+        [$report] = $this->collect($running);
+        self::assertSame([], $report['errors'], (string) json_encode($report));
+
+        $connection = $this->entityManager()->getConnection();
+        if ((int) $connection->fetchOne('SELECT COUNT(*) FROM time_track_device_codes') === 1) {
+            self::assertSame(0, $report['refused'][DeviceAuthorizationService::EXPIRED_UNCLAIMED] ?? 0);
+            self::assertSame('approved', $connection->fetchOne('SELECT status FROM time_track_device_codes'), 'the purge kept the approved row');
+            $devices = self::getContainer()->get(DeviceAuthorizationService::class);
+            self::assertInstanceOf(DeviceAuthorizationService::class, $devices);
+            self::assertSame(1, $devices->purgeExpired());
+            self::assertSame(['cred-race'], $revoked, 'the next purge revokes it');
+        } else {
+            self::assertSame(1, $report['refused'][DeviceAuthorizationService::EXPIRED_UNCLAIMED] ?? 0, 'deleted, so revoked by the worker: ' . json_encode($report));
+        }
+        self::assertSame(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM time_track_device_codes'));
+    }
+
     private function versionOf(TimeEntryQueryInterface $query, string $entryId): string
     {
         return ($query->find($entryId) ?? self::fail('no entry ' . $entryId))->version();
@@ -468,6 +526,16 @@ final class LoadReadinessDatabaseTest extends FunctionalTestCase
      * @return list<array{ok: int, refused: array<string, int>, errors: array<string, int>, detached: int}>
      */
     private function workers(string $action, int $count, int $processes): array
+    {
+        return $this->collect($this->spawn($action, $count, $processes));
+    }
+
+    /**
+     * Starts `$processes` workers of the action and gives them the start signal once every one booted its kernel.
+     *
+     * @return list<array{0: resource, 1: array<int, resource>}>
+     */
+    private function spawn(string $action, int $count, int $processes): array
     {
         $running = [];
         for ($i = 0; $i < $processes; ++$i) {
@@ -482,6 +550,19 @@ final class LoadReadinessDatabaseTest extends FunctionalTestCase
             fwrite($pipes[0], "go\n");
             fclose($pipes[0]);
         }
+
+        return $running;
+    }
+
+    /**
+     * Waits for the workers and reads their reports.
+     *
+     * @param list<array{0: resource, 1: array<int, resource>}> $running
+     *
+     * @return list<array{ok: int, refused: array<string, int>, errors: array<string, int>, detached: int}>
+     */
+    private function collect(array $running): array
+    {
         $reports = [];
         foreach ($running as [$process, $pipes]) {
             $out = (string) stream_get_contents($pipes[1]);

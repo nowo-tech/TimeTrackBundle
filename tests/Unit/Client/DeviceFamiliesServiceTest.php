@@ -184,6 +184,24 @@ final class DeviceFamiliesServiceTest extends TestCase
         self::assertContains('device_denied:chat:device_code_expired', $this->audit());
     }
 
+    /** Audit ZGC-L2 (2.7.1): a store without row locks is purged in batches too; nothing approved is deleted unrevoked. */
+    public function testThePurgeRevokesEveryApprovedRequestBatchByBatch(): void
+    {
+        $service = $this->service();
+        foreach (['A', 'B', 'C'] as $name) {
+            $grant   = $service->startFamily(ClientType::Desktop, $name, $this->time());
+            $pending = $service->findPending($grant->userCode, $this->user);
+            self::assertInstanceOf(DeviceAuthorization::class, $pending);
+            $service->approve($pending, $this->user);
+        }
+        $this->stack->clock->sleep(601);
+
+        self::assertSame(0, $this->stack->devices->purgeExpired(), 'the store keeps approved requests');
+        self::assertSame(3, $service->purgeExpired(2));
+        self::assertSame([['cred-1', 'time'], ['cred-2', 'time'], ['cred-3', 'time']], $this->minter->revoked);
+        self::assertSame([], $this->stack->devices->all());
+    }
+
     public function testTheEntityKeepsSingleFamilyRequestsAsBefore(): void
     {
         $single = new DeviceAuthorization('d', 'u', ClientType::Desktop, 'x', ['timer:read'], new DateTimeImmutable('+1 hour'), new DateTimeImmutable());

@@ -44,7 +44,8 @@ first lock of a unit ([One lock order](HIGH-LOAD.md#one-lock-order)).
 | Client session by ids (`ClientSessionRevokerInterface::revokeSession()`, 1.40.0) | One statement | The `DELETE` by id: of two concurrent calls one revokes, the other answers `NotFound`; idempotent | `TransientStorageFailure`, nothing committed |
 | Retention purge, console commands | Statement-only units in batches | Idempotent batches | Console error: run it again |
 | Sliding client-token expiry (2.7.0, opt-in `clients.session_sliding`; every 5-minute touch of an accepted request) | One conditional statement, no transaction of its own | `UPDATE … SET expires_at = :new WHERE id = ? AND expires_at > :now AND expires_at < :new`: parallel requests never move it backwards, an expired or deleted (revoked) token is never touched; nothing is kept between requests (worker mode) | None: a lost race leaves the later expiry |
-| Multi-family device approval and per-family exchange (2.7.0) | One unit under the request's row lock (`SELECT … FOR UPDATE`), read again | Approval refused unless still pending; each family's state (`approved` → `issued` / `closed`) moves under the lock, so two parallel polls of one family mint one token | The loser of a race answers `expired_token` (family already fetched) or the request's current state |
+| Multi-family device approval and per-family exchange (2.7.0) | One unit under the request's row lock (`SELECT … FOR UPDATE`), read again | Approval refused unless still pending; each family's state (`approved` → `issued` / `closed`) moves under the lock, so two parallel polls of one family mint one token; since 2.7.1 the expiry is checked again under the lock (an expired family mints nothing) | The loser of a race answers `expired_token` (family already fetched) or the request's current state |
+| Expiry of a device request (2.7.1, audits ZGC-L1, ZGC-L2: `device/token` after the expiry, `purgeExpired()` from `device/code` and the purge command) | One unit per expired request: locked (`SELECT … FOR UPDATE`) and read again, removed, committed; the credentials it still holds (approved, never fetched) are revoked **after** the commit. The purge reads the ids of the expired approved requests (scalars, in batches of 500 until none is left), then one unit each; its final `DELETE` keeps approved rows. The single-family exchange's `markConsumed()` is conditional on `expires_at > :now` | Row lock, whoever locks first wins: an exchange before leaves the family `issued` (not revoked) or the request `consumed`; an exchange after finds the row gone (`expired_token`); an approval that commits while the `DELETE` waits is re-checked by the database and kept for the next purge; a second expiry of the same request finds it gone (one revocation, one audit) | `expired_token` for the device; a lock wait in the purge is 409 + `CONFLICT_001` on `device/code` (nothing committed for that request) |
 
 **Subjects and activity types (2.1.0, Beacon spec 256).** No new lock: the timer writes keep the order owner → timer →
 entries, and the host providers (`canLog`, `describe`, activity types) are asked **before** the owner's lock, so a slow
@@ -167,6 +168,13 @@ to `TransactionRunnerInterface`.
   committed, both user mappings, private and shared manager).
 - Races: `tests/Functional/ConcurrencyWaveTest.php` (QO-L3 import under the owner locks, QO-L4 audit row under the
   timesheet lock), `LoadReadiness*Test.php`, `MonitoringLoadReadinessTest.php`, `ImportedEntriesTest.php`.
+- Device-request expiry (2.7.1, audits ZGC-I7 / ZFZ-I6): `tests/Functional/DeviceExpiryRaceTest.php` plays every
+  order deterministically (a clock hook commits the concurrent write behind the bundle's manager: a family fetched, an
+  approval, the expiry, a second expiry; the purge in batches), and `tests/Database/LoadReadinessDatabaseTest.php` runs
+  a purge in another process while an approval of an expired request holds its row lock (MySQL, MariaDB, PostgreSQL).
+  Two processes exchanging families of one request at once are not run cross-process: the exchange and the expiry share
+  the one row lock replayed above, and a worker would need a signed-in host user and a family minter shared across
+  processes, which the worker kernel does not have.
 
 ## Residual risks
 

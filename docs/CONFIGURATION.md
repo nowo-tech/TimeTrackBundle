@@ -231,6 +231,14 @@ Served on every request by `ClientApiSettingsProviderInterface` (a DB-backed pro
 Expiry times compare the database clock values written by PHP: keep the application servers on NTP and in one time zone
 (or UTC) so the 5-minute touch, the idle window and the cap mean the same on every node.
 
+- **Not retroactive** (audit ZGC-I5). A change of these settings, at runtime or in a deploy, acts on each token's next
+  slide only: an expiry already written is never shortened (sliding turned off, or a lower idle window or cap, leaves
+  tokens that already slid as they are until that expiry; revoke them, or "sign out everywhere", to end them now), and
+  turning sliding on extends a token only when it is next used.
+- **Effective minimum idle window: 300 s** (audit ZGC-I6). With sliding on, a used token is refreshed at most every
+  5 minutes, so a `session_idle_ttl` below 300 s can let a token in steady use expire between two refreshes. The value
+  is accepted as given (60 s minimum, not clamped to 300): use 300 s or more.
+
 ## Client API 1.9
 
 Contract v0.2 ([CLIENT-API](CLIENT-API.md)). Every service id below is optional; `null` keeps the bundle default.
