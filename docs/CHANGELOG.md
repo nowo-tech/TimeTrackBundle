@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+  - [Added (2.10.1, unreleased)](#added-2101-unreleased)
+  - [Fixed (2.10.1, unreleased)](#fixed-2101-unreleased)
+  - [Tests (2.10.1, unreleased)](#tests-2101-unreleased)
+  - [Documentation (2.10.1, unreleased)](#documentation-2101-unreleased)
 - [[2.10.0] - 2026-12-02](#2100---2026-12-02)
   - [Added (2.10.0, unreleased)](#added-2100-unreleased)
   - [Security (2.10.0, unreleased)](#security-2100-unreleased)
@@ -315,6 +319,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Documentation](#documentation-12)
 
 ## [Unreleased]
+
+### Added (2.10.1, unreleased)
+
+- `Repository\LockingCredentialClientTokenRepositoryInterface::lockSessionsByCredentialId()` (optional store capability
+  on top of `DeviceClientTokenRepositoryInterface`; the Doctrine store implements it): the sessions of one credential
+  read with `SELECT … FOR UPDATE` through `time_track_client_tokens_credential_idx`, in id order, scalar columns only.
+  A separate interface, so a custom store written for 2.10.0 needs no change.
+
+### Fixed (2.10.1, unreleased)
+
+- **Audit ZHS-1 (Low):** `ClientTokenRevoker::revokeByCredential()` found the credential's sessions with a plain read.
+  Called inside a host transaction that had already read (MySQL / MariaDB REPEATABLE READ), it missed a time session
+  issued from the credential after that snapshot: the time token itself was still deleted, but its device was not
+  ended, so the device's family tokens stayed valid until they expired or were revoked (same owner). The credential's
+  sessions are now found with a credential-scoped locking read in a unit of its own (a savepoint inside the host's
+  transaction), which sees the latest committed rows whatever the snapshot; the lock order stays the cascade's (time
+  rows first, then each device's rows). A custom store without the new interface keeps the plain read. The 2.10.0
+  notes below claimed this case was closed for `revokeByCredential()` too; it was only for time sessions that existed
+  in the host's snapshot.
+
+### Tests (2.10.1, unreleased)
+
+- `LoadReadinessDatabaseTest` (MySQL 8.4, MariaDB 11.4, PostgreSQL 16, DBAL 3 and 4): `revokeByCredential()` inside a
+  host transaction with an older snapshot ends the chat token of a device another process signed in from the credential
+  and exchanged since (worker action `issue-exchange`; fails on MySQL and MariaDB with the plain read); the credential's
+  locking read leaves another credential of the owner free (plan printed, the credential index and a `ref` access
+  asserted on MySQL / MariaDB). `DeviceExchangeClientApiTest`: the locking read returns exactly the plain read's
+  sessions (expired and other owners' tokens of the credential included, look-alikes excluded, id order); a custom store
+  without the capability still ends the device through the plain read.
+
+### Documentation (2.10.1, unreleased)
+
+- SECURITY.md, USAGE.md, UPGRADING.md: the `revokeByCredential()` claim of 2.10.0 narrowed and the 2.10.1 fix documented
+  (ZHS-1); USAGE: keep a host transaction around a revocation short, its locks are held until commit (ZHS-5).
+- UPGRADING "To 2.10.0" and CONCURRENCY.md: without the device index MySQL locks every token of the owner, MariaDB the
+  whole table (ZHS-2).
+- CONCURRENCY.md and spec 014 FR-DL-003: the exchange serialises per time session, not per device; residual of two
+  linked time sessions of one device each keeping a family token (ZHS-3); residual deadlock of a cascade of one linked
+  time session vs an exchange of the other, retry-safe, as in 2.9.0 (ZHS-4); the credential lock's order and deadlock
+  pairs. Spec Kit `specs/014-device-scoped-lock/` FR-DL-004.
 
 ## [2.10.0] - 2026-12-02
 

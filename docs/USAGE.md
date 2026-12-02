@@ -180,8 +180,13 @@ session of the credential ends its whole device first — the tokens of every fa
 minted with their own credentials) end too, audited `token_revoked` with the reason `device_revoked`, and their
 orphaned credentials are handed to `OrphanedCredentialRevokerInterface`. The count stays the credential's own tokens.
 A lock conflict of the cascade throws `TransientStorageFailure` with nothing deleted: retry. Since 2.10.0 the cascade
-reads the device's sessions with a device-scoped locking read (audit ZHP-L1), so it may also run inside your own
-transaction after you have read (MySQL / MariaDB REPEATABLE READ): it still ends the tokens an exchange committed since.
+reads the device's sessions with a device-scoped locking read (audit ZHP-L1), and since 2.10.1 the credential's time
+sessions are found with a credential-scoped locking read (audit ZHS-1; 2.10.0 read them plainly and missed a time
+session issued after your transaction's first read), so it may also run inside your own transaction after you have read
+(MySQL / MariaDB REPEATABLE READ): it still ends the devices signed in from the credential and the tokens an exchange
+committed since. Keep that transaction short (audit ZHS-5): the locks it takes — the credential's and the device's
+rows, and on MySQL / MariaDB next-key locks on their indexes — are held until you commit, so sign-ins and exchanges
+next to them wait until then.
 
 **`ClientTokenRevoker::revokeById(ClientSessionId|string $sessionId, UserInterface $actor): ClientSessionRevocation`** (1.34.0) —
 "sign out this device": ends one session (`ClientToken::getId()`, a UUID) at once; its Bearer token answers `401` on the

@@ -35,7 +35,7 @@ use const SORT_STRING;
 /**
  * Doctrine ORM store of the hashed client tokens.
  */
-final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepositoryInterface, CredentialClientTokenRepositoryInterface, ClientSessionRepositoryInterface, UserClientTokenRepositoryInterface, SlidingClientTokenRepositoryInterface, LockingDeviceClientTokenRepositoryInterface
+final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepositoryInterface, CredentialClientTokenRepositoryInterface, ClientSessionRepositoryInterface, UserClientTokenRepositoryInterface, SlidingClientTokenRepositoryInterface, LockingDeviceClientTokenRepositoryInterface, LockingCredentialClientTokenRepositoryInterface
 {
     /** Since 2.10.0: the scalar columns of a session read (never the token hash). */
     private const SESSION_COLUMNS = ['t.id AS id', 'IDENTITY(t.user) AS ownerId', 't.credentialId AS credentialId', 't.clientType AS clientType', 't.scopeFamily AS scopeFamily', 't.deviceKey AS deviceKey'];
@@ -336,28 +336,19 @@ final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepo
      */
     public function findSessionsByCredentialId(string $credentialId): array
     {
-        if ($credentialId === '') {
-            return [];
-        }
-        /** @var list<array<string, mixed>> $rows */
-        $rows = $this->entityManager->createQueryBuilder()
-            ->select('t.id AS id', 'IDENTITY(t.user) AS ownerId', 't.credentialId AS credentialId', 't.clientType AS clientType', 't.scopeFamily AS scopeFamily', 't.deviceKey AS deviceKey')
-            ->from(ClientToken::class, 't')
-            ->where('t.credentialId = :credential')
-            ->setParameter('credential', $credentialId)
-            ->orderBy('t.id', 'ASC')
-            ->getQuery()
-            ->getArrayResult();
-        $sessions = [];
-        foreach ($rows as $row) {
-            $owner = $row['ownerId'] ?? null;
-            $id    = $row['id'] ?? null;
-            if (is_string($id) && (is_string($owner) || is_int($owner)) && ($row['credentialId'] ?? null) === $credentialId) {
-                $sessions[] = $this->sessionRecord($id, (string) $owner, $row);
-            }
-        }
+        return $this->credentialSessions($credentialId, false);
+    }
 
-        return $sessions;
+    /**
+     * Since 2.10.1 (audit ZHS-1): {@see self::findSessionsByCredentialId()} as a locking read (`SELECT … FOR UPDATE`):
+     * one equality lookup on `credential_id` through `time_track_client_tokens_credential_idx`, in id order (on InnoDB the
+     * secondary index carries the primary key, so the rows are locked in that order without a sort), scalars only, never the hash; the
+     * credential compared again byte for byte in PHP. Not bound to an owner: a credential is the host's id of one
+     * secret, and the plain read is not owner-bound either.
+     */
+    public function lockSessionsByCredentialId(string $credentialId): array
+    {
+        return $this->credentialSessions($credentialId, true);
     }
 
     /**
@@ -380,6 +371,41 @@ final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepo
             ->setParameter('credential', $credentialId)
             ->getQuery()
             ->getSingleScalarResult();
+    }
+
+    /**
+     * The sessions of exactly this credential (byte for byte: a case-insensitive collation may return look-alikes), read
+     * plainly or with a write lock.
+     *
+     * @return list<ClientSessionRecord>
+     */
+    private function credentialSessions(string $credentialId, bool $lock): array
+    {
+        if ($credentialId === '') {
+            return [];
+        }
+        $query = $this->entityManager->createQueryBuilder()
+            ->select(...self::SESSION_COLUMNS)
+            ->from(ClientToken::class, 't')
+            ->where('t.credentialId = :credential')
+            ->setParameter('credential', $credentialId)
+            ->orderBy('t.id', 'ASC')
+            ->getQuery();
+        if ($lock) {
+            $query->setLockMode(LockMode::PESSIMISTIC_WRITE);
+        }
+        /** @var list<array<string, mixed>> $rows */
+        $rows     = $query->getArrayResult();
+        $sessions = [];
+        foreach ($rows as $row) {
+            $owner = $row['ownerId'] ?? null;
+            $id    = $row['id'] ?? null;
+            if (is_string($id) && (is_string($owner) || is_int($owner)) && ($row['credentialId'] ?? null) === $credentialId) {
+                $sessions[] = $this->sessionRecord($id, (string) $owner, $row);
+            }
+        }
+
+        return $sessions;
     }
 
     /**

@@ -22,6 +22,7 @@ use Nowo\TimeTrackBundle\Event\ClientApiEvent;
 use Nowo\TimeTrackBundle\Event\TimeTrackEvents;
 use Nowo\TimeTrackBundle\Exception\DeviceExchangeRefusedException;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmClientTokenRepository;
+use Nowo\TimeTrackBundle\Repository\LockingCredentialClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\LockingDeviceClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Service\ClientAuthService;
 use Nowo\TimeTrackBundle\Service\DeviceAuthorizationService;
@@ -596,6 +597,65 @@ final class DeviceExchangeClientApiTest extends FunctionalTestCase
         self::assertSame([[$id, (string) $this->user->getId(), 'time', null]], array_map(static fn (ClientSessionRecord $s): array => [$s->id, $s->ownerId, $s->scopeFamily, $s->deviceKey], $sessions));
         self::assertSame([], $store->findSessionsByCredentialId(''));
         self::assertSame([], $store->findSessionsByCredentialId('cred-b'));
+    }
+
+    /**
+     * Audit ZHS-1 (2.10.1): the locking read of a credential's sessions returns exactly what the plain read returns — the
+     * credential's tokens (expired ones included), byte for byte, once each, in id order — and nothing for an empty,
+     * unknown or look-alike credential.
+     */
+    public function testTheLockingCredentialReadIsTheCredentialsSessionsOnly(): void
+    {
+        $auth = self::getContainer()->get(ClientAuthService::class);
+        self::assertInstanceOf(ClientAuthService::class, $auth);
+        $other = $this->createUser('other@example.com');
+        $auth->issueToken($this->user, ClientType::Desktop, 'cred-a');
+        $auth->issueToken($this->user, ClientType::Desktop, 'cred-a');
+        $auth->issueToken($other, ClientType::Desktop, 'cred-a');
+        $auth->issueFamilyToken($this->user, ClientType::Desktop, 'cred-chat', 'chat', ['chat:read'], 'device-1');
+        $auth->issueToken($this->user, ClientType::Desktop, 'CRED-A');
+        $this->entityManager()->getConnection()->executeStatement("UPDATE time_track_client_tokens SET expires_at = ? WHERE credential_id = 'cred-a' AND user_id = ?", [new DateTimeImmutable('2020-01-01 00:00:00'), $other->getId()], [Types::DATETIME_IMMUTABLE]);
+        $store = self::getContainer()->get(DoctrineOrmClientTokenRepository::class);
+        self::assertInstanceOf(DoctrineOrmClientTokenRepository::class, $store);
+
+        $locked = $store->inTransaction(static fn (): array => $store->lockSessionsByCredentialId('cred-a'));
+        self::assertEquals($store->findSessionsByCredentialId('cred-a'), $locked, 'the same sessions as the plain read');
+        self::assertCount(3, $locked, 'every token of the credential, an expired one included, whoever owns it');
+        $ids    = array_map(static fn (ClientSessionRecord $s): string => $s->id, $locked);
+        $sorted = $ids;
+        sort($sorted, SORT_STRING);
+        self::assertSame($sorted, $ids, 'in id order, each once');
+        self::assertSame(['cred-chat'], array_map(static fn (ClientSessionRecord $s): ?string => $s->credentialId, $store->inTransaction(static fn (): array => $store->lockSessionsByCredentialId('cred-chat'))));
+        self::assertSame([], $store->lockSessionsByCredentialId(''));
+        self::assertSame([], $store->inTransaction(static fn (): array => $store->lockSessionsByCredentialId('cred-b')));
+        self::assertSame([], $store->inTransaction(static fn (): array => $store->lockSessionsByCredentialId('cred-a ')), 'a look-alike credential locks nothing');
+    }
+
+    /**
+     * Audit ZHS-1 (2.10.1): with a custom store without {@see LockingCredentialClientTokenRepositoryInterface},
+     * `revokeByCredential()` keeps the plain read of the credential's sessions and still ends the whole device.
+     */
+    public function testRevokingACredentialWithACustomStoreWithoutTheLockingReadStillEndsTheDevice(): void
+    {
+        $time = $this->login();
+        $this->entityManager()->getConnection()->executeStatement("UPDATE time_track_client_tokens SET credential_id = 'app-cred-plain' WHERE scope_family = 'time'");
+        $families = $this->families($this->exchange($time, ['chat', 'tasks']));
+        $revoker  = self::getContainer()->get(ClientTokenRevoker::class);
+        self::assertInstanceOf(ClientTokenRevoker::class, $revoker);
+        $cascade = self::getContainer()->get(DeviceSessionCascade::class);
+        self::assertInstanceOf(DeviceSessionCascade::class, $cascade);
+        $doctrine = self::getContainer()->get(DoctrineOrmClientTokenRepository::class);
+        self::assertInstanceOf(DoctrineOrmClientTokenRepository::class, $doctrine);
+        $plain = new PlainDeviceClientTokenStore($doctrine);
+
+        self::assertSame(1, ServiceCopy::with($revoker, ['deviceCascade' => ServiceCopy::with($cascade, ['tokens' => $plain])])->revokeByCredential('app-cred-plain', $this->user));
+        self::assertSame(1, $plain->plainCredentialReads, 'the plain read of the credential\'s sessions');
+        self::assertSame(1, $plain->plainReads, 'and of the device\'s');
+        foreach ($families as $family) {
+            $this->api('GET', '/api/time-track/v1/me/capabilities', null, $this->string($family, 'accessToken'));
+            self::assertResponseStatusCodeSame(401);
+        }
+        self::assertSame(0, $this->countRows('SELECT COUNT(*) FROM time_track_client_tokens'));
     }
 
     /**

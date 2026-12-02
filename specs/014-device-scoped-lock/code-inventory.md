@@ -1,4 +1,4 @@
-# Code inventory — 014 device-scoped locking read of the device cascade (2.10.0)
+# Code inventory — 014 device-scoped locking read of the device cascade (2.10.0, 2.10.1)
 
 | Area | Files | Requirements | Tests |
 | --- | --- | --- | --- |
@@ -7,3 +7,4 @@
 | Cascade | `src/Client/DeviceSessionCascade.php` (`endDevice()`) | FR-DL-002 | `DeviceExchangeClientApiTest.php` (`testACustomStoreWithoutTheLockingReadStillEndsTheDevice`, `tests/Support/PlainDeviceClientTokenStore.php`), `LoadReadinessDatabaseTest.php` (`testARevocationInsideAnOlderHostSnapshotEndsWhatAnExchangeCommittedSince`, `testTwoProcessesEndingDevicesOfOneOwnerNeverDeadlock`), `tests/Database/worker.php` (`end-devices-even` / `end-devices-odd`) |
 | Exchange | `src/Service/DeviceFamilyExchangeService.php` (unchanged: time row first, plain rotation read) | FR-DL-003 | `LoadReadinessDatabaseTest.php` (exchange tests of 2.9.0) |
 | Docs | `docs/CONCURRENCY.md`, `docs/SECURITY.md`, `docs/USAGE.md`, `docs/UPGRADING.md`, `docs/CHANGELOG.md` | all | `DeviceIndexSchemaTest.php` (UPGRADING carries the scripts) |
+| Credential lock (2.10.1) | `src/Repository/LockingCredentialClientTokenRepositoryInterface.php`, `src/Repository/DoctrineOrmClientTokenRepository.php` (`lockSessionsByCredentialId()`, `findSessionsByCredentialId()`, `credentialSessions()`), `src/Client/ClientTokenRevoker.php` (`revokeByCredential()`) | FR-DL-004 | `tests/Functional/DeviceExchangeClientApiTest.php` (`testTheLockingCredentialReadIsTheCredentialsSessionsOnly`, `testRevokingACredentialWithACustomStoreWithoutTheLockingReadStillEndsTheDevice`, `tests/Support/PlainDeviceClientTokenStore.php`), `tests/Database/LoadReadinessDatabaseTest.php` (`testACredentialRevocationInsideAnOlderHostSnapshotEndsADeviceSignedInSince`, `testTheCredentialLockLeavesOtherCredentialsFree`), `tests/Database/worker.php` (`issue-exchange`) |
