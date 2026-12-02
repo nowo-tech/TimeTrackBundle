@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+  - [Documentation (2.10.2, unreleased)](#documentation-2102-unreleased)
 - [[2.10.1] - 2026-12-02](#2101---2026-12-02)
   - [Added (2.10.1, unreleased)](#added-2101-unreleased)
   - [Fixed (2.10.1, unreleased)](#fixed-2101-unreleased)
@@ -320,6 +321,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Documentation](#documentation-12)
 
 ## [Unreleased]
+
+### Documentation (2.10.2, unreleased)
+
+- **Scope of the locking read (audit ZHT-1).** The claim that a locking read sees the latest committed rows whatever
+  the snapshot is qualified to InnoDB REPEATABLE READ (MariaDB `innodb_snapshot_isolation=OFF`) and PostgreSQL READ
+  COMMITTED. Residuals documented: PostgreSQL REPEATABLE READ / SERIALIZABLE host transactions can still miss a
+  time session issued after the snapshot (as before 2.10.1); MariaDB 11.6.2+ with `innodb_snapshot_isolation=ON`
+  fails the locking read with error 1020, surfaced as `TransientStorageFailure` (fail-closed, retry). Docblocks of
+  `LockingCredentialClientTokenRepositoryInterface` and `ClientTokenRevoker`, SECURITY and CONCURRENCY.
+- **`revokeByCredential()` is not one unit (audit ZHT-2).** CONCURRENCY and SECURITY advise revoking the host
+  credential first.
+- **`@throws` of `revokeByCredential()` (audit ZHT-3).** Reworded: the credential lookup can also throw, and devices
+  already ended stay ended.
 
 ## [2.10.1] - 2026-12-02
 

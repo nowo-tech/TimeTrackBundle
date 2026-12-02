@@ -146,7 +146,8 @@ token** without an approval page, so it is held to the device-flow rules of 2.7.
   time token gone (`401`). A failure deletes nothing (retry). A family token's own expiry, the account check,
   credential state and "sign out everywhere" apply to each token as before.
   Since 2.10.0 (audit ZHP-L1) the device's sessions are read with a device-scoped locking read (`SELECT … FOR UPDATE`
-  of that device's rows only, through the index `time_track_client_tokens_device_idx`), which sees the latest committed
+  of that device's rows only, through the index `time_track_client_tokens_device_idx`), which, on InnoDB (MySQL / MariaDB
+  REPEATABLE READ, MariaDB `innodb_snapshot_isolation=OFF`) and on PostgreSQL READ COMMITTED, sees the latest committed
   rows whatever the caller's snapshot: `revokeById()` / `revokeSession()` / `revokeByCredential()` called inside a host
   transaction that has already read (MySQL / MariaDB REPEATABLE READ) also end the family tokens an exchange committed.
   In 2.10.0 that held for `revokeByCredential()` only for a time session that existed in the host's snapshot: it found
@@ -158,6 +159,11 @@ token** without an approval page, so it is held to the device-flow rules of 2.7.
   more rows (lock waits and deadlocks, each retry-safe). A custom token store without
   `LockingDeviceClientTokenRepositoryInterface` (2.10.0) or `LockingCredentialClientTokenRepositoryInterface` (2.10.1)
   keeps the plain read concerned: call the revoker outside your own transaction with such a store.
+  Two residuals of the locking read (audit ZHT-1): in a PostgreSQL REPEATABLE READ / SERIALIZABLE host transaction
+  `FOR UPDATE` cannot see rows committed after the snapshot, so a later-issued time session may be missed (the gap
+  that existed before 2.10.1 there); on MariaDB 11.6.2+ with `innodb_snapshot_isolation=ON` the locking read fails with
+  error 1020, surfaced as `TransientStorageFailure` (fail-closed: retry the whole transaction). `revokeByCredential()`
+  is not one unit (audit ZHT-2): revoke the host credential first (see the CONCURRENCY residual risks).
 - **Audit and logs.** `token_issued` (reason `device_exchange`), `device_denied` (the refusal reason) and `token_revoked`
   (reason `exchange_rotated`, `device_logout` or `device_revoked`) carry ids only: user, credential, client type, IP
   prefix, family and the device key (a random UUID, never a secret). The log line has counts only. Never a token, a
