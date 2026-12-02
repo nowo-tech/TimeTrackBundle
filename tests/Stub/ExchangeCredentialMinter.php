@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\TimeTrackBundle\Tests\Stub;
 
+use InvalidArgumentException;
 use Nowo\TimeTrackBundle\Client\ClientFamilyCredentialMinterInterface;
 use Nowo\TimeTrackBundle\Client\DeviceCredentialRequest;
 use Nowo\TimeTrackBundle\Client\OrphanedCredentialRevokerInterface;
@@ -15,8 +16,8 @@ use function count;
 
 /**
  * Test family minter of the device token exchange (2.9.0): records every request, numbers the credentials, records the
- * revocations; `$failFamily` makes minting that family throw (after the earlier families of the call were minted) and
- * `$failRevoke` makes every revocation throw.
+ * revocations; `$failFamily` makes minting that family throw (after the earlier families of the call were minted; an
+ * InvalidArgumentException with `$failInvalid`, audit ZHK-L2) and `$failRevoke` makes every revocation throw.
  */
 final class ExchangeCredentialMinter implements ClientFamilyCredentialMinterInterface, OrphanedCredentialRevokerInterface
 {
@@ -30,10 +31,12 @@ final class ExchangeCredentialMinter implements ClientFamilyCredentialMinterInte
 
     public bool $failRevoke = false;
 
+    public bool $failInvalid = false;
+
     public function mintForFamily(DeviceCredentialRequest $request): string
     {
         if ($request->scopeFamily === $this->failFamily) {
-            throw new RuntimeException('host store down');
+            throw $this->failInvalid ? new InvalidArgumentException('host detail: shard 7 rejected the label') : new RuntimeException('host store down');
         }
         $this->requests[] = $request;
 
@@ -55,9 +58,10 @@ final class ExchangeCredentialMinter implements ClientFamilyCredentialMinterInte
 
     public function reset(): void
     {
-        $this->requests   = [];
-        $this->revoked    = [];
-        $this->failFamily = null;
-        $this->failRevoke = false;
+        $this->requests    = [];
+        $this->revoked     = [];
+        $this->failFamily  = null;
+        $this->failRevoke  = false;
+        $this->failInvalid = false;
     }
 }

@@ -33,6 +33,10 @@ is never deleted", D-20261126-10).
 - Per family: the approval page's rules (`DeviceAuthorizationService::grantRefusal()`), refused as `unknown_family`
   (also `time`), `feature_off` (`ClientCapabilityRefusalReasonInterface`) or `not_allowed`; never an error for the call.
 - `200 {families: [{family, accessToken, expiresAt, scopes} | {family, refused}]}`, `Cache-Control: no-store, private`.
+- Only a malformed body is 400 (audit ZHK-L2); any other failure goes to the house error handling (500, or 409
+  `CONFLICT_001`), never echoed.
+- A minted token's expiry is capped at the time token's (audit ZHK-I2). Without `client_api.capabilities.provider`
+  every registered family is granted: the build logs it, a provider is strongly recommended (audit ZHK-I1).
 
 ### FR-DX-002 Security of the exchange
 
@@ -47,9 +51,13 @@ is never deleted", D-20261126-10).
 
 ### FR-DX-003 Device cascade
 
-- With the exchange on, `POST logout` with a time token and `ClientTokenRevoker::revokeById()` / `revokeSession()` of a
-  time session end every other session of the device (same owner, same device key) first (`DeviceSessionCascade`,
-  reasons `device_logout` / `device_revoked`), then the time session.
+- With the exchange on, `POST logout` with a time token, `ClientTokenRevoker::revokeById()` / `revokeSession()` of a
+  time session and (audit ZHK-M1) `revokeByCredential()` of a credential behind time sessions end every other session of
+  the device (same owner, same device key) and then the time session (`DeviceSessionCascade`, reasons `device_logout` /
+  `device_revoked`).
+- One unit (audit ZHK-L1): the time token's row locked first (`DeviceClientTokenRepositoryInterface::lockRowById()`, a
+  plain `SELECT … FOR UPDATE`, expired rows included), then the device's sessions read and deleted, the time session
+  last; it serialises with an exchange in flight (the cascade sees the tokens that exchange committed).
 
 ### FR-VI-001 Void one imported entry
 
@@ -63,7 +71,11 @@ is never deleted", D-20261126-10).
 - `ImportedTimeEntryVoidService::voidImported()` / `unvoidImported()` (`ImportedTimeEntryCriteria`: one source, optional
   task, owner or person), batches of 1–500 in one unit each, rows locked in id order and read again, skipped and counted
   when anonymised, period-locked or already in the target state; HMAC-signed cursor bound to the criteria, direction and
-  actor; one `ImportedTimeEntriesVoidedEvent` per batch that changed entries. The host authorises the scope.
+  actor; one `ImportedTimeEntriesVoidedEvent` per batch that changed entries.
+- Denied by default (audit ZHK-L3): `ImportedTimeEntriesVoidAccessCheckEvent` (actor, criteria, direction) once per
+  call, before anything is read; no grant = `TimeEntryVoidRefusedException::FORBIDDEN`. Optional tenant filter
+  `ImportedTimeEntryCriteria::$scopeKey`, bound into `fingerprint()` (and so into the cursor). Bulk vs a concurrent
+  timesheet submission: residual risk (CONCURRENCY.md, audit ZHK-I4).
 
 ### FR-VI-003 Imports keep the void
 
@@ -74,6 +86,7 @@ is never deleted", D-20261126-10).
 
 - SC-1: one exchange of a time token mints one token per granted family; a parallel second call mints nothing (MySQL,
   MariaDB, PostgreSQL, two processes).
-- SC-2: the device's sign-out leaves no family token of that device valid; another device of the person is untouched.
+- SC-2: the device's sign-out (or the revocation of its time session or time credential) leaves no family token of that
+  device valid, also while an exchange of that time token is in flight; another device of the person is untouched.
 - SC-3: two processes voiding the same imported entries void each exactly once (one revision each).
 - SC-4: the next import keeps a void; option off = 2.8.1 behaviour.

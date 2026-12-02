@@ -22,7 +22,8 @@ use function count;
 /**
  * Since 2.9.0 (device token exchange): the sessions of one device end together. When a device signs out (`POST logout`
  * of its time token) or its time session is revoked ({@see ClientTokenRevoker::revokeById()} /
- * {@see ClientTokenRevoker::revokeSession()}), every other session of the device — the tokens of every family it holds,
+ * {@see ClientTokenRevoker::revokeSession()}, and — audit ZHK-M1 — {@see ClientTokenRevoker::revokeByCredential()} for
+ * every time session of the credential), every other session of the device — the tokens of every family it holds,
  * minted by the device flow or the exchange, same owner, same device key — is deleted too, audited `token_revoked` with
  * the reason and the device key, and the host is asked, best effort, to revoke the credential of each **non-time**
  * family session that no token uses any more ({@see OrphanedCredentialRevokerInterface}: those credentials were minted
@@ -58,31 +59,53 @@ final readonly class DeviceSessionCascade
     }
 
     /**
-     * Ends every session of the owner's device but `$exceptTokenId` (the session already ended by the caller) and returns
-     * how many were ended. A device key that is empty, or an owner with no other session there, ends nothing.
+     * Ends the device of a `time` session — the time session and every other session of the owner's device — and returns
+     * whether this call deleted the time session (false: it was gone already; the device's other sessions are ended
+     * anyway). Ends nothing else for an empty device key or an owner with no other session there.
      *
+     * One unit of the store (audit ZHK-L1): the time token's row is locked first (`SELECT … FOR UPDATE`, expired rows
+     * included), then the device's sessions are read and deleted, the time session last. An exchange of that time token
+     * holds the same lock while it mints, so the cascade waits for it and then sees (and deletes) the tokens it committed;
+     * an exchange that comes after the cascade finds the time token gone (401). The other sessions are audited
+     * (`token_revoked`, the reason, the device key) and their orphaned credentials released after the commit; the caller
+     * audits the time session.
+     *
+     * @param string $timeTokenId The id of the device's `time` session (the token that signs out or is revoked)
      * @param string $reason {@see self::REASON_LOGOUT} or {@see self::REASON_REVOKED}
      *
-     * @throws TransientStorageFailure When the storage failed transiently: nothing was deleted, retry
+     * @throws TransientStorageFailure When the storage failed transiently (deadlock, lock wait timeout): nothing was deleted, retry
      */
-    public function endDevice(string $ownerId, string $deviceKey, ?string $exceptTokenId, ?string $clientIp, string $reason): int
+    public function endDevice(string $ownerId, string $deviceKey, string $timeTokenId, ?string $clientIp, string $reason): bool
     {
-        $store    = $this->store();
-        $sessions = [];
-        foreach ($store->findDeviceSessions($ownerId, $deviceKey) as $session) {
-            if ($session->id !== $exceptTokenId) {
-                $sessions[] = $session;
+        $store = $this->store();
+        // @igor-ignore - the closure runs once inside this call, it is not stored.
+        $unit = static function () use ($store, $ownerId, $deviceKey, $timeTokenId): array {
+            $locked   = $store->lockRowById($timeTokenId);
+            $sessions = [];
+            foreach ($store->findDeviceSessions($ownerId, $deviceKey) as $session) {
+                if ($session->id !== $timeTokenId) {
+                    $sessions[] = $session;
+                }
             }
-        }
-        if ($sessions === []) {
-            return 0;
-        }
-        // @igor-ignore - Request-scoped I/O delegate (repository call); no worker state.
-        $store->inTransaction(static fn (): int => $store->removeByIds(array_map(static fn (ClientSessionRecord $s): string => $s->id, $sessions)));
-        $this->ended($sessions, $deviceKey, $clientIp, $reason);
-        $this->logger->info('TimeTrack device sessions ended.', ['bundle' => 'time_track', 'action' => 'client_device_end', 'reason' => $reason, 'count' => count($sessions)]);
+            if ($sessions !== []) {
+                // @igor-ignore - Request-scoped I/O delegate (repository call); no worker state.
+                $store->removeByIds(array_map(static fn (ClientSessionRecord $s): string => $s->id, $sessions));
+            }
 
-        return count($sessions);
+            // @igor-ignore - Request-scoped I/O delegate (repository call); no worker state.
+            $timeEnded = $locked && $store->removeByIds([$timeTokenId]) === 1;
+
+            return [$sessions, $timeEnded];
+        };
+        /** @var array{0: list<ClientSessionRecord>, 1: bool} $outcome */
+        $outcome            = $store->inTransaction($unit);
+        [$sessions, $ended] = $outcome;
+        if ($sessions !== []) {
+            $this->ended($sessions, $deviceKey, $clientIp, $reason);
+            $this->logger->info('TimeTrack device sessions ended.', ['bundle' => 'time_track', 'action' => 'client_device_end', 'reason' => $reason, 'count' => count($sessions)]);
+        }
+
+        return $ended;
     }
 
     /**

@@ -151,13 +151,21 @@ From **2.8.x** (a minor: no schema change, nothing to do unless you opt in).
   orphaned credentials are revoked in your list, and use a `client_api.rate_limit.cache_pool` shared by every web server
   (the replay guard lives there). To tell "switched off" from "not allowed", implement
   `Client\ClientCapabilityRefusalReasonInterface` on your capabilities provider (optional). Publishing a subset of the
-  client routes (`client_api.routes.include`)? Add `device_exchange` (it needs `logout`).
-- **Device sign-out with the exchange on.** `POST logout` with a time token and `revokeById()` / `revokeSession()` of a
-  time session now end the device's other family sessions too. Off, nothing changes.
+  client routes (`client_api.routes.include`)? Add `device_exchange` (it needs `logout`). **Configure
+  `client_api.capabilities.provider` too (strongly recommended):** without one every registered family is granted to
+  every person who holds a time token, with no approval page; the container build writes that to its compiler log.
+- **Device sign-out with the exchange on.** `POST logout` with a time token, `revokeById()` / `revokeSession()` of a
+  time session and `revokeByCredential()` of a credential behind time sessions now end the device's other family
+  sessions too, in one unit that locks the time token first. Off, nothing changes. A minted family token never expires
+  after its time token. Only a malformed exchange body is `400`; any other failure goes to your error handling.
 - **Custom token stores.** The exchange and the cascade need `Repository\DeviceClientTokenRepositoryInterface` (the
-  Doctrine store implements it); without it they throw `LogicException`.
-- **Void imported time (opt-in).** Set `imports.voidable: true`, grant the `void_imported` access-check action to your
-  managers (denied by default) and authorise the scope before calling `ImportedTimeEntryVoidService`. With it on,
+  Doctrine store implements it: `lockById()`, `lockRowById()`, `findDeviceSessions()`, `findSessionsByCredentialId()`,
+  `removeByIds()`, `countByCredentialId()`, `inTransaction()`); without it they throw `LogicException`.
+- **Void imported time (opt-in).** Set `imports.voidable: true` and grant the `void_imported` access-check action to
+  your managers (denied by default). The bulk `ImportedTimeEntryVoidService` is **denied by default** too: grant
+  `ImportedTimeEntriesVoidAccessCheckEvent` (`TimeTrackEvents::IMPORTED_TIME_ENTRIES_VOID_ACCESS_CHECK`; the actor, the
+  criteria, the direction; asked once per call) after your own check, and narrow the criteria to the tenant with
+  `ImportedTimeEntryCriteria`'s `scopeKey`; without a grant every call is refused `forbidden`. With it on,
   `remove*()` keeps voided entries: a custom `FilteredImportedTimeEntryStoreInterface` should fill the row's `voided`
   key (a store that leaves it out deletes voided rows) and delete a row only while it is still not voided.
 - **Event listeners.** `TimeEntryVoidedEvent` / `TimeEntryUnvoidedEvent` may now concern an imported entry

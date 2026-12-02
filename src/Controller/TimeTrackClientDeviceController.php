@@ -185,11 +185,18 @@ final readonly class TimeTrackClientDeviceController
         }
 
         /** @var mixed $payload */
-        $payload = json_decode($request->getContent(), true);
+        $payload   = json_decode($request->getContent(), true);
+        $requested = is_array($payload) ? ($payload['families'] ?? null) : null;
+        // Audit ZHK-L2: only a malformed body is 400 (the bundle's own message); any other failure of the exchange — a host
+        // minter's InvalidArgumentException included — goes to the house error handling (500, or 409 `CONFLICT_001` for a
+        // transient storage failure), never echoed to the client.
         try {
-            $families = $this->exchange->exchange($principal->token, $principal->user, is_array($payload) ? ($payload['families'] ?? null) : null, $request->getClientIp());
+            $this->exchange->parse($requested);
         } catch (InvalidArgumentException $exception) {
             return $this->responseFactory->error('invalid_request', $exception->getMessage(), Response::HTTP_BAD_REQUEST, $request);
+        }
+        try {
+            $families = $this->exchange->exchange($principal->token, $principal->user, $requested, $request->getClientIp());
         } catch (DeviceExchangeRefusedException $exception) {
             return match ($exception->error) {
                 DeviceExchangeRefusedException::FORBIDDEN    => $this->responseFactory->error($exception->error, 'This client may not exchange its token: use the device flow.', Response::HTTP_FORBIDDEN, $request),

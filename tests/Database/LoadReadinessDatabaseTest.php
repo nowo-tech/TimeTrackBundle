@@ -12,6 +12,7 @@ use Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
 use Doctrine\DBAL\Platforms\PostgreSQLPlatform;
 use Doctrine\DBAL\Tools\DsnParser;
 use Nowo\TimeTrackBundle\Client\ClientTokenRevoker;
+use Nowo\TimeTrackBundle\Client\DeviceSessionCascade;
 use Nowo\TimeTrackBundle\Entity\ClientToken;
 use Nowo\TimeTrackBundle\Entity\DeviceAuthorization;
 use Nowo\TimeTrackBundle\Entity\TimeEntry;
@@ -53,9 +54,11 @@ use function array_map;
 use function fclose;
 use function fwrite;
 use function json_decode;
+use function microtime;
 use function proc_close;
 use function proc_open;
 use function stream_get_contents;
+use function usleep;
 
 use const DATE_ATOM;
 use const PHP_BINARY;
@@ -79,7 +82,8 @@ use const PHP_BINARY;
  *   unrevoked.
  * - 2.9.0: two processes exchanging the same time token at once mint one family token (the other answers
  *   `exchange_in_progress`); an exchange behind the time token's row lock fails with nothing minted; two processes voiding
- *   the same imported entries in bulk void each exactly once (one revision each).
+ *   the same imported entries in bulk void each exactly once (one revision each); audit ZHK-L1: a sign-out while another
+ *   process's exchange holds the time token's lock waits for it and ends the tokens it committed.
  */
 final class LoadReadinessDatabaseTest extends FunctionalTestCase
 {
@@ -591,6 +595,36 @@ final class LoadReadinessDatabaseTest extends FunctionalTestCase
         $token = $this->bundleEntityManager()->find(ClientToken::class, $id) ?? self::fail('the time token is gone');
         $exchange->exchange($token, $this->user, ['chat'], null);
         self::assertSame(1, (int) $connection->fetchOne("SELECT COUNT(*) FROM time_track_client_tokens WHERE scope_family = 'chat'"), 'the retry mints (the failed call took no replay claim)');
+    }
+
+    /**
+     * Audit ZHK-L1: another process exchanges the time token and is inside its unit (it holds the time token's row lock,
+     * its host minter is slow) when the device signs out here. The sign-out's cascade locks the time token first, so it
+     * waits for the exchange's commit and then sees — and deletes — the token it minted: no token of the device survives
+     * (up to the fix, the cascade read the device's sessions without a lock and the minted token stayed valid).
+     */
+    public function testASignOutWaitsForAnExchangeInFlightAndEndsWhatItMinted(): void
+    {
+        $auth = self::getContainer()->get(ClientAuthService::class);
+        self::assertInstanceOf(ClientAuthService::class, $auth);
+        $auth->issueToken($this->user, ClientType::Desktop, 'app-cred-exchange');
+        $connection = $this->entityManager()->getConnection();
+        $timeId     = (string) $connection->fetchOne("SELECT id FROM time_track_client_tokens WHERE scope_family = 'time'");
+        $cascade    = self::getContainer()->get(DeviceSessionCascade::class);
+        self::assertInstanceOf(DeviceSessionCascade::class, $cascade);
+
+        $running = $this->spawn('exchange-slow', 1, 1);
+        usleep(1_000_000); // The worker holds the lock and waits on its minter (3 s).
+        $started = microtime(true);
+        $ended   = $cascade->endDevice((string) $this->user->getId(), $timeId, $timeId, null, DeviceSessionCascade::REASON_LOGOUT);
+        $waited  = microtime(true) - $started;
+        $reports = $this->collect($running);
+
+        self::assertSame([], $reports[0]['errors'], (string) json_encode($reports));
+        self::assertSame(1, $reports[0]['ok'], 'the exchange committed its chat token');
+        self::assertTrue($ended);
+        self::assertGreaterThan(0.5, $waited, 'the cascade waited for the exchange\'s lock');
+        self::assertSame(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM time_track_client_tokens'), 'the minted chat token ended with the device');
     }
 
     /**

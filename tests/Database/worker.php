@@ -17,7 +17,8 @@ declare(strict_types=1);
  * in `refused.device_code_expired`), `exchange` (2.9.0: the device token exchange of the only `time` token for `chat`;
  * refusals counted by their error), `void-imported` (2.9.0: the bulk void of every imported entry of `clickup:race`, batch
  * by batch; `ok` = entries this process voided, `refused.skipped` = entries it found voided already, `refused.transient`
- * = batches retried after a transient failure).
+ * = batches retried after a transient failure; the host grants the bulk access check, audit ZHK-L3), `exchange-slow`
+ * (audit ZHK-L1: `exchange` with a host minter that holds each mint 3 s inside the exchange's unit).
  */
 
 use Doctrine\ORM\EntityManagerInterface;
@@ -31,6 +32,7 @@ use Nowo\TimeTrackBundle\Enum\ClientApiAuditAction;
 use Nowo\TimeTrackBundle\Enum\ClientType;
 use Nowo\TimeTrackBundle\Enum\LedgerKind;
 use Nowo\TimeTrackBundle\Event\ClientApiEvent;
+use Nowo\TimeTrackBundle\Event\ImportedTimeEntriesVoidAccessCheckEvent;
 use Nowo\TimeTrackBundle\Event\TimeTrackEvents;
 use Nowo\TimeTrackBundle\Exception\ActiveTimerConflictException;
 use Nowo\TimeTrackBundle\Exception\DeviceExchangeRefusedException;
@@ -108,6 +110,17 @@ $events->addListener(TimeTrackEvents::CLIENT_API, static function (ClientApiEven
         $report['refused'][DeviceAuthorizationService::EXPIRED_UNCLAIMED] = ($report['refused'][DeviceAuthorizationService::EXPIRED_UNCLAIMED] ?? 0) + 1;
     }
 });
+// Since 2.9.0 (audit ZHK-L3): the host grants the bulk void of imported entries.
+$events->addListener(TimeTrackEvents::IMPORTED_TIME_ENTRIES_VOID_ACCESS_CHECK, static function (ImportedTimeEntriesVoidAccessCheckEvent $event): void {
+    $event->grant();
+});
+if ($action === 'exchange-slow') {
+    $minter = $container->get(RecordingFamilyCredentialMinter::class);
+    if (!$minter instanceof RecordingFamilyCredentialMinter) {
+        throw new LogicException('The functional kernel lacks the recording minter.');
+    }
+    $minter->delayMicroseconds = 3_000_000;
+}
 fgets(\STDIN); // The start signal.
 // 1.34.0 `revoke`: every process revokes the same sessions (ids read once, before the loop), in the same order.
 $sessions = $action === 'revoke' || $action === 'revoke-session' ? array_map(strval(...), $em->getConnection()->fetchFirstColumn('SELECT id FROM time_track_client_tokens ORDER BY id')) : [];
@@ -130,7 +143,7 @@ for ($i = 0; $i < (int) $count; ++$i) {
 
             continue;
         }
-        if ($action === 'exchange') {
+        if ($action === 'exchange' || $action === 'exchange-slow') {
             $token = $bundleEm->find(ClientToken::class, (string) $em->getConnection()->fetchOne("SELECT id FROM time_track_client_tokens WHERE scope_family = 'time'"));
             try {
                 $exchange->exchange($token instanceof ClientToken ? $token : throw new LogicException('No time token.'), $owner, ['chat'], null);

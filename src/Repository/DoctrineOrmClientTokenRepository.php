@@ -257,16 +257,64 @@ final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepo
             if (!is_string($id) || !is_string($owner) && !is_int($owner) || (string) $owner !== $ownerId || ($row['deviceKey'] !== $deviceKey && $id !== $deviceKey)) {
                 continue;
             }
-            $clientType   = $row['clientType'] ?? null;
-            $credentialId = $row['credentialId'] ?? null;
-            $sessions[]   = new ClientSessionRecord(
-                $id,
-                $ownerId,
-                is_scalar($credentialId) ? (string) $credentialId : null,
-                $clientType instanceof ClientType ? $clientType : ClientType::from(is_scalar($clientType) ? (string) $clientType : ''),
-                is_string($row['scopeFamily'] ?? null) ? $row['scopeFamily'] : 'time',
-                is_string($row['deviceKey']) ? $row['deviceKey'] : null,
-            );
+            $sessions[] = $this->sessionRecord($id, $ownerId, $row);
+        }
+
+        return $sessions;
+    }
+
+    /**
+     * Since 2.9.0 (audit ZHK-L1): a plain `SELECT … FOR UPDATE` of the row's id (expired rows included, unlike
+     * {@see self::lockById()}; no entity enters the manager), the stored id compared byte for byte.
+     */
+    public function lockRowById(string $tokenId): bool
+    {
+        if ($tokenId === '') {
+            return false;
+        }
+        /** @var list<array<string, mixed>> $rows */
+        $rows = $this->entityManager->createQueryBuilder()
+            ->select('t.id AS id')
+            ->from(ClientToken::class, 't')
+            ->where('t.id = :id')
+            ->setParameter('id', $tokenId)
+            ->getQuery()
+            ->setLockMode(LockMode::PESSIMISTIC_WRITE)
+            ->getArrayResult();
+        foreach ($rows as $row) {
+            if (($row['id'] ?? null) === $tokenId) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Since 2.9.0 (audit ZHK-M1): the sessions of a credential, read as scalars (no entity enters the manager), the
+     * credential compared byte for byte in PHP.
+     */
+    public function findSessionsByCredentialId(string $credentialId): array
+    {
+        if ($credentialId === '') {
+            return [];
+        }
+        /** @var list<array<string, mixed>> $rows */
+        $rows = $this->entityManager->createQueryBuilder()
+            ->select('t.id AS id', 'IDENTITY(t.user) AS ownerId', 't.credentialId AS credentialId', 't.clientType AS clientType', 't.scopeFamily AS scopeFamily', 't.deviceKey AS deviceKey')
+            ->from(ClientToken::class, 't')
+            ->where('t.credentialId = :credential')
+            ->setParameter('credential', $credentialId)
+            ->orderBy('t.id', 'ASC')
+            ->getQuery()
+            ->getArrayResult();
+        $sessions = [];
+        foreach ($rows as $row) {
+            $owner = $row['ownerId'] ?? null;
+            $id    = $row['id'] ?? null;
+            if (is_string($id) && (is_string($owner) || is_int($owner)) && ($row['credentialId'] ?? null) === $credentialId) {
+                $sessions[] = $this->sessionRecord($id, (string) $owner, $row);
+            }
         }
 
         return $sessions;
@@ -292,5 +340,23 @@ final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepo
             ->setParameter('credential', $credentialId)
             ->getQuery()
             ->getSingleScalarResult();
+    }
+
+    /**
+     * @param array<string, mixed> $row A scalar row of {@see self::findDeviceSessions()} / {@see self::findSessionsByCredentialId()}
+     */
+    private function sessionRecord(string $id, string $ownerId, array $row): ClientSessionRecord
+    {
+        $clientType   = $row['clientType'] ?? null;
+        $credentialId = $row['credentialId'] ?? null;
+
+        return new ClientSessionRecord(
+            $id,
+            $ownerId,
+            is_scalar($credentialId) ? (string) $credentialId : null,
+            $clientType instanceof ClientType ? $clientType : ClientType::from(is_scalar($clientType) ? (string) $clientType : ''),
+            is_string($row['scopeFamily'] ?? null) ? $row['scopeFamily'] : 'time',
+            is_string($row['deviceKey'] ?? null) ? $row['deviceKey'] : null,
+        );
     }
 }

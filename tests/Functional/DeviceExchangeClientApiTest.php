@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Nowo\TimeTrackBundle\Tests\Functional;
 
+use DateTimeImmutable;
+use Doctrine\DBAL\Types\Types;
+use InvalidArgumentException;
 use LogicException;
 use Nowo\TimeTrackBundle\Client\ClientApiRateLimiter;
 use Nowo\TimeTrackBundle\Client\ClientTokenRevoker;
@@ -448,6 +451,129 @@ final class DeviceExchangeClientApiTest extends FunctionalTestCase
         self::assertSame([], $store->findDeviceSessions(' ' . $this->user->getId(), 'device-1'), 'a look-alike id finds nothing');
         self::assertSame([], $store->findDeviceSessions((string) $this->user->getId(), ''));
         self::assertSame(1, $store->countByCredentialId('mine'));
+    }
+
+    /**
+     * Audit ZHK-M1: deleting the credential behind a device's time token (`revokeByCredential()`) ends every family token
+     * the device holds — they were minted with their own credentials — and leaves the person's other device alone.
+     */
+    public function testRevokingTheTimeCredentialEndsEveryFamilyOfTheDevice(): void
+    {
+        $time = $this->login();
+        $this->entityManager()->getConnection()->executeStatement("UPDATE time_track_client_tokens SET credential_id = 'app-cred-1' WHERE scope_family = 'time'");
+        $other    = $this->login();
+        $families = $this->families($this->exchange($time, ['chat', 'tasks']));
+        $foreign  = $this->families($this->exchange($other, ['chat']));
+        $revoker  = self::getContainer()->get(ClientTokenRevoker::class);
+        self::assertInstanceOf(ClientTokenRevoker::class, $revoker);
+
+        self::assertSame(1, $revoker->revokeByCredential('app-cred-1', $this->user), 'the credential\'s own tokens');
+        foreach ([$families[0], $families[1]] as $family) {
+            $this->api('GET', '/api/time-track/v1/me/capabilities', null, $this->string($family, 'accessToken'));
+            self::assertResponseStatusCodeSame(401, 'every family of the device ends with its time credential');
+        }
+        $this->api('GET', '/api/time-track/v1/me', null, $time);
+        self::assertResponseStatusCodeSame(401);
+        $this->api('GET', '/api/time-track/v1/me/capabilities', null, $this->string($foreign[0], 'accessToken'));
+        self::assertResponseIsSuccessful('another device of the person is left alone');
+        $this->api('GET', '/api/time-track/v1/me', null, $other);
+        self::assertResponseIsSuccessful();
+        self::assertEqualsCanonicalizing([['xcred-1', 'chat'], ['xcred-2', 'tasks']], $this->minter()->revoked, 'their orphaned credentials are released');
+        self::assertSame([DeviceSessionCascade::REASON_REVOKED, DeviceSessionCascade::REASON_REVOKED], array_map(static fn (array $row): ?string => $row[2], $this->audit(ClientApiAuditAction::TokenRevoked)));
+
+        // A family credential ends its own token only (no cascade from a family session).
+        self::assertSame(1, $revoker->revokeByCredential('xcred-3'));
+        $this->api('GET', '/api/time-track/v1/me', null, $other);
+        self::assertResponseIsSuccessful();
+        self::assertSame(0, $revoker->revokeByCredential('app-cred-1'), 'idempotent');
+    }
+
+    /**
+     * Audit ZHK-L1: the sign-out's unit (the time token locked first, then the device's sessions and the time session
+     * deleted) runs while an exchange is in flight, right before the exchange takes its lock: the exchange answers 401 and
+     * mints nothing, and no token of the device survives. (Across connections the lock makes the cascade wait for an
+     * exchange that holds it; `LoadReadinessDatabaseTest` proves that order on MySQL, MariaDB and PostgreSQL.).
+     */
+    public function testASignOutWhileAnExchangeIsInFlightLeavesNoTokenOfTheDevice(): void
+    {
+        $time     = $this->login();
+        $families = $this->families($this->exchange($time, ['chat']));
+        $timeId   = $this->tokenRow('time')->getId();
+        $cascade  = self::getContainer()->get(DeviceSessionCascade::class);
+        self::assertInstanceOf(DeviceSessionCascade::class, $cascade);
+        $this->clock->sleep(6);
+        $ended = null;
+        $this->hook->arm([3 => function () use ($cascade, $timeId, &$ended): void {
+            $ended = $cascade->endDevice((string) $this->user->getId(), $timeId, $timeId, null, DeviceSessionCascade::REASON_LOGOUT);
+        }]);
+
+        $body = $this->exchange($time, ['tasks']);
+        self::assertResponseStatusCodeSame(401);
+        self::assertSame('invalid_token', $body['error'] ?? null);
+        self::assertTrue($ended, 'the cascade deleted the time session in its unit');
+        $this->api('GET', '/api/time-track/v1/me/capabilities', null, $this->string($families[0], 'accessToken'));
+        self::assertResponseStatusCodeSame(401);
+        self::assertSame(0, $this->countRows('SELECT COUNT(*) FROM time_track_client_tokens'), 'no token of the device left');
+        self::assertCount(1, $this->minter()->requests, 'the second exchange minted nothing');
+        self::assertFalse($cascade->endDevice((string) $this->user->getId(), $timeId, $timeId, null, DeviceSessionCascade::REASON_LOGOUT), 'gone already');
+    }
+
+    /**
+     * Audit ZHK-L1: the device cascade locks the time token's row with a plain `SELECT … FOR UPDATE` (expired rows
+     * included), and finds the sessions of a credential byte for byte.
+     */
+    public function testTheStoreLocksARowAndFindsTheSessionsOfACredential(): void
+    {
+        $this->login();
+        $store = self::getContainer()->get(DoctrineOrmClientTokenRepository::class);
+        self::assertInstanceOf(DoctrineOrmClientTokenRepository::class, $store);
+        $id = $this->tokenRow('time')->getId();
+        $this->entityManager()->getConnection()->executeStatement("UPDATE time_track_client_tokens SET credential_id = 'cred-a', expires_at = ? WHERE id = ?", [new DateTimeImmutable('2020-01-01 00:00:00'), $id], [Types::DATETIME_IMMUTABLE]);
+
+        self::assertTrue($store->inTransaction(static fn (): bool => $store->lockRowById($id)), 'an expired row is locked too');
+        self::assertFalse($store->inTransaction(static fn (): bool => $store->lockRowById('missing')));
+        self::assertFalse($store->lockRowById(''));
+        $sessions = $store->findSessionsByCredentialId('cred-a');
+        self::assertSame([[$id, (string) $this->user->getId(), 'time', null]], array_map(static fn (ClientSessionRecord $s): array => [$s->id, $s->ownerId, $s->scopeFamily, $s->deviceKey], $sessions));
+        self::assertSame([], $store->findSessionsByCredentialId(''));
+        self::assertSame([], $store->findSessionsByCredentialId('cred-b'));
+    }
+
+    /**
+     * Audit ZHK-L2: only a malformed body is 400; a host minter's InvalidArgumentException is not a validation error — it
+     * propagates to the house error handling (a 500 in production, never a 400 echoing its message), and what the call
+     * minted is revoked.
+     */
+    public function testAHostMintersInvalidArgumentIsNotA400(): void
+    {
+        $time                        = $this->login();
+        $this->minter()->failFamily  = 'tasks';
+        $this->minter()->failInvalid = true;
+        $this->client->catchExceptions(false);
+
+        try {
+            $this->exchange($time, ['chat', 'tasks']);
+            self::fail('expected the host failure to propagate');
+        } catch (InvalidArgumentException $failure) {
+            self::assertSame('host detail: shard 7 rejected the label', $failure->getMessage());
+        }
+        self::assertSame([['xcred-1', 'chat']], $this->minter()->revoked);
+        $this->clearEntityManagers();
+        self::assertSame(1, $this->countRows('SELECT COUNT(*) FROM time_track_client_tokens'), 'no family token committed');
+    }
+
+    /**
+     * Audit ZHK-I2: a minted token never expires after the time token it was exchanged for.
+     */
+    public function testAMintedTokenNeverOutlivesTheTimeToken(): void
+    {
+        $time   = $this->login();
+        $expiry = new DateTimeImmutable('+10 minutes');
+        $this->entityManager()->getConnection()->executeStatement("UPDATE time_track_client_tokens SET expires_at = ? WHERE scope_family = 'time'", [$expiry], [Types::DATETIME_IMMUTABLE]);
+
+        $families = $this->families($this->exchange($time, ['chat']));
+        self::assertSame($this->tokenRow('time')->getExpiresAt()->getTimestamp(), (new DateTimeImmutable($this->string($families[0], 'expiresAt')))->getTimestamp());
+        self::assertSame($this->tokenRow('time')->getExpiresAt()->getTimestamp(), $this->tokenRow('chat')->getExpiresAt()->getTimestamp());
     }
 
     /**

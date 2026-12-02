@@ -35,6 +35,21 @@ interface DeviceClientTokenRepositoryInterface
     public function lockById(string $tokenId): ?ClientToken;
 
     /**
+     * Locks the token row with exactly this id (`SELECT … FOR UPDATE`, expired rows included, nothing loaded into a
+     * manager) inside the caller's transaction; true when the row exists. The device cascade takes it first, so it waits
+     * for an exchange that holds the lock and then sees the tokens that exchange committed (audit ZHK-L1).
+     */
+    public function lockRowById(string $tokenId): bool;
+
+    /**
+     * The sessions issued from the credential (expired ones included), read as scalars. Never carries a token hash. The
+     * token revoker's `revokeByCredential()` ends the devices of its `time` sessions first (audit ZHK-M1).
+     *
+     * @return list<ClientSessionRecord>
+     */
+    public function findSessionsByCredentialId(string $credentialId): array;
+
+    /**
      * The sessions of one device of one owner: every token whose device key is `$deviceKey` (or whose id is, for a token
      * issued without a device key), owned by exactly `$ownerId` (byte for byte), expired ones included. Never carries a
      * token hash.

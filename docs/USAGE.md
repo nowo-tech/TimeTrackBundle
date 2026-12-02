@@ -174,7 +174,12 @@ final class AppPasswordAuthenticator implements ClientAuthenticatorInterface
 invalid_token`.
 
 **`ClientTokenRevoker::revokeByCredential(string $credentialId, ?UserInterface $user = null): int`** — call it when the
-user deletes the credential (immediate end of every session issued from it; audited as `credential_revoked`).
+user deletes the credential (immediate end of every session issued from it; audited as `credential_revoked`). Since
+2.9.0, with the device token exchange on (`client_api.device_flow.exchange.enabled`), it **cascades**: each `time`
+session of the credential ends its whole device first — the tokens of every family the device holds (chat, tasks, …,
+minted with their own credentials) end too, audited `token_revoked` with the reason `device_revoked`, and their
+orphaned credentials are handed to `OrphanedCredentialRevokerInterface`. The count stays the credential's own tokens.
+A lock conflict of the cascade throws `TransientStorageFailure` with nothing deleted: retry.
 
 **`ClientTokenRevoker::revokeById(ClientSessionId|string $sessionId, UserInterface $actor): ClientSessionRevocation`** (1.34.0) —
 "sign out this device": ends one session (`ClientToken::getId()`, a UUID) at once; its Bearer token answers `401` on the
@@ -1677,8 +1682,15 @@ $dispatcher->addListener(TimeTrackEvents::TIME_ENTRY_ACCESS_CHECK, function (Tim
 $voids->void($manager, $entry, EntryChangeChannel::Web, 'Duplicate of the Jira log');
 $voids->unvoid($manager, $entry, EntryChangeChannel::Web, 'Restored');
 
-// In bulk: authorise the scope first (this service checks no grant per entry), then batch by batch.
-$criteria = new ImportedTimeEntryCriteria('clickup:dir-1', taskId: 'task-42'); // or ownerId: / personRef:
+// In bulk: grant the bulk access check (denied by default, asked once per call, before anything is read; no grant
+// per entry), narrowed to the manager's tenant, then batch by batch.
+$dispatcher->addListener(TimeTrackEvents::IMPORTED_TIME_ENTRIES_VOID_ACCESS_CHECK, function (ImportedTimeEntriesVoidAccessCheckEvent $event): void {
+    // $event->actorRef / ->actorId, ->criteria (externalSource, taskId, ownerId, personRef, scopeKey), ->direction ('void' | 'unvoid')
+    if ($event->criteria->scopeKey === $this->tenantOf($event->actorId) && $this->managesTask($event->actorId, $event->criteria->taskId)) {
+        $event->grant();
+    }
+});
+$criteria = new ImportedTimeEntryCriteria('clickup:dir-1', taskId: 'task-42', scopeKey: 'org-a'); // or ownerId: / personRef:
 $cursor   = null;
 do {
     $batch  = $bulkVoids->voidImported($manager, $criteria, 'Wrong board', 100, $cursor); // or unvoidImported()
@@ -1689,12 +1701,12 @@ do {
 | Refusal | When |
 |---|---|
 | `TimeEntryVoidRefusedException` `read_only` | an imported entry while `imports.voidable` is off |
-| `TimeEntryVoidRefusedException` `forbidden` | no `void_imported` grant (one entry) |
+| `TimeEntryVoidRefusedException` `forbidden` | no `void_imported` grant (one entry); bulk: no grant of `ImportedTimeEntriesVoidAccessCheckEvent` (nothing read or written) |
 | `TimeEntryVoidRefusedException` `anonymised` | an anonymised entry, or an ownerless one without a person |
 | `TimeEntryVoidRefusedException` `period_locked` (409) | an ownerless imported entry in a locked or submitted period (an owned one: `PeriodLockedException` / `PeriodSubmittedException`) |
 | `LogicException` | bulk: `imports.voidable` off, a store without `ImportedTimeEntryVoidStoreInterface`, or no `kernel.secret` |
 | `InvalidArgumentException` | bulk: a blank or too long reason, a cursor of another call / actor / criteria or tampered |
-| `InvalidImportedTimeEntryException` | `ImportedTimeEntryCriteria`: a malformed source, task, owner id or person, or both an owner and a person |
+| `InvalidImportedTimeEntryException` | `ImportedTimeEntryCriteria`: a malformed source, task, owner id, person or scope key, or both an owner and a person |
 
 The bulk form skips (and counts in `skipped`) anonymised entries, entries of a locked or submitted period and entries
 already in the target state. Each changed entry gets a revision row; each batch that changed entries dispatches one

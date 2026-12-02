@@ -243,8 +243,10 @@ Content-Type: application/json
 | 409 | `exchange_in_progress` | another exchange of the same token ran within `replay_window_seconds` (default 5); `Retry-After` |
 | 429 | `rate_limited` | more than `rate_limit` exchanges (default 10) of the token per `rate_limit_window_seconds` (default 3600), or the per-token / per-IP limit of every route; `Retry-After` |
 
-A 400 costs nothing (no replay window, no rate-limit hit). A storage conflict answers `409 {code: "CONFLICT_001"}` with
-`Retry-After` and nothing minted.
+A 400 costs nothing (no replay window, no rate-limit hit); only a malformed body is a 400. A storage conflict answers
+`409 {code: "CONFLICT_001"}` with `Retry-After` and nothing minted; any other server failure (a host error included) is
+a `5xx` with nothing minted — retry after the replay window. A minted token never expires after the time token it was
+exchanged for (`expiresAt` ≤ the time token's expiry).
 
 ### Rotation, sign-out and revocation
 
@@ -260,9 +262,12 @@ A 400 costs nothing (no replay window, no rate-limit hit). A storage conflict an
   (the tokens of every family, minted by the exchange or the device flow), audited `token_revoked` with reason
   `device_logout` and the device key; their credentials are revoked as above. Another device of the person is left
   alone. A family token presented to the time `logout` is still left alone (2.2 rule).
-- **Revocation:** `ClientTokenRevoker::revokeById()` / `revokeSession()` of a device's `time` session ends its other
-  sessions too (reason `device_revoked`) before the time session itself. Revoking a family session ends that session
-  only.
+- **Revocation:** `ClientTokenRevoker::revokeById()` / `revokeSession()` of a device's `time` session, and
+  `revokeByCredential()` of the credential behind it (a deleted app password), end its other sessions too (reason
+  `device_revoked`) together with the time session. Revoking a family session ends that session only.
+- **Racing an exchange:** the sign-out and the revocations lock the time token's row first, as the exchange does: one
+  that arrives while an exchange runs waits for it and ends the tokens it minted; an exchange that arrives after them
+  answers `401`. No token of the device survives its sign-out.
 - **Audit (ids only):** one `token_issued` per minted token (reason `device_exchange`, the family, the credential id
   and, new in 2.9, `deviceKey` on `ClientApiEvent`), one `device_denied` per refused family (the refusal reason). Never a
   token, a scope label or a name.

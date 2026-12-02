@@ -13,6 +13,7 @@ use Nowo\TimeTrackBundle\Entity\TimeEntryRevision;
 use Nowo\TimeTrackBundle\Enum\EntryChangeChannel;
 use Nowo\TimeTrackBundle\Enum\TimeEntryChangeKind;
 use Nowo\TimeTrackBundle\Enum\TimeEntrySource;
+use Nowo\TimeTrackBundle\Event\ImportedTimeEntriesVoidAccessCheckEvent;
 use Nowo\TimeTrackBundle\Event\ImportedTimeEntriesVoidedEvent;
 use Nowo\TimeTrackBundle\Event\TimeEntryAccessCheckEvent;
 use Nowo\TimeTrackBundle\Event\TimeEntryIdAccessCheckEvent;
@@ -69,6 +70,12 @@ final class ImportedVoidTest extends FunctionalTestCase
 
     private bool $grant = true;
 
+    /** Audit ZHK-L3: the host's answer to the bulk access check (null = no listener answers). */
+    private ?bool $bulkGrant = true;
+
+    /** @var list<ImportedTimeEntriesVoidAccessCheckEvent> */
+    private array $bulkChecks = [];
+
     protected static function timeTrackConfig(): array
     {
         return ['imports' => ['voidable' => true]];
@@ -77,9 +84,19 @@ final class ImportedVoidTest extends FunctionalTestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->events = [];
-        $this->grant  = true;
-        $dispatcher   = $this->dispatcher();
+        $this->events     = [];
+        $this->grant      = true;
+        $this->bulkGrant  = true;
+        $this->bulkChecks = [];
+        $dispatcher       = $this->dispatcher();
+        $dispatcher->addListener(TimeTrackEvents::IMPORTED_TIME_ENTRIES_VOID_ACCESS_CHECK, function (ImportedTimeEntriesVoidAccessCheckEvent $event): void {
+            $this->bulkChecks[] = $event;
+            if ($this->bulkGrant === true) {
+                $event->grant();
+            } elseif ($this->bulkGrant === false) {
+                $event->deny();
+            }
+        });
         $dispatcher->addListener(TimeTrackEvents::TIME_ENTRY_ACCESS_CHECK, function (TimeEntryAccessCheckEvent $event): void {
             if ($event->getAction() === 'void_imported') {
                 $this->events[] = $event->getChange();
@@ -391,6 +408,70 @@ final class ImportedVoidTest extends FunctionalTestCase
         $this->voids()->void($this->user, $this->reload('e-1'), EntryChangeChannel::Web, 'x');
         $removal = $this->store()->removeImportedWhere(ImportedTimeEntryScope::source(self::SOURCE), static fn (array $row): bool => false);
         self::assertSame([1, 0], [$removal->count, $removal->kept]);
+    }
+
+    /**
+     * Audit ZHK-L3: the bulk form is denied by default — one access check per call (the actor, the criteria, the
+     * direction), before anything is read; without a grant (no listener, a listener that denies, no dispatcher) it is
+     * refused `forbidden` with nothing written.
+     */
+    public function testTheBulkFormIsDeniedByDefault(): void
+    {
+        $this->import('e-1');
+        $criteria = new ImportedTimeEntryCriteria(self::SOURCE);
+
+        foreach ([null, false] as $answer) {
+            $this->bulkGrant = $answer;
+            $this->assertRefused(TimeEntryVoidRefusedException::FORBIDDEN, fn (): ImportedTimeEntryVoidResult => $this->bulk()->voidImported($this->user, $criteria, 'x'));
+        }
+        $this->bulkGrant = true;
+        $this->assertRefused(TimeEntryVoidRefusedException::FORBIDDEN, fn () => ServiceCopy::with($this->bulk(), ['eventDispatcher' => null])->voidImported($this->user, $criteria, 'x'));
+        $this->clearEntityManagers();
+        self::assertFalse($this->reload('e-1')->isVoided());
+
+        self::assertSame(1, $this->bulk()->voidImported($this->user, $criteria, 'x')->changed);
+        self::assertSame(1, $this->bulk()->unvoidImported($this->user, $criteria, 'y')->changed);
+        self::assertSame([ImportedTimeEntriesVoidAccessCheckEvent::DIRECTION_VOID, ImportedTimeEntriesVoidAccessCheckEvent::DIRECTION_VOID, ImportedTimeEntriesVoidAccessCheckEvent::DIRECTION_VOID, ImportedTimeEntriesVoidAccessCheckEvent::DIRECTION_UNVOID], array_map(static fn (ImportedTimeEntriesVoidAccessCheckEvent $e): string => $e->direction, $this->bulkChecks), 'one check per call');
+        $check = $this->bulkChecks[0];
+        self::assertSame($criteria, $check->criteria);
+        self::assertSame((string) $this->user->getId(), $check->actorId);
+        self::assertSame((string) $this->user->getId(), $check->actorRef->id);
+        self::assertFalse($check->isGranted(), 'no listener answered the first call');
+    }
+
+    /**
+     * Audit ZHK-L3: a criteria narrowed to one tenant scope voids only that scope's entries (never an entry without a
+     * scope), and its cursors are bound to the scope.
+     */
+    public function testTheBulkFormNarrowsToOneTenantScope(): void
+    {
+        for ($i = 1; $i <= 4; ++$i) {
+            $this->import('e-' . $i);
+        }
+        $connection = $this->entityManager()->getConnection();
+        $connection->executeStatement("UPDATE time_track_entries SET scope_key = 'org-a' WHERE external_id IN ('e-1', 'e-2')");
+        $connection->executeStatement("UPDATE time_track_entries SET scope_key = 'org-b' WHERE external_id = 'e-3'");
+        $this->clearEntityManagers();
+        $scoped = new ImportedTimeEntryCriteria(self::SOURCE, scopeKey: 'org-a');
+
+        $first = $this->bulk()->voidImported($this->user, $scoped, 'Wrong tenant', 1);
+        self::assertNotNull($first->nextCursor);
+        try {
+            $this->bulk()->voidImported($this->user, new ImportedTimeEntryCriteria(self::SOURCE), 'Wrong tenant', 1, $first->nextCursor);
+            self::fail('a scoped cursor never resumes an unscoped criteria');
+        } catch (InvalidArgumentException) {
+        }
+        $second = $this->bulk()->voidImported($this->user, $scoped, 'Wrong tenant', 1, $first->nextCursor);
+        self::assertSame(2, $first->changed + $second->changed);
+        $this->clearEntityManagers();
+        self::assertSame([true, true, false, false], array_map(fn (int $i): bool => $this->reload('e-' . $i)->isVoided(), [1, 2, 3, 4]));
+
+        self::assertFalse($scoped->matches(self::SOURCE, 't', '7', null), 'an entry without a scope never matches');
+        self::assertFalse($scoped->matches(self::SOURCE, 't', '7', null, 'org-b'));
+        self::assertTrue($scoped->matches(self::SOURCE, 't', '7', null, 'org-a'));
+        self::assertNotSame((new ImportedTimeEntryCriteria(self::SOURCE))->fingerprint(), $scoped->fingerprint());
+        $this->expectException(InvalidImportedTimeEntryException::class);
+        new ImportedTimeEntryCriteria(self::SOURCE, scopeKey: ' org-a');
     }
 
     /**

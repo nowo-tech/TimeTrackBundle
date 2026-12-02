@@ -734,6 +734,9 @@ final readonly class DoctrineOrmTimeEntryRepository implements FilteredImportedT
         if ($criteria->taskId !== null) {
             $query->andWhere('e.taskId = :task')->setParameter('task', $criteria->taskId);
         }
+        if ($criteria->scopeKey !== null) {
+            $query->andWhere('e.scopeKey = :scope')->setParameter('scope', $criteria->scopeKey);
+        }
         if ($criteria->ownerId !== null || $criteria->personRef !== null) {
             $this->whereOwner($query, $criteria->ownerId, $criteria->personRef);
         }
@@ -756,7 +759,7 @@ final readonly class DoctrineOrmTimeEntryRepository implements FilteredImportedT
             ->getResult();
 
         return [
-            'entries' => array_values(array_filter($locked, static fn (TimeEntry $entry): bool => $entry->isReadOnly() && $criteria->matches($entry->getExternalSource(), $entry->taskIdOrNull(), $entry->getUserId(), $entry->getPersonRef()))),
+            'entries' => array_values(array_filter($locked, static fn (TimeEntry $entry): bool => $entry->isReadOnly() && $criteria->matches($entry->getExternalSource(), $entry->taskIdOrNull(), $entry->getUserId(), $entry->getPersonRef(), $entry->getScopeKey()))),
             'lastId'  => $ids[count($ids) - 1],
             'read'    => count($ids),
         ];

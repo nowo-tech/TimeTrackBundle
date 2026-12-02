@@ -295,7 +295,7 @@ tokens only and the context header is ignored, exactly as in 2.1.
 
 | Key | Default | Description |
 |---|---|---|
-| `client_api.device_flow.exchange.enabled` | `false` | Since 2.9.0: route answer of `POST device/exchange` (a `time` token mints the tokens of other families on the same device, no approval page); also makes a device's sign-out or time-session revocation end every family of the device. Off: `404` |
+| `client_api.device_flow.exchange.enabled` | `false` | Since 2.9.0: route answer of `POST device/exchange` (a `time` token mints the tokens of other families on the same device, no approval page); also makes a device's sign-out, time-session revocation or time-credential revocation (`revokeByCredential()`) end every family of the device. Off: `404`. **Set `client_api.capabilities.provider` with it (strongly recommended)**: without one every registered family is granted to every person with a time token (the build logs it) |
 | `client_api.device_flow.exchange.client_types` | `[desktop]` | Client types whose time token may exchange (`desktop`, `extension`); others answer `403 exchange_forbidden` |
 | `client_api.device_flow.exchange.rate_limit` / `rate_limit_window_seconds` | `10` / `3600` | Exchanges per time token per window (1–1000 / 60–86400 s); above it `429` |
 | `client_api.device_flow.exchange.replay_window_seconds` | `5` | A second exchange of the same token within it answers `409 exchange_in_progress` (1–300 s). Keep `client_api.rate_limit.cache_pool` shared by every web server |

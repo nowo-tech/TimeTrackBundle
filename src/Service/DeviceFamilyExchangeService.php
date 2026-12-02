@@ -57,6 +57,7 @@ use function is_string;
  * - one exchange at a time per token: a second call within `replay_window_seconds` answers 409 `exchange_in_progress`
  *   (the claim is taken under the row lock, so two parallel calls never both mint);
  * - `rate_limit` exchanges per token per `rate_limit_window_seconds` (429);
+ * - a minted token never expires after the time token it was exchanged for (at issue; audit ZHK-I2);
  * - every exchange **rotates**: the device's previous session of each granted family is deleted (audited
  *   `token_revoked`, reason `exchange_rotated`) and its credential revoked, best effort, when no token uses it any more
  *   ({@see OrphanedCredentialRevokerInterface}); tokens are stored hashed only, never kept recoverable;
@@ -267,12 +268,14 @@ final readonly class DeviceFamilyExchangeService
             }
             $clientType = $locked->getClientType();
             $clientName = $locked->getClientName() ?? $clientType->value;
-            $tokens     = [];
+            // Audit ZHK-I2: a minted token never outlives the time token it was exchanged for (at issue).
+            $notAfter = $locked->getExpiresAt();
+            $tokens   = [];
             foreach ($granted as $family => $request) {
                 $credentialId = $this->credentialIssuer->issueForFamily($user, new DeviceCredentialRequest(TimeTrackUserRefs::fromUser($user), $clientType, $clientName, $family, $request->scopes, $deviceKey));
                 $minted[]     = [$credentialId, $family];
                 // @igor-ignore - Request-scoped value or I/O delegate (repository call); no worker state.
-                $tokens[$family] = [$credentialId, $this->authService->issueFamilyToken($user, $clientType, $credentialId, $family, $request->scopes, $deviceKey, $clientName)];
+                $tokens[$family] = [$credentialId, $this->authService->issueFamilyToken($user, $clientType, $credentialId, $family, $request->scopes, $deviceKey, $clientName, $notAfter)];
             }
 
             return ['rotated' => $rotated, 'tokens' => $tokens, 'deviceKey' => $deviceKey];

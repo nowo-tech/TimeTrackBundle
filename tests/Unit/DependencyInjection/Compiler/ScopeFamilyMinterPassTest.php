@@ -5,17 +5,23 @@ declare(strict_types=1);
 namespace Nowo\TimeTrackBundle\Tests\Unit\DependencyInjection\Compiler;
 
 use LogicException;
+use Nowo\TimeTrackBundle\Client\ClientCapabilitiesResolver;
 use Nowo\TimeTrackBundle\Client\ConfigDeviceScopeFamilyProvider;
 use Nowo\TimeTrackBundle\Client\OpaqueClientCredentialIssuer;
 use Nowo\TimeTrackBundle\DependencyInjection\Compiler\ScopeFamilyMinterPass;
 use Nowo\TimeTrackBundle\DependencyInjection\TimeTrackExtension;
+use Nowo\TimeTrackBundle\Service\DeviceFamilyExchangeService;
 use Nowo\TimeTrackBundle\Tests\Stub\RecordingFamilyCredentialMinter;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Definition;
+use Symfony\Component\DependencyInjection\Reference;
+
+use function implode;
 
 /**
  * Since 2.2.0 (audit ZBV-I1): a non-time scope family needs a family-aware credential minter, or the build fails.
+ * Since 2.9.0 (audit ZHK-I1): the device token exchange without a capabilities provider is written to the compiler log.
  */
 final class ScopeFamilyMinterPassTest extends TestCase
 {
@@ -57,6 +63,28 @@ final class ScopeFamilyMinterPassTest extends TestCase
         $this->expectException(LogicException::class);
         $this->expectExceptionMessage('does not implement');
         $this->process($container);
+    }
+
+    public function testTheExchangeWithoutACapabilitiesProviderIsLogged(): void
+    {
+        $families = ['chat' => ['label' => 'Chat', 'scopes' => ['chat:read' => 'Read']]];
+        $logged   = function (bool $exchange, bool $excluded, mixed $provider) use ($families): string {
+            $container = $this->container(true, $families, 'app.minter');
+            $container->setDefinition('app.minter', new Definition(RecordingFamilyCredentialMinter::class));
+            if ($exchange) {
+                $definition = new Definition(DeviceFamilyExchangeService::class);
+                $container->setDefinition(DeviceFamilyExchangeService::class, $excluded ? $definition->addTag('container.excluded') : $definition);
+            }
+            $container->setDefinition(ClientCapabilitiesResolver::class, new Definition(ClientCapabilitiesResolver::class, ['$provider' => $provider]));
+            $this->process($container);
+
+            return implode("\n", $container->getCompiler()->getLog());
+        };
+
+        self::assertStringContainsString('exchange is on without client_api.capabilities.provider: every registered scope family (client_api.device_flow.scope_families) is granted', $logged(true, false, null));
+        self::assertSame('', $logged(true, false, new Reference('app.capabilities')), 'a provider decides');
+        self::assertSame('', $logged(false, false, null), 'no exchange');
+        self::assertSame('', $logged(true, true, null), 'an excluded definition is no exchange');
     }
 
     /**

@@ -122,4 +122,7 @@ final class TimeTrackEvents
 
     /** Since 2.9.0 (TT-VOID-IMPORTED): {@see ImportedTimeEntriesVoidedEvent} (`unvoided` true) — one batch of a bulk unvoid of imported entries. */
     public const TIME_ENTRIES_IMPORTED_UNVOIDED = 'nowo_time_track.time_entries.imported_unvoided';
+
+    /** Since 2.9.0 (audit ZHK-L3): {@see ImportedTimeEntriesVoidAccessCheckEvent} — whether the actor may void or unvoid the imported entries of a criteria in bulk (denied by default; once per call). */
+    public const IMPORTED_TIME_ENTRIES_VOID_ACCESS_CHECK = 'nowo_time_track.time_entries.imported_void_access_check';
 }

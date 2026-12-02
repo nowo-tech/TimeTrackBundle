@@ -323,10 +323,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DeviceAuthorizationService::grantRefusal()`, `ClientCapabilitiesResolver::refusalReason()`,
   `ClientApiRateLimiter::claim()`, and the optional `Client\ClientCapabilityRefusalReasonInterface` on the capabilities
   provider (tells `feature_off` from `not_allowed`).
-- **Device sign-out ends every family** (with the exchange on). `POST logout` with a device's time token, and
-  `ClientTokenRevoker::revokeById()` / `revokeSession()` of a device's time session, end the device's other sessions
-  first (audited `token_revoked`, reasons `device_logout` / `device_revoked`) and ask the host to revoke their
-  credentials (`OrphanedCredentialRevokerInterface`, best effort).
+- **Device sign-out ends every family** (with the exchange on). `POST logout` with a device's time token,
+  `ClientTokenRevoker::revokeById()` / `revokeSession()` of a device's time session and `revokeByCredential()` of the
+  credential behind a device's time sessions end the device's other sessions and its time session in one unit that
+  locks the time token first (audited `token_revoked`, reasons `device_logout` / `device_revoked`) and ask the host to
+  revoke their credentials (`OrphanedCredentialRevokerInterface`, best effort).
+  `DeviceClientTokenRepositoryInterface::lockRowById()` / `findSessionsByCredentialId()`.
+- **Bulk void access check** (audit ZHK-L3): `Event\ImportedTimeEntriesVoidAccessCheckEvent`
+  (`TimeTrackEvents::IMPORTED_TIME_ENTRIES_VOID_ACCESS_CHECK`, denied by default) and the optional tenant filter
+  `ImportedTimeEntryCriteria::$scopeKey` (bound into the cursor).
+- `ClientAuthService::issueFamilyToken()` takes an optional `$notAfter` (the latest expiry of the token).
 - `ClientApiEvent::$deviceKey` (and `deviceKey` in `toArray()` when set) on the exchange's and the cascade's events;
   `ClientSessionRecord::$deviceKey`.
 - **Void imported time** (TT-VOID-IMPORTED, Beacon spec 208 T017). Opt-in `imports.voidable`: a manager voids or restores
@@ -354,12 +360,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   audit with ids only and `Cache-Control: no-store`. See [SECURITY.md](SECURITY.md#device-token-exchange-29).
 - Voiding imported entries is denied by default; the bulk cursor is HMAC-signed and bound to the criteria, the
   direction and the actor. See [SECURITY.md](SECURITY.md#voiding-imported-time-29).
+- Pre-tag audit ZHK (unreleased code, no advisory):
+  - **M1:** `revokeByCredential()` of the credential behind a device's time token ended only that credential's tokens;
+    the family tokens the exchange minted (their own credentials) stayed valid. It now ends the whole device.
+  - **L1:** a sign-out or revocation racing an exchange in flight could leave the tokens that exchange committed valid
+    (the cascade read the device's sessions without a lock). The cascade now locks the time token's row first (a plain
+    `SELECT … FOR UPDATE`, expired rows included) and deletes the device's sessions and the time session in the same
+    unit.
+  - **L2:** `POST device/exchange` answered any `InvalidArgumentException` (a host minter's included) as `400
+    invalid_request` with its message. Only a malformed body is `400` now; anything else goes to the house error
+    handling (`500`, or `409 CONFLICT_001` for a transient storage failure).
+  - **L3:** the bulk `ImportedTimeEntryVoidService` asked no grant. It is now denied by default
+    (`ImportedTimeEntriesVoidAccessCheckEvent`, once per call, before anything is read) and its criteria can be narrowed
+    to one tenant scope.
+  - **I1:** the exchange without `client_api.capabilities.provider` grants every registered family: the container build
+    now logs it, and the docs recommend a provider. **I2:** a minted family token never expires after its time token.
+    **I4:** the bulk void vs a timesheet submission is documented as a residual risk (CONCURRENCY.md).
 
 ### Tests (2.9.0, unreleased)
 
 - `DeviceExchangeClientApiTest`, `ImportedVoidTest`, and in `LoadReadinessDatabaseTest` two processes exchanging one
-  token, an exchange behind the token's lock and two processes voiding the same imported entries (MySQL 8.4,
-  MariaDB 11.4, PostgreSQL 16).
+  token, an exchange behind the token's lock, two processes voiding the same imported entries and (audit ZHK-L1) a
+  sign-out while another process's exchange holds the time token's lock (MySQL 8.4, MariaDB 11.4, PostgreSQL 16).
+- Audit ZHK: a revoked time credential ends every family of the device (M1); a sign-out while an exchange is in flight
+  leaves no token (L1); a host minter's `InvalidArgumentException` is not a `400` (L2); the bulk void is denied by default
+  and narrows to one tenant scope (L3); the compiler log without a capabilities provider (I1); a minted token's expiry
+  capped at its time token's (I2).
 
 ## [2.8.1] - 2026-12-02
 

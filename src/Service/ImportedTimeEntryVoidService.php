@@ -11,10 +11,13 @@ use Nowo\TimeTrackBundle\Entity\TimeEntry;
 use Nowo\TimeTrackBundle\Entity\TimeEntryRevision;
 use Nowo\TimeTrackBundle\Enum\EntryChangeChannel;
 use Nowo\TimeTrackBundle\Enum\EntryRevisionKind;
+use Nowo\TimeTrackBundle\Event\ImportedTimeEntriesVoidAccessCheckEvent;
 use Nowo\TimeTrackBundle\Event\ImportedTimeEntriesVoidedEvent;
 use Nowo\TimeTrackBundle\Event\TimeTrackEvents;
+use Nowo\TimeTrackBundle\Exception\TimeEntryVoidRefusedException;
 use Nowo\TimeTrackBundle\Import\ImportedTimeEntryCriteria;
 use Nowo\TimeTrackBundle\Import\ImportedTimeEntryVoidResult;
+use Nowo\TimeTrackBundle\Port\TimeTrackUserRefs;
 use Nowo\TimeTrackBundle\Repository\ImportedTimeEntryVoidStoreInterface;
 use Nowo\TimeTrackBundle\Repository\TimeEntryRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\TimeEntryRevisionRepositoryInterface;
@@ -55,10 +58,13 @@ use const JSON_THROW_ON_ERROR;
  * ({@see ImportedTimeEntryCriteria}: one external source, optionally one task, one owner or one person) in batches. Nothing
  * is deleted: a voided entry stays listed and exported, with who, when and why, and counts in no total.
  *
- * **The host authorises the scope first** (e.g. "manager of this task / board / person"): this service checks no grant per
- * entry, unlike {@see TimeEntryVoidService::void()} (the `void_imported` access check). It refuses only what no actor may
- * change: anonymised entries (and ownerless ones without a person), entries of a locked or submitted period, and entries
- * already in the target state — all skipped and counted, never an error.
+ * **Denied by default** (audit ZHK-L3): each call first dispatches {@see ImportedTimeEntriesVoidAccessCheckEvent}
+ * (`nowo_time_track.time_entries.imported_void_access_check`: the actor, the criteria, the direction) and is refused with
+ * {@see TimeEntryVoidRefusedException::FORBIDDEN} (nothing read, nothing written) unless a host listener grants it (e.g.
+ * "manager of this task / board / person in this tenant"). Narrow the criteria to the actor's tenant with its `scopeKey`.
+ * No grant is asked per entry, unlike {@see TimeEntryVoidService::void()} (the `void_imported` access check). Then it
+ * refuses only what no actor may change: anonymised entries (and ownerless ones without a person), entries of a locked or
+ * submitted period, and entries already in the target state — all skipped and counted, never an error.
  *
  * Batches: one call handles one batch of at most `$batchSize` entries read by keyset (entry id), in one transaction of the
  * store ({@see ImportedTimeEntryVoidStoreInterface}): the rows are locked and checked again before they change, every
@@ -114,6 +120,7 @@ final readonly class ImportedTimeEntryVoidService
      * @param EntryChangeChannel $channel Where the change came from (stored on the revision rows)
      *
      * @throws LogicException When `imports.voidable` is off, the store cannot do it or no secret is configured
+     * @throws TimeEntryVoidRefusedException `forbidden` when no listener of {@see ImportedTimeEntriesVoidAccessCheckEvent} granted the call
      * @throws InvalidArgumentException When the reason is blank or too long, or the cursor is not valid for this call
      * @throws TransientStorageFailure When the storage failed transiently (nothing of the batch written; retry)
      */
@@ -127,6 +134,7 @@ final readonly class ImportedTimeEntryVoidService
      * {@see self::voidImported()} (the reason goes on the revision rows and the event).
      *
      * @throws LogicException When `imports.voidable` is off, the store cannot do it or no secret is configured
+     * @throws TimeEntryVoidRefusedException `forbidden` when no listener of {@see ImportedTimeEntriesVoidAccessCheckEvent} granted the call
      * @throws InvalidArgumentException When the reason is blank or too long, or the cursor is not valid for this call
      * @throws TransientStorageFailure When the storage failed transiently (nothing of the batch written; retry)
      */
@@ -151,7 +159,15 @@ final readonly class ImportedTimeEntryVoidService
         if ($clean === null || !TimeEntryVoidService::isValidReason($reason)) {
             throw new InvalidArgumentException('A void reason is required, at most 255 characters.');
         }
-        $actorId   = UserIdResolver::getId($actor);
+        $actorId = UserIdResolver::getId($actor);
+        // Audit ZHK-L3: deny by default, once per call, before anything is read.
+        $check = new ImportedTimeEntriesVoidAccessCheckEvent(TimeTrackUserRefs::fromUser($actor), $actorId, $criteria, $void ? ImportedTimeEntriesVoidAccessCheckEvent::DIRECTION_VOID : ImportedTimeEntriesVoidAccessCheckEvent::DIRECTION_UNVOID);
+        $this->eventDispatcher?->dispatch($check, TimeTrackEvents::IMPORTED_TIME_ENTRIES_VOID_ACCESS_CHECK);
+        if (!$check->isGranted()) {
+            $this->logger->info('TimeTrack bulk imported entries void refused.', ['bundle' => 'time_track', 'action' => $void ? 'imported_void' : 'imported_unvoid', 'scope' => $criteria->kind(), 'reason' => TimeEntryVoidRefusedException::FORBIDDEN]);
+
+            throw new TimeEntryVoidRefusedException(TimeEntryVoidRefusedException::FORBIDDEN);
+        }
         $afterId   = $cursor === null ? '' : $this->afterIdOf($cursor, $criteria, $void, $actorId);
         $batchSize = min(self::MAX_BATCH, max(1, $batchSize));
         $now       = StorageTime::normalize($this->clock->now());

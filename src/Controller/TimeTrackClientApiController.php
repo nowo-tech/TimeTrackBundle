@@ -292,14 +292,16 @@ final readonly class TimeTrackClientApiController
         }
 
         $plain = ClientApiGuard::bearerToken($request);
-        // Since 2.9.0 (device token exchange on): the device's other sessions (its family tokens) end first, so a failure
-        // leaves the time session in place and the sign-out may be retried.
+        // Since 2.9.0 (device token exchange on): the device's sessions (its family tokens, then the time session) end in
+        // one unit that locks the time token first (audit ZHK-L1), so an exchange in flight never leaves a token behind
+        // and a failure deletes nothing (the sign-out may be retried).
         $current = $plain !== null && $this->deviceCascade instanceof DeviceSessionCascade ? $this->authService->findToken($plain) : null;
-        if ($current instanceof ClientToken && $current->isTimeFamily()) {
-            $this->deviceCascade?->endDevice((string) UserIdResolver::idOf($current->getUser()), $current->getDeviceKey() ?? $current->getId(), $current->getId(), $request->getClientIp(), DeviceSessionCascade::REASON_LOGOUT);
+        if ($current instanceof ClientToken && $current->isTimeFamily() && $this->deviceCascade instanceof DeviceSessionCascade) {
+            $revoked = $this->deviceCascade->endDevice((string) UserIdResolver::idOf($current->getUser()), $current->getDeviceKey() ?? $current->getId(), $current->getId(), $request->getClientIp(), DeviceSessionCascade::REASON_LOGOUT) ? $current : null;
+        } else {
+            // Since 2.2.0: the time API revokes time tokens only (a token of another family is revoked through its own API).
+            $revoked = $plain !== null ? $this->authService->logout($plain, DeviceScopeFamily::TIME) : null;
         }
-        // Since 2.2.0: the time API revokes time tokens only (a token of another family is revoked through its own API).
-        $revoked = $plain !== null ? $this->authService->logout($plain, DeviceScopeFamily::TIME) : null;
         if ($revoked instanceof ClientToken) {
             $this->auditor->record(ClientApiAuditAction::TokenRevoked, $revoked->getUser(), $revoked->getCredentialId(), $revoked->getClientType(), $request->getClientIp(), null, $revoked->getScopeFamily());
         }
