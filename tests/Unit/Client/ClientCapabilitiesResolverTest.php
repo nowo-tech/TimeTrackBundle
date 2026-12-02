@@ -10,6 +10,7 @@ use Nowo\TimeTrackBundle\Client\ClientContextResolver;
 use Nowo\TimeTrackBundle\Client\ClientFamilyAuthentication;
 use Nowo\TimeTrackBundle\Client\ConfigDeviceScopeFamilyProvider;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyRegistry;
+use Nowo\TimeTrackBundle\Tests\Stub\ReasonedClientCapabilitiesProvider;
 use Nowo\TimeTrackBundle\Tests\Stub\StubClientCapabilitiesProvider;
 use Nowo\TimeTrackBundle\Tests\Stub\StubClientContextPolicy;
 use Nowo\TimeTrackBundle\Tests\Stub\StubClientNotificationCapabilitiesProvider;
@@ -57,6 +58,18 @@ final class ClientCapabilitiesResolverTest extends TestCase
         ], $resolver->capabilitiesOf(new TestUser('1', 'a'), 'chat', 'personal'));
         self::assertFalse($resolver->canUse(new TestUser('1', 'a'), 'chat', 'org:x'));
         self::assertSame(['a', 'chat', 'org:x'], $provider->asked[3]);
+    }
+
+    /** Since 2.9.0: without a provider that says why, every refusal is not_allowed; one that says so gives feature_off. */
+    public function testTheRefusalReason(): void
+    {
+        $user = new TestUser('1', 'a');
+        self::assertSame('not_allowed', (new ClientCapabilitiesResolver(new StubClientCapabilitiesProvider(), $this->families()))->refusalReason($user, 'chat'));
+        self::assertSame('not_allowed', (new ClientCapabilitiesResolver(null, $this->families()))->refusalReason($user, 'chat'));
+
+        $reasoned             = new ReasonedClientCapabilitiesProvider();
+        $reasoned->featureOff = ['chat'];
+        self::assertSame('feature_off', (new ClientCapabilitiesResolver($reasoned, $this->families()))->refusalReason($user, 'chat'));
     }
 
     /** Audit ZDB-L1: grant time asks ANY_CONTEXT; a request without a header asks the policy's default context. */

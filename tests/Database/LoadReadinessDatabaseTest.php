@@ -12,6 +12,8 @@ use Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
 use Doctrine\DBAL\Platforms\PostgreSQLPlatform;
 use Doctrine\DBAL\Tools\DsnParser;
 use Nowo\TimeTrackBundle\Client\ClientTokenRevoker;
+use Nowo\TimeTrackBundle\Client\DeviceSessionCascade;
+use Nowo\TimeTrackBundle\Entity\ClientToken;
 use Nowo\TimeTrackBundle\Entity\DeviceAuthorization;
 use Nowo\TimeTrackBundle\Entity\TimeEntry;
 use Nowo\TimeTrackBundle\Entry\TimeEntryCorrection;
@@ -23,6 +25,7 @@ use Nowo\TimeTrackBundle\Enum\TimeEntrySource;
 use Nowo\TimeTrackBundle\Event\ClientApiEvent;
 use Nowo\TimeTrackBundle\Event\TimeTrackEvents;
 use Nowo\TimeTrackBundle\EventSubscriber\StorageFailureSubscriber;
+use Nowo\TimeTrackBundle\Exception\DeviceExchangeRefusedException;
 use Nowo\TimeTrackBundle\Exception\PeriodLockedException;
 use Nowo\TimeTrackBundle\Exception\TimeEntryCorrectionException;
 use Nowo\TimeTrackBundle\Import\ImportedTimeEntryData;
@@ -33,8 +36,10 @@ use Nowo\TimeTrackBundle\Repository\DoctrineOrmTimeEntryRepository;
 use Nowo\TimeTrackBundle\Repository\TimeEntryRepositoryInterface;
 use Nowo\TimeTrackBundle\Service\ClientAuthService;
 use Nowo\TimeTrackBundle\Service\DeviceAuthorizationService;
+use Nowo\TimeTrackBundle\Service\DeviceFamilyExchangeService;
 use Nowo\TimeTrackBundle\Tests\Fixtures\FunctionalEntity\AppUser;
 use Nowo\TimeTrackBundle\Tests\Functional\FunctionalTestCase;
+use Nowo\TimeTrackBundle\Tests\Stub\RecordingFamilyCredentialMinter;
 use Nowo\TimeTrackBundle\Tests\Stub\StubTimesheetApproverProvider;
 use Nowo\TimeTrackBundle\Tests\Support\FixedScopeProvider;
 use Nowo\TimeTrackBundle\Tests\Support\FixedWorkingCalendar;
@@ -49,9 +54,11 @@ use function array_map;
 use function fclose;
 use function fwrite;
 use function json_decode;
+use function microtime;
 use function proc_close;
 use function proc_open;
 use function stream_get_contents;
+use function usleep;
 
 use const DATE_ATOM;
 use const PHP_BINARY;
@@ -73,6 +80,10 @@ use const PHP_BINARY;
  * - 2.5.0: a void behind the owner's lock answers 409 + `CONFLICT_001` with nothing written; the retry voids.
  * - 2.7.1: a purge in another process racing an uncommitted approval of an expired device request never deletes it
  *   unrevoked.
+ * - 2.9.0: two processes exchanging the same time token at once mint one family token (the other answers
+ *   `exchange_in_progress`); an exchange behind the time token's row lock fails with nothing minted; two processes voiding
+ *   the same imported entries in bulk void each exactly once (one revision each); audit ZHK-L1: a sign-out while another
+ *   process's exchange holds the time token's lock waits for it and ends the tokens it committed.
  */
 final class LoadReadinessDatabaseTest extends FunctionalTestCase
 {
@@ -84,7 +95,12 @@ final class LoadReadinessDatabaseTest extends FunctionalTestCase
             'manual_entries' => ['enabled' => true],
             'timesheets'     => ['enabled' => true, 'scope_provider' => FixedScopeProvider::class, 'approver_provider' => StubTimesheetApproverProvider::class],
             'working_time'   => ['enabled' => true, 'calendar_provider' => FixedWorkingCalendar::class],
-            'client_api'     => ['device_flow' => ['enabled' => true]],
+            // Since 2.9.0: as the worker kernel (the device token exchange, voidable imports).
+            'client_api' => [
+                'device_flow'       => ['enabled' => true, 'exchange' => ['enabled' => true], 'scope_families' => ['chat' => ['label' => 'Chat', 'scopes' => ['chat:read' => 'Read']]]],
+                'credential_issuer' => RecordingFamilyCredentialMinter::class,
+            ],
+            'imports' => ['voidable' => true],
         ];
     }
 
@@ -513,6 +529,134 @@ final class LoadReadinessDatabaseTest extends FunctionalTestCase
             self::assertSame(1, $report['refused'][DeviceAuthorizationService::EXPIRED_UNCLAIMED] ?? 0, 'deleted, so revoked by the worker: ' . json_encode($report));
         }
         self::assertSame(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM time_track_device_codes'));
+    }
+
+    /**
+     * 2.9.0 (device token exchange): two processes exchange the same time token at the same moment. The time token's row
+     * lock serialises them and the replay claim is taken under it: one mints the `chat` token, the other answers
+     * `exchange_in_progress` with nothing minted — never two live `chat` tokens, never an error.
+     */
+    public function testTwoProcessesExchangingOneTokenMintOnce(): void
+    {
+        $auth = self::getContainer()->get(ClientAuthService::class);
+        self::assertInstanceOf(ClientAuthService::class, $auth);
+        $auth->issueToken($this->user, ClientType::Desktop, 'app-password-exchange');
+
+        $reports = $this->workers('exchange', 1, 2);
+
+        $ok      = 0;
+        $replays = 0;
+        foreach ($reports as $report) {
+            self::assertSame([], $report['errors'], (string) json_encode($report));
+            $ok += $report['ok'];
+            $replays += $report['refused'][DeviceExchangeRefusedException::IN_PROGRESS] ?? 0;
+        }
+        self::assertSame([1, 1], [$ok, $replays], (string) json_encode($reports));
+        $connection = $this->entityManager()->getConnection();
+        self::assertSame(1, (int) $connection->fetchOne("SELECT COUNT(*) FROM time_track_client_tokens WHERE scope_family = 'chat'"));
+    }
+
+    /**
+     * 2.9.0 (REQ-RUNTIME-003 rule 6): an exchange waiting on the time token's row lock fails with nothing committed and
+     * nothing minted left behind (the credential minted before the failure is never minted: the lock comes first); the
+     * retry after the replay window mints.
+     */
+    public function testAnExchangeBehindTheTokensLockMintsNothing(): void
+    {
+        $auth = self::getContainer()->get(ClientAuthService::class);
+        self::assertInstanceOf(ClientAuthService::class, $auth);
+        $auth->issueToken($this->user, ClientType::Desktop, 'app-password-exchange');
+        $connection = $this->entityManager()->getConnection();
+        $id         = (string) $connection->fetchOne('SELECT id FROM time_track_client_tokens');
+        $token      = $this->bundleEntityManager()->find(ClientToken::class, $id);
+        self::assertInstanceOf(ClientToken::class, $token);
+        $exchange = self::getContainer()->get(DeviceFamilyExchangeService::class);
+        self::assertInstanceOf(DeviceFamilyExchangeService::class, $exchange);
+        $this->shortLockWait($this->bundleEntityManager()->getConnection());
+
+        $blocker = $this->otherConnection();
+        $blocker->beginTransaction();
+        $blocker->executeQuery('SELECT id FROM time_track_client_tokens WHERE id = ? FOR UPDATE', [$id]);
+        $failure = null;
+        try {
+            $exchange->exchange($token, $this->user, ['chat'], null);
+        } catch (TransientStorageFailure $exception) {
+            $failure = $exception;
+        } finally {
+            $blocker->rollBack(); // @phpstan-ignore frankenphp.worker.noRollbackAfterNestedBegin (the test plays another request's transaction)
+            $blocker->close();
+        }
+
+        self::assertInstanceOf(TransientStorageFailure::class, $failure);
+        self::assertSame('CONFLICT_001', ConflictCode::forFailure($failure)->value);
+        self::assertSame(0, (int) $connection->fetchOne("SELECT COUNT(*) FROM time_track_client_tokens WHERE scope_family = 'chat'"));
+        self::assertTrue($this->entityManager()->isOpen(), 'the application\'s manager is left open');
+
+        $token = $this->bundleEntityManager()->find(ClientToken::class, $id) ?? self::fail('the time token is gone');
+        $exchange->exchange($token, $this->user, ['chat'], null);
+        self::assertSame(1, (int) $connection->fetchOne("SELECT COUNT(*) FROM time_track_client_tokens WHERE scope_family = 'chat'"), 'the retry mints (the failed call took no replay claim)');
+    }
+
+    /**
+     * Audit ZHK-L1: another process exchanges the time token and is inside its unit (it holds the time token's row lock,
+     * its host minter is slow) when the device signs out here. The sign-out's cascade locks the time token first, so it
+     * waits for the exchange's commit and then sees — and deletes — the token it minted: no token of the device survives
+     * (up to the fix, the cascade read the device's sessions without a lock and the minted token stayed valid).
+     */
+    public function testASignOutWaitsForAnExchangeInFlightAndEndsWhatItMinted(): void
+    {
+        $auth = self::getContainer()->get(ClientAuthService::class);
+        self::assertInstanceOf(ClientAuthService::class, $auth);
+        $auth->issueToken($this->user, ClientType::Desktop, 'app-cred-exchange');
+        $connection = $this->entityManager()->getConnection();
+        $timeId     = (string) $connection->fetchOne("SELECT id FROM time_track_client_tokens WHERE scope_family = 'time'");
+        $cascade    = self::getContainer()->get(DeviceSessionCascade::class);
+        self::assertInstanceOf(DeviceSessionCascade::class, $cascade);
+
+        $running = $this->spawn('exchange-slow', 1, 1);
+        usleep(1_000_000); // The worker holds the lock and waits on its minter (3 s).
+        $started = microtime(true);
+        $ended   = $cascade->endDevice((string) $this->user->getId(), $timeId, $timeId, null, DeviceSessionCascade::REASON_LOGOUT);
+        $waited  = microtime(true) - $started;
+        $reports = $this->collect($running);
+
+        self::assertSame([], $reports[0]['errors'], (string) json_encode($reports));
+        self::assertSame(1, $reports[0]['ok'], 'the exchange committed its chat token');
+        self::assertTrue($ended);
+        self::assertGreaterThan(0.5, $waited, 'the cascade waited for the exchange\'s lock');
+        self::assertSame(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM time_track_client_tokens'), 'the minted chat token ended with the device');
+    }
+
+    /**
+     * 2.9.0 (TT-VOID-IMPORTED): two processes void every imported entry of one source in batches at the same moment. Rows
+     * are locked in id order and read again under the lock: each entry is voided exactly once (one revision each), the
+     * other process counts it as already voided; no error, nothing detached.
+     */
+    public function testTwoProcessesVoidingTheSameImportedEntriesVoidEachOnce(): void
+    {
+        $repository = self::getContainer()->get(TimeEntryRepositoryInterface::class);
+        self::assertInstanceOf(TimeEntryRepositoryInterface::class, $repository);
+        $writer = new ImportedTimeEntryWriter($repository, keepVoided: true);
+        $start  = new DateTimeImmutable('2026-01-05 08:00:00');
+        $rows   = [];
+        for ($i = 0; $i < 30; ++$i) {
+            $at     = $start->modify('+' . $i . ' hours');
+            $rows[] = [$this->user, new ImportedTimeEntryData('clickup:race', 'r-' . $i, 'task-1', 'Task', null, $at, $at->modify('+30 minutes'), 1800)];
+        }
+        $writer->upsertMany($rows);
+
+        $reports = $this->workers('void-imported', 1, 2);
+
+        $voided = 0;
+        foreach ($reports as $report) {
+            self::assertSame([], $report['errors'], (string) json_encode($report));
+            self::assertSame(0, $report['detached']);
+            $voided += $report['ok'];
+        }
+        self::assertSame(30, $voided, 'every entry voided exactly once: ' . json_encode($reports));
+        $connection = $this->entityManager()->getConnection();
+        self::assertSame(30, (int) $connection->fetchOne('SELECT COUNT(*) FROM time_track_entries WHERE voided_at IS NOT NULL'));
+        self::assertSame(30, (int) $connection->fetchOne("SELECT COUNT(*) FROM time_track_entry_revisions WHERE kind = 'voided'"), 'one revision per entry');
     }
 
     private function versionOf(TimeEntryQueryInterface $query, string $entryId): string

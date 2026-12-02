@@ -34,7 +34,7 @@ final class TimeEntryIdAccessCheckEvent extends Event
      * @param string|null $ownerId id of the entry's owner (null: ownerless or anonymised)
      * @param string|null $taskId task of the entry (null: an entry without a task)
      * @param string|null $scopeKey tenant scope of the entry (null: none)
-     * @param string $action `view`, `edit`, `edit_billable` or `delete_imported`
+     * @param string $action `view`, `edit`, `edit_billable`, `delete_imported` or (since 2.9.0) `void_imported`
      * @param bool $granted the decision so far
      * @param TimeEntryChangeKind|null $change Since 2.6.0: the change an `edit` / `edit_billable` check guards (null = generic)
      * @param int|null $maxAgeDays Since 2.6.0: the correction window set so far (null = none; clamped like {@see self::setMaxAgeDays()})

@@ -20,7 +20,7 @@ final class TimeTrackEvents
     /**
      * {@see TimeEntryIdAccessCheckEvent} (1.37.0, DDD-host checklist B8): the ids-only twin of
      * {@see self::TIME_ENTRY_ACCESS_CHECK}, dispatched right after it for every entry check (view, edit, edit_billable,
-     * delete_imported). A listener may narrow; for an entry without a task it never widens across tenants.
+     * delete_imported, since 2.9.0 void_imported). A listener may narrow; for an entry without a task it never widens across tenants.
      */
     public const TIME_ENTRY_ID_ACCESS_CHECK = 'nowo_time_track.time_entry.id_access_check';
 
@@ -116,4 +116,13 @@ final class TimeTrackEvents
 
     /** Since 2.5.0: {@see TimeEntryUnvoidedEvent} — a voided entry was unvoided (it counts again). */
     public const TIME_ENTRY_UNVOIDED = 'nowo_time_track.time_entry.unvoided';
+
+    /** Since 2.9.0 (TT-VOID-IMPORTED): {@see ImportedTimeEntriesVoidedEvent} — one batch of a bulk void of imported entries (counts, ids). */
+    public const TIME_ENTRIES_IMPORTED_VOIDED = 'nowo_time_track.time_entries.imported_voided';
+
+    /** Since 2.9.0 (TT-VOID-IMPORTED): {@see ImportedTimeEntriesVoidedEvent} (`unvoided` true) — one batch of a bulk unvoid of imported entries. */
+    public const TIME_ENTRIES_IMPORTED_UNVOIDED = 'nowo_time_track.time_entries.imported_unvoided';
+
+    /** Since 2.9.0 (audit ZHK-L3): {@see ImportedTimeEntriesVoidAccessCheckEvent} — whether the actor may void or unvoid the imported entries of a criteria in bulk (denied by default; once per call). */
+    public const IMPORTED_TIME_ENTRIES_VOID_ACCESS_CHECK = 'nowo_time_track.time_entries.imported_void_access_check';
 }

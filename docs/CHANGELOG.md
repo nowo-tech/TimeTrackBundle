@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+  - [Added (2.9.0, unreleased)](#added-290-unreleased)
+  - [Changed (2.9.0, unreleased)](#changed-290-unreleased)
+  - [Security (2.9.0, unreleased)](#security-290-unreleased)
+  - [Tests (2.9.0, unreleased)](#tests-290-unreleased)
+  - [Documentation (2.9.0, unreleased)](#documentation-290-unreleased)
 - [[2.8.1] - 2026-12-02](#281---2026-12-02)
   - [Fixed](#fixed)
 - [[2.8.0] - 2026-12-01](#280---2026-12-01)
@@ -304,6 +309,97 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Documentation](#documentation-12)
 
 ## [Unreleased]
+
+### Added (2.9.0, unreleased)
+
+- **Device token exchange** (CLIENTS request 2026-12-02, Beacon Desktop). `POST device/exchange` (and its v1 path, route
+  key `device_exchange`) with a device's `time` token and `{families: ["chat", {family, scopes?}, …]}` mints one host
+  credential and one token per family the person may be granted now, on the same device (no approval page), and lists
+  the others as refused (`not_allowed`, `feature_off`, `unknown_family`): `200 {families: [{family, accessToken,
+  expiresAt, scopes} | {family, refused}]}`; `401`, `403 exchange_forbidden`, `404` (off), `409 exchange_in_progress`,
+  `429`. Opt-in `client_api.device_flow.exchange` (`enabled`, `client_types` default `[desktop]`, `rate_limit` 10 per
+  `rate_limit_window_seconds` 3600, `replay_window_seconds` 5). Every exchange rotates the device's tokens of the
+  families it mints. New `Service\DeviceFamilyExchangeService`, `Exception\DeviceExchangeRefusedException`,
+  `Client\DeviceSessionCascade`, `Repository\DeviceClientTokenRepositoryInterface` (implemented by the Doctrine store),
+  `DeviceAuthorizationService::grantRefusal()`, `ClientCapabilitiesResolver::refusalReason()`,
+  `ClientApiRateLimiter::claim()`, and the optional `Client\ClientCapabilityRefusalReasonInterface` on the capabilities
+  provider (tells `feature_off` from `not_allowed`).
+- **Device sign-out ends every family** (with the exchange on). `POST logout` with a device's time token,
+  `ClientTokenRevoker::revokeById()` / `revokeSession()` of a device's time session and `revokeByCredential()` of the
+  credential behind a device's time sessions end the device's other sessions and its time session in one unit that
+  locks the time token first (audited `token_revoked`, reasons `device_logout` / `device_revoked`) and ask the host to
+  revoke their credentials (`OrphanedCredentialRevokerInterface`, best effort).
+  `DeviceClientTokenRepositoryInterface::lockRowById()` / `findSessionsByCredentialId()`.
+- **Bulk void access check** (audit ZHK-L3): `Event\ImportedTimeEntriesVoidAccessCheckEvent`
+  (`TimeTrackEvents::IMPORTED_TIME_ENTRIES_VOID_ACCESS_CHECK`, denied by default) and the optional tenant filter
+  `ImportedTimeEntryCriteria::$scopeKey` (bound into the cursor).
+- `ClientAuthService::issueFamilyToken()` takes an optional `$notAfter` (the latest expiry of the token).
+- `ClientApiEvent::$deviceKey` (and `deviceKey` in `toArray()` when set) on the exchange's and the cascade's events;
+  `ClientSessionRecord::$deviceKey`.
+- **Void imported time** (TT-VOID-IMPORTED, Beacon spec 208 T017). Opt-in `imports.voidable`: a manager voids or restores
+  one imported entry (`TimeEntryVoidService::void()` / `unvoid()`, new access action `void_imported`, denied by default)
+  or every imported entry of a source, optionally of one task, owner or person, in resumable signed batches
+  (`Service\ImportedTimeEntryVoidService::voidImported()` / `unvoidImported()`, `Import\ImportedTimeEntryCriteria`,
+  `Import\ImportedTimeEntryVoidResult`, `Event\ImportedTimeEntriesVoidedEvent` with
+  `TimeTrackEvents::TIME_ENTRIES_IMPORTED_VOIDED` / `TIME_ENTRIES_IMPORTED_UNVOIDED`,
+  `Repository\ImportedTimeEntryVoidStoreInterface`). The next import keeps the void; a removal keeps voided rows.
+  `TimeEntryVoidRefusedException::PERIOD_LOCKED`, `TeamAccessGuard::ACTION_VOID_IMPORTED` /
+  `canVoidImportedEntry()`, `TimeEntryVoidedEvent` / `TimeEntryUnvoidedEvent` `$personRef` and `$externalSource`.
+
+### Changed (2.9.0, unreleased)
+
+- With `imports.voidable` on, the `remove*()` methods of `ImportedTimeEntryWriter` keep voided entries (counted as
+  kept), and a store's `FilteredImportedTimeEntryStoreInterface::removeImportedWhere()` rows carry `voided`. Off, nothing
+  changes.
+- `TimeEntry::void()` takes an optional `$allowImported` (internal; false keeps the 2.5 refusal).
+
+### Security (2.9.0, unreleased)
+
+- The exchange follows the device-flow rules: the time token's row is locked and read again (expiry, hash), a replay
+  claim under that lock (one exchange per token per window), a per-token rate limit, the approval page's grant rules
+  for the token's owner (deny by default), rotation without a recoverable copy, credentials of a failed call revoked,
+  audit with ids only and `Cache-Control: no-store`. See [SECURITY.md](SECURITY.md#device-token-exchange-29).
+- Voiding imported entries is denied by default; the bulk cursor is HMAC-signed and bound to the criteria, the
+  direction and the actor. See [SECURITY.md](SECURITY.md#voiding-imported-time-29).
+- Pre-tag audit ZHK (unreleased code, no advisory):
+  - **M1:** `revokeByCredential()` of the credential behind a device's time token ended only that credential's tokens;
+    the family tokens the exchange minted (their own credentials) stayed valid. It now ends the whole device.
+  - **L1:** a sign-out or revocation racing an exchange in flight could leave the tokens that exchange committed valid
+    (the cascade read the device's sessions without a lock). The cascade now locks the time token's row first (a plain
+    `SELECT … FOR UPDATE`, expired rows included) and deletes the device's sessions and the time session in the same
+    unit.
+  - **L2:** `POST device/exchange` answered any `InvalidArgumentException` (a host minter's included) as `400
+    invalid_request` with its message. Only a malformed body is `400` now; anything else goes to the house error
+    handling (`500`, or `409 CONFLICT_001` for a transient storage failure).
+  - **L3:** the bulk `ImportedTimeEntryVoidService` asked no grant. It is now denied by default
+    (`ImportedTimeEntriesVoidAccessCheckEvent`, once per call, before anything is read) and its criteria can be narrowed
+    to one tenant scope.
+  - **I1:** the exchange without `client_api.capabilities.provider` grants every registered family: the container build
+    now logs it, and the docs recommend a provider. **I2:** a minted family token never expires after its time token.
+    **I4:** the bulk void vs a timesheet submission is documented as a residual risk (CONCURRENCY.md).
+- Pre-tag audit ZHP (unreleased code, no advisory):
+  - **L1 (residual, documented):** on MySQL / MariaDB REPEATABLE READ, `revokeById()`, `revokeSession()` or
+    `revokeByCredential()` called inside a host transaction that has already read may miss the family tokens an
+    exchange in flight committed (the cascade reads the device's sessions without a lock, from the host's older
+    snapshot). Call the revoker outside your own transaction; `POST logout` is unaffected. A device-scoped locking read
+    (with an index on the device key) is planned for a later minor. See CONCURRENCY.md and SECURITY.md.
+  - **I2:** a host rollback after the cascade is documented (CONCURRENCY.md): the token rows come back, but their
+    credentials were already revoked, so they answer `401`.
+  - **I3:** CONFIGURATION.md says the missing-capabilities-provider warning goes only to the container compiler log.
+
+### Tests (2.9.0, unreleased)
+
+- `DeviceExchangeClientApiTest`, `ImportedVoidTest`, and in `LoadReadinessDatabaseTest` two processes exchanging one
+  token, an exchange behind the token's lock, two processes voiding the same imported entries and (audit ZHK-L1) a
+  sign-out while another process's exchange holds the time token's lock (MySQL 8.4, MariaDB 11.4, PostgreSQL 16).
+- Audit ZHK: a revoked time credential ends every family of the device (M1); a sign-out while an exchange is in flight
+  leaves no token (L1); a host minter's `InvalidArgumentException` is not a `400` (L2); the bulk void is denied by default
+  and narrows to one tenant scope (L3); the compiler log without a capabilities provider (I1); a minted token's expiry
+  capped at its time token's (I2).
+### Documentation (2.9.0, unreleased)
+
+- CLIENT-API.md: the `tasks` family examples use the TaskBoard client scopes `task-board:read` / `task-board:write`
+  (what Beacon registers and Beacon Desktop sends) instead of the illustrative `tasks:board` / `tasks:read`.
 
 ## [2.8.1] - 2026-12-02
 

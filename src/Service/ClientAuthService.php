@@ -240,16 +240,21 @@ final readonly class ClientAuthService
      * @param list<string> $scopes Granted scope values of that family (an empty list grants none)
      * @param string|null $deviceKey Device key that groups the device's tokens
      * @param string|null $clientName Name the device gave
+     * @param DateTimeImmutable|null $notAfter Since 2.9.0 (audit ZHK-I2): the latest expiry of the token (the device token
+     *                                         exchange passes the time token's own expiry; null = the full TTL)
      *
      * @return array{token: string, expiresAt: string, scopes: list<string>, scopeFamily: string}
      */
-    public function issueFamilyToken(UserInterface $user, ClientType $clientType, ?string $credentialId, string $scopeFamily, array $scopes, ?string $deviceKey = null, ?string $clientName = null): array
+    public function issueFamilyToken(UserInterface $user, ClientType $clientType, ?string $credentialId, string $scopeFamily, array $scopes, ?string $deviceKey = null, ?string $clientName = null, ?DateTimeImmutable $notAfter = null): array
     {
         $plainToken = $this->generatePlainToken();
         $now        = $this->clock->now();
         // @igor-ignore - DateTimeImmutable::add() returns a new instance; the clock value is not mutated.
         $expiresAt = $now->add(new DateInterval('PT' . $this->initialTtl() . 'S'));
-        $token     = new ClientToken(
+        if ($notAfter instanceof DateTimeImmutable && $notAfter < $expiresAt) {
+            $expiresAt = $notAfter;
+        }
+        $token = new ClientToken(
             self::hashToken($plainToken),
             $expiresAt,
             $this->userReferences->reference($user),

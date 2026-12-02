@@ -77,6 +77,8 @@ final class ClientApiV1AliasTest extends FunctionalTestCase
         ['nowo_time_track_api_entries_revisions', '/api/time-track/entries/{id}/revisions', 'nowo_time_track_api_v1_entries_revisions', '/api/time-track/v1/entries/{id}/revisions', 'GET|OPTIONS'],
         ['nowo_time_track_api_device_code', '/api/time-track/device/code', 'nowo_time_track_api_v1_device_code', '/api/time-track/v1/device/code', 'POST|OPTIONS'],
         ['nowo_time_track_api_device_token', '/api/time-track/device/token', 'nowo_time_track_api_v1_device_token', '/api/time-track/v1/device/token', 'POST|OPTIONS'],
+        // Since 2.9.0: the device token exchange (404 unless client_api.device_flow.exchange.enabled).
+        ['nowo_time_track_api_device_exchange', '/api/time-track/device/exchange', 'nowo_time_track_api_v1_device_exchange', '/api/time-track/v1/device/exchange', 'POST|OPTIONS'],
     ];
 
     /** Sample values of the path placeholders (valid for the route requirements). */

@@ -43,6 +43,11 @@ services:
             - '../../Client/ClientWorkingTimeContext.php'
             - '../../Workday/'
             - '../../Service/DeviceAuthorizationService.php'
+            # Since 2.9.0: the device token exchange and its device cascade exist only with
+            # client_api.device_flow.exchange.enabled (defined by the extension); the bulk void of imported entries too.
+            - '../../Service/DeviceFamilyExchangeService.php'
+            - '../../Client/DeviceSessionCascade.php'
+            - '../../Service/ImportedTimeEntryVoidService.php'
             - '../../Entity/'
             - '../../Enum/'
             - '../../Event/'
@@ -63,6 +68,8 @@ services:
             - '../../Import/InvalidImportedTimeEntryException.php'
             - '../../Import/ImportedEntryOwnerMismatchException.php'
             - '../../Import/ImportedTimeEntryWriter.php'
+            - '../../Import/ImportedTimeEntryCriteria.php'
+            - '../../Import/ImportedTimeEntryVoidResult.php'
             - '../../Retention/'
             - '../../Security/TimeTrackAccessCheckerInterface.php'
             - '../../Security/ConfigurableTimeTrackAccessChecker.php'

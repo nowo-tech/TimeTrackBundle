@@ -6,12 +6,15 @@ namespace Nowo\TimeTrackBundle\Controller;
 
 use InvalidArgumentException;
 use Nowo\TimeTrackBundle\Client\ClientApiGuard;
+use Nowo\TimeTrackBundle\Client\ClientApiPrincipal;
 use Nowo\TimeTrackBundle\Client\ClientResponseFactory;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyRegistry;
 use Nowo\TimeTrackBundle\Enum\ClientType;
+use Nowo\TimeTrackBundle\Exception\DeviceExchangeRefusedException;
 use Nowo\TimeTrackBundle\Exception\DeviceFlowCapacityExceededException;
 use Nowo\TimeTrackBundle\Routing\TimeTrackRouteLoader;
 use Nowo\TimeTrackBundle\Service\DeviceAuthorizationService;
+use Nowo\TimeTrackBundle\Service\DeviceFamilyExchangeService;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
@@ -30,6 +33,9 @@ use function str_contains;
  * Since 2.2.0 (contract v0.5, Beacon Desktop BD-2) `device/code` takes an optional `family` (a registered scope family,
  * default `time`); its scopes must all belong to one family (`400 invalid_scope` otherwise), and an optional Bearer token
  * the device already holds joins the new token to that device. `device/token` answers the token's `scopeFamily` too.
+ *
+ * Since 2.9.0 `device/exchange` (`client_api.device_flow.exchange.enabled`) trades a `time` token for the tokens of other
+ * scope families on the same device ({@see DeviceFamilyExchangeService}).
  */
 #[Route(requirements: TimeTrackRouteLoader::REQUIREMENTS)]
 final readonly class TimeTrackClientDeviceController
@@ -37,6 +43,7 @@ final readonly class TimeTrackClientDeviceController
     /**
      * @param string|null $verificationUri Absolute URL of the host verification page (`client_api.device_flow.verification_uri`)
      * @param string|null $verificationRoute Route of the default page, used when no URI is configured
+     * @param DeviceFamilyExchangeService|null $exchange Since 2.9.0: the device token exchange (null = off: `device/exchange` answers 404)
      */
     public function __construct(
         private DeviceAuthorizationService $deviceService,
@@ -46,6 +53,7 @@ final readonly class TimeTrackClientDeviceController
         private ?string $verificationUri = null,
         private ?string $verificationRoute = null,
         private DeviceScopeFamilyRegistry $families = new DeviceScopeFamilyRegistry(),
+        private ?DeviceFamilyExchangeService $exchange = null,
     ) {
     }
 
@@ -152,6 +160,58 @@ final readonly class TimeTrackClientDeviceController
         }
 
         return $this->responseFactory->error((string) $result->error, 'Device authorization: ' . $result->error . '.', Response::HTTP_BAD_REQUEST, $request);
+    }
+
+    /**
+     * Since 2.9.0: POST device/exchange `{families: ["chat", {family: "tasks", scopes?: [...]}, …]}` with the device's
+     * `time` token (`Authorization: Bearer`). 200 `{families: [{family, accessToken, expiresAt, scopes} | {family, refused}]}`
+     * (refused: `not_allowed`, `feature_off`, `unknown_family`); 400 `invalid_request` (malformed body); 401 `invalid_token`;
+     * 403 `exchange_forbidden` (client type) or `module_forbidden`; 404 `not_found` (exchange off); 409
+     * `exchange_in_progress` and 429 `rate_limited` (both with `Retry-After`). Every exchange rotates the device's tokens
+     * of the families it mints. The 200 carries `Cache-Control: no-store, private` and `Pragma: no-cache`.
+     */
+    #[Route('/api/time-track/device/exchange', name: 'nowo_time_track_api_device_exchange', methods: ['POST', 'OPTIONS'])]
+    public function exchange(Request $request): Response
+    {
+        if ($request->isMethod('OPTIONS')) {
+            return $this->responseFactory->empty(Response::HTTP_NO_CONTENT, $request);
+        }
+        if (!$this->exchange instanceof DeviceFamilyExchangeService) {
+            return $this->responseFactory->error('not_found', 'The device token exchange is not enabled: use the device flow.', Response::HTTP_NOT_FOUND, $request);
+        }
+        $principal = $this->guard->authenticate($request);
+        if (!$principal instanceof ClientApiPrincipal) {
+            return $principal;
+        }
+
+        /** @var mixed $payload */
+        $payload   = json_decode($request->getContent(), true);
+        $requested = is_array($payload) ? ($payload['families'] ?? null) : null;
+        // Audit ZHK-L2: only a malformed body is 400 (the bundle's own message); any other failure of the exchange — a host
+        // minter's InvalidArgumentException included — goes to the house error handling (500, or 409 `CONFLICT_001` for a
+        // transient storage failure), never echoed to the client.
+        try {
+            $this->exchange->parse($requested);
+        } catch (InvalidArgumentException $exception) {
+            return $this->responseFactory->error('invalid_request', $exception->getMessage(), Response::HTTP_BAD_REQUEST, $request);
+        }
+        try {
+            $families = $this->exchange->exchange($principal->token, $principal->user, $requested, $request->getClientIp());
+        } catch (DeviceExchangeRefusedException $exception) {
+            return match ($exception->error) {
+                DeviceExchangeRefusedException::FORBIDDEN    => $this->responseFactory->error($exception->error, 'This client may not exchange its token: use the device flow.', Response::HTTP_FORBIDDEN, $request),
+                DeviceExchangeRefusedException::IN_PROGRESS  => $this->responseFactory->error($exception->error, 'An exchange of this token just ran: keep the tokens it returned.', Response::HTTP_CONFLICT, $request, ['Retry-After' => (string) $exception->retryAfter]),
+                DeviceExchangeRefusedException::RATE_LIMITED => $this->responseFactory->error($exception->error, 'Too many exchanges for this token. Try again later.', Response::HTTP_TOO_MANY_REQUESTS, $request, ['Retry-After' => (string) $exception->retryAfter]),
+                default                                      => $this->responseFactory->error(DeviceExchangeRefusedException::INVALID_TOKEN, 'The token is invalid, expired or revoked: sign in again.', Response::HTTP_UNAUTHORIZED, $request, ['WWW-Authenticate' => 'Bearer error="invalid_token"']),
+            };
+        }
+
+        // Fresh credentials: never stored by a cache on the way (RFC 6749 §5.1).
+        $response = $this->responseFactory->json(['families' => $families], Response::HTTP_OK, $request);
+        $response->headers->set('Cache-Control', 'no-store, private');
+        $response->headers->set('Pragma', 'no-cache');
+
+        return $response;
     }
 
     private function preflightOrLimit(Request $request): ?Response

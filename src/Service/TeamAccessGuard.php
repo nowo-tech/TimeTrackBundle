@@ -201,6 +201,26 @@ final readonly class TeamAccessGuard
         return $this->decide($actor, $entry, self::ACTION_DELETE_IMPORTED, false)->granted && $this->isWritable($entry);
     }
 
+    /** Since 2.9.0 (TT-VOID-IMPORTED): the access-check action of {@see self::canVoidImportedEntry()}. */
+    public const ACTION_VOID_IMPORTED = 'void_imported';
+
+    /**
+     * Since 2.9.0 (TT-VOID-IMPORTED, `imports.voidable`): whether the actor may void (or, with `$void` false, unvoid) an
+     * imported entry. Denied by default — the owner and admin roles included — the host grants it through
+     * {@see TimeEntryAccessCheckEvent} / {@see TimeEntryIdAccessCheckEvent} with action `void_imported` (change kind
+     * {@see TimeEntryChangeKind::Void} or {@see TimeEntryChangeKind::Unvoid}), e.g. for project managers. A listener never
+     * grants an entry without a task across tenants ({@see self::isWithinTenant()}). Always false for live entries (they
+     * use the `edit` check). The period lock is not part of it: {@see TimeEntryVoidService} checks it (409).
+     */
+    public function canVoidImportedEntry(UserInterface $actor, TimeEntry $entry, bool $void = true): bool
+    {
+        if (!$entry->isReadOnly()) {
+            return false;
+        }
+
+        return $this->decide($actor, $entry, self::ACTION_VOID_IMPORTED, false, $void ? TimeEntryChangeKind::Void : TimeEntryChangeKind::Unvoid)->granted;
+    }
+
     /**
      * Since 1.13 (owner decision 2026-11-05, audit GB-M3): whether the user may see the all-users total of logged time
      * on the task, i.e. can **manage** it. Denied by default (admin roles included); the host grants it through

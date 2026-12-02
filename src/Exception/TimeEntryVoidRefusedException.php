@@ -12,7 +12,9 @@ use RuntimeException;
  * `not_found` (no such entry, or another user's on the owner path), `timer_running` (the id is the caller's running timer,
  * which has no entry yet: stop it first), `read_only` (an imported entry), `anonymised` (an anonymised or ownerless
  * entry), `forbidden` (the edit grant said no), `already_voided`, `not_voided`, `overlap` (unvoiding would overlap
- * another counting entry or the running timer). Period locks are {@see PeriodWriteRefusedException} (409).
+ * another counting entry or the running timer). Period locks are {@see PeriodWriteRefusedException} (409); since 2.9.0
+ * an ownerless imported entry (no owner whose timesheet could be named) in a locked or submitted period is
+ * `period_locked` (409). Since 2.9.0 `read_only` is an imported entry while `imports.voidable` is off.
  */
 final class TimeEntryVoidRefusedException extends RuntimeException
 {
@@ -24,6 +26,9 @@ final class TimeEntryVoidRefusedException extends RuntimeException
     public const ALREADY_VOIDED = 'already_voided';
     public const NOT_VOIDED     = 'not_voided';
     public const OVERLAP        = 'overlap';
+
+    /** Since 2.9.0: an ownerless imported entry in a locked or submitted period (409). */
+    public const PERIOD_LOCKED = 'period_locked';
 
     /**
      * @param string $errorCode One of the class constants

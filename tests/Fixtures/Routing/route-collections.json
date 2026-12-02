@@ -3168,6 +3168,31 @@
                 "condition": ""
             },
             {
+                "name": "nowo_time_track_api_device_exchange",
+                "path": "/api/time-track/device/exchange",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientDeviceController::exchange"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
                 "name": "nowo_time_track_api_v1_login",
                 "path": "/api/time-track/v1/login",
                 "host": "",
@@ -4177,6 +4202,31 @@
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientDeviceController::token"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_v1_device_exchange",
+                "path": "/api/time-track/v1/device/exchange",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientDeviceController::exchange"
                 },
                 "requirements": {
                     "action": "clock-in|break-start|break-end|clock-out",
@@ -5276,6 +5326,31 @@
                 "condition": ""
             },
             {
+                "name": "nowo_time_track_api_device_exchange",
+                "path": "/acme/api/time-track/device/exchange",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientDeviceController::exchange"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
                 "name": "nowo_time_track_api_v1_login",
                 "path": "/acme/api/time-track/v1/login",
                 "host": "",
@@ -6285,6 +6360,31 @@
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientDeviceController::token"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_v1_device_exchange",
+                "path": "/acme/api/time-track/v1/device/exchange",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientDeviceController::exchange"
                 },
                 "requirements": {
                     "action": "clock-in|break-start|break-end|clock-out",
@@ -7403,6 +7503,31 @@
                 "condition": ""
             },
             {
+                "name": "nowo_time_track_api_device_exchange",
+                "path": "/tenant//api/time-track/device/exchange",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientDeviceController::exchange"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
                 "name": "nowo_time_track_api_v1_login",
                 "path": "/tenant//api/time-track/v1/login",
                 "host": "",
@@ -8412,6 +8537,31 @@
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientDeviceController::token"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_v1_device_exchange",
+                "path": "/tenant//api/time-track/v1/device/exchange",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientDeviceController::exchange"
                 },
                 "requirements": {
                     "action": "clock-in|break-start|break-end|clock-out",
@@ -11482,6 +11632,31 @@
                 "condition": ""
             },
             {
+                "name": "nowo_time_track_api_device_exchange",
+                "path": "/api/time-track/device/exchange",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientDeviceController::exchange"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
                 "name": "nowo_time_track_api_v1_login",
                 "path": "/api/time-track/v1/login",
                 "host": "",
@@ -12491,6 +12666,31 @@
                 ],
                 "defaults": {
                     "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientDeviceController::token"
+                },
+                "requirements": {
+                    "action": "clock-in|break-start|break-end|clock-out",
+                    "periodKey": "current|previous|\\d{4}-W\\d{2}|\\d{4}-\\d{2}",
+                    "id": "[A-Za-z0-9-]{1,36}",
+                    "uploadId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "screenshotId": "[A-Za-z0-9_-]{1,64}"
+                },
+                "options": {
+                    "compiler_class": "Symfony\\Component\\Routing\\RouteCompiler",
+                    "utf8": true
+                },
+                "condition": ""
+            },
+            {
+                "name": "nowo_time_track_api_v1_device_exchange",
+                "path": "/api/time-track/v1/device/exchange",
+                "host": "",
+                "schemes": [],
+                "methods": [
+                    "POST",
+                    "OPTIONS"
+                ],
+                "defaults": {
+                    "_controller": "Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientDeviceController::exchange"
                 },
                 "requirements": {
                     "action": "clock-in|break-start|break-end|clock-out",

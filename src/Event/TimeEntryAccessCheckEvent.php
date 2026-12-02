@@ -49,7 +49,7 @@ final class TimeEntryAccessCheckEvent extends Event
     /**
      * Since 2.6.0: the change this `edit` / `edit_billable` check guards — {@see TimeEntryChangeKind::Correct},
      * `Billable`, `Void` or `Unvoid` — or null for a generic check (`view`, `delete_imported`, host code asking without
-     * a kind).
+     * a kind). Since 2.9.0 the `void_imported` check carries `Void` or `Unvoid`.
      */
     public function getChange(): ?TimeEntryChangeKind
     {

@@ -20,6 +20,7 @@ use Nowo\TimeTrackBundle\Doctrine\TimeTrackRows;
 use Nowo\TimeTrackBundle\Doctrine\TimeTrackSavepoint;
 use Nowo\TimeTrackBundle\Entity\TimeEntry;
 use Nowo\TimeTrackBundle\Enum\TimeEntrySource;
+use Nowo\TimeTrackBundle\Import\ImportedTimeEntryCriteria;
 use Nowo\TimeTrackBundle\Import\ImportedTimeEntryRemoval;
 use Nowo\TimeTrackBundle\Import\ImportedTimeEntryScope;
 use Nowo\TimeTrackBundle\Port\Internal\EntryOwnersRepositoryInterface;
@@ -49,7 +50,7 @@ use function substr;
 /**
  * Doctrine ORM store of the closed time entries (pages in the database, REQ-PERF-001).
  */
-final readonly class DoctrineOrmTimeEntryRepository implements FilteredImportedTimeEntryRepositoryInterface, LatestTimeEntryRepositoryInterface, ScopeBackfillRepositoryInterface, EntryOwnersRepositoryInterface, TaskEffortRepositoryInterface, LockingOverlappingTimeEntryRepositoryInterface, UserSerialisedTimeEntryRepositoryInterface, FormerPersonTimeEntryRepositoryInterface, ImportedTimeEntryOwnerRepositoryInterface, TaskTimeMoveRepositoryInterface, LockingFindableTimeEntryRepositoryInterface, OriginFilteredTimeEntryRepositoryInterface, TasklessScopedTimeEntryRepositoryInterface
+final readonly class DoctrineOrmTimeEntryRepository implements FilteredImportedTimeEntryRepositoryInterface, LatestTimeEntryRepositoryInterface, ScopeBackfillRepositoryInterface, EntryOwnersRepositoryInterface, TaskEffortRepositoryInterface, LockingOverlappingTimeEntryRepositoryInterface, UserSerialisedTimeEntryRepositoryInterface, FormerPersonTimeEntryRepositoryInterface, ImportedTimeEntryOwnerRepositoryInterface, TaskTimeMoveRepositoryInterface, LockingFindableTimeEntryRepositoryInterface, OriginFilteredTimeEntryRepositoryInterface, TasklessScopedTimeEntryRepositoryInterface, ImportedTimeEntryVoidStoreInterface
 {
     /** Since 1.12: task ids bound in one `IN (...)` of a task-scope removal (below every driver's parameter limit). */
     public const TASK_IDS_PER_QUERY = 1000;
@@ -521,7 +522,7 @@ final readonly class DoctrineOrmTimeEntryRepository implements FilteredImportedT
         $lastId = '';
         do {
             $query = $this->entityManager->createQueryBuilder()
-                ->select('e.id AS id', 'e.taskId AS taskId', 'e.durationSeconds AS seconds', 'IDENTITY(e.user) AS userId', 'e.personRef AS personRef', 'e.scopeKey AS scopeKey', 'e.startedAt AS startedAt')
+                ->select('e.id AS id', 'e.taskId AS taskId', 'e.durationSeconds AS seconds', 'IDENTITY(e.user) AS userId', 'e.personRef AS personRef', 'e.scopeKey AS scopeKey', 'e.startedAt AS startedAt', 'e.voidedAt AS voidedAt')
                 ->from(TimeEntry::class, 'e')
                 ->where('e.source = :import')
                 ->andWhere('e.externalSource = :source')
@@ -538,32 +539,31 @@ final readonly class DoctrineOrmTimeEntryRepository implements FilteredImportedT
                 ImportedTimeEntryScope::BOARD => $query->andWhere('e.boardIdSnapshot = :value')->setParameter('value', $scope->values[0]),
                 default                       => null,
             };
-            /** @var list<array{id: string, taskId: string, seconds: int|string, userId: int|string|null, personRef: string|null, scopeKey: string|null, startedAt: DateTimeImmutable}> $batch */
+            /** @var list<array{id: string, taskId: string, seconds: int|string, userId: int|string|null, personRef: string|null, scopeKey: string|null, startedAt: DateTimeImmutable, voidedAt: DateTimeImmutable|null}> $batch */
             $batch = $query->getQuery()->getArrayResult();
             if ($batch === []) {
                 break;
             }
-            $rows    = [];
-            $seconds = [];
-            $kept    = 0;
+            $rows = [];
+            $kept = 0;
             foreach ($batch as $row) {
                 $lastId = $row['id'];
-                if ($keep(['id' => $row['id'], 'userId' => $row['userId'] === null ? null : (string) $row['userId'], 'personRef' => $row['personRef'], 'scopeKey' => $row['scopeKey'], 'startedAt' => $row['startedAt']])) {
+                if ($keep(['id' => $row['id'], 'userId' => $row['userId'] === null ? null : (string) $row['userId'], 'personRef' => $row['personRef'], 'scopeKey' => $row['scopeKey'], 'startedAt' => $row['startedAt'], 'voided' => $row['voidedAt'] !== null])) {
                     ++$kept;
                     continue;
                 }
-                $seconds[$row['taskId']] = ($seconds[$row['taskId']] ?? 0) + (int) $row['seconds'];
-                $rows[]                  = $row;
+                $rows[] = $row;
             }
             if ($rows === []) {
                 $removal = $removal->merge(new ImportedTimeEntryRemoval(kept: $kept));
                 continue;
             }
-            TimeTrackSavepoint::execute($this->entityManager->createQueryBuilder()
-                ->delete(TimeEntry::class, 'e')
-                ->where('e.id IN (:ids)')
-                ->setParameter('ids', array_column($rows, 'id'))
-                ->getQuery(), $this->entityManager);
+            [$rows, $survivors] = $this->deleteImportedRows($rows);
+            $kept += $survivors;
+            $seconds = [];
+            foreach ($rows as $row) {
+                $seconds[$row['taskId']] = ($seconds[$row['taskId']] ?? 0) + (int) $row['seconds'];
+            }
             $this->detachRemoved(array_column($rows, 'id'));
             // Since 1.15 an ownerless entry has no owner id to report.
             $owners  = array_filter(array_column($rows, 'userId'), static fn (int|string|null $id): bool => $id !== null);
@@ -702,6 +702,67 @@ final readonly class DoctrineOrmTimeEntryRepository implements FilteredImportedT
         }
 
         return $changed;
+    }
+
+    /**
+     * Since 2.9.0 (TT-VOID-IMPORTED): one unit of work of the bundle's runner ({@see TimeTrackTransactionRunner::run()}:
+     * one attempt; a deadlock or lock wait timeout surfaces as `TransientStorageFailure`, nothing committed, the
+     * application's manager never reset).
+     */
+    public function inEntryTransaction(callable $operation): mixed
+    {
+        return $this->runner()->run($operation);
+    }
+
+    /**
+     * Since 2.9.0 (TT-VOID-IMPORTED): the ids are read with no lock, then the rows are locked by primary key (record locks
+     * only, as {@see self::findForOwnerMove()}), re-read (refreshed) and checked again against the criteria byte for byte.
+     */
+    public function lockImportedBatch(ImportedTimeEntryCriteria $criteria, string $afterId, int $limit): array
+    {
+        $query = $this->entityManager->createQueryBuilder()
+            ->select('e.id AS id')
+            ->from(TimeEntry::class, 'e')
+            ->where('e.source = :import')
+            ->andWhere('e.externalSource = :source')
+            ->andWhere('e.id > :after')
+            ->setParameter('import', TimeEntrySource::Import->value)
+            ->setParameter('source', $criteria->externalSource)
+            ->setParameter('after', $afterId)
+            ->orderBy('e.id', SortDirection::Ascending)
+            ->setMaxResults(max(1, $limit));
+        if ($criteria->taskId !== null) {
+            $query->andWhere('e.taskId = :task')->setParameter('task', $criteria->taskId);
+        }
+        if ($criteria->scopeKey !== null) {
+            $query->andWhere('e.scopeKey = :scope')->setParameter('scope', $criteria->scopeKey);
+        }
+        if ($criteria->ownerId !== null || $criteria->personRef !== null) {
+            $this->whereOwner($query, $criteria->ownerId, $criteria->personRef);
+        }
+        /** @var list<string> $ids */
+        $ids = array_column($query->getQuery()->getArrayResult(), 'id');
+        if ($ids === []) {
+            return ['entries' => [], 'lastId' => null, 'read' => 0];
+        }
+
+        /** @var list<TimeEntry> $locked */
+        $locked = $this->entityManager->createQueryBuilder()
+            ->select('e')
+            ->from(TimeEntry::class, 'e')
+            ->where('e.id IN (:ids)')
+            ->setParameter('ids', $ids)
+            ->orderBy('e.id', SortDirection::Ascending)
+            ->getQuery()
+            ->setHint(Query::HINT_REFRESH, true)
+            ->setLockMode(LockMode::PESSIMISTIC_WRITE)
+            ->getResult();
+
+        return [
+            'entries' => array_values(array_filter($locked, static fn (TimeEntry $entry): bool => $entry->isReadOnly() && $criteria->matches($entry->getExternalSource(), $entry->taskIdOrNull(), $entry->getUserId(), $entry->getPersonRef(), $entry->getScopeKey()))),
+            'lastId'  => $ids[count($ids) - 1],
+            'read'    => count($ids),
+        ];
     }
 
     /**
@@ -1373,6 +1434,52 @@ final readonly class DoctrineOrmTimeEntryRepository implements FilteredImportedT
         } while (count($rows) === self::FORMER_PERSON_BATCH);
 
         return $changed;
+    }
+
+    /**
+     * Since 2.9.0 (TT-VOID-IMPORTED): deletes the rows a removal read. A row read not voided is deleted only while it is
+     * still not voided (`voided_at IS NULL` in the statement), so a void committed between the read and the delete wins:
+     * that row stays, and is returned as a survivor (kept) instead of being counted as removed.
+     *
+     * @template TRow of array{id: string, voidedAt: DateTimeImmutable|null}
+     *
+     * @param list<TRow> $rows
+     *
+     * @return array{0: list<TRow>, 1: int} The rows deleted, and how many survived
+     */
+    private function deleteImportedRows(array $rows): array
+    {
+        $fresh  = array_column(array_filter($rows, static fn (array $row): bool => $row['voidedAt'] === null), 'id');
+        $voided = array_column(array_filter($rows, static fn (array $row): bool => $row['voidedAt'] !== null), 'id');
+        $done   = 0;
+        if ($fresh !== []) {
+            $done += (int) TimeTrackSavepoint::execute($this->entityManager->createQueryBuilder()
+                ->delete(TimeEntry::class, 'e')
+                ->where('e.id IN (:ids)')
+                ->andWhere('e.voidedAt IS NULL')
+                ->setParameter('ids', $fresh)
+                ->getQuery(), $this->entityManager);
+        }
+        if ($voided !== []) {
+            $done += (int) TimeTrackSavepoint::execute($this->entityManager->createQueryBuilder()
+                ->delete(TimeEntry::class, 'e')
+                ->where('e.id IN (:ids)')
+                ->setParameter('ids', $voided)
+                ->getQuery(), $this->entityManager);
+        }
+        if ($done >= count($rows)) {
+            return [$rows, 0];
+        }
+        /** @var list<string> $left */
+        $left = array_column($this->entityManager->createQueryBuilder()
+            ->select('e.id AS id')
+            ->from(TimeEntry::class, 'e')
+            ->where('e.id IN (:ids)')
+            ->setParameter('ids', $fresh)
+            ->getQuery()
+            ->getArrayResult(), 'id');
+
+        return [array_values(array_filter($rows, static fn (array $row): bool => !in_array($row['id'], $left, true))), count($left)];
     }
 
     /**

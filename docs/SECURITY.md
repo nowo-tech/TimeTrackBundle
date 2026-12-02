@@ -6,6 +6,8 @@
 - [Attack surface](#attack-surface)
 - [Threat model](#threat-model)
 - [Client API](#client-api)
+- [Device token exchange (2.9)](#device-token-exchange-29)
+- [Voiding imported time (2.9)](#voiding-imported-time-29)
 - [Sliding sessions and multi-family approval (2.7)](#sliding-sessions-and-multi-family-approval-27)
 - [Client capabilities (2.4)](#client-capabilities-24)
 - [Scope families and tenant context (2.2)](#scope-families-and-tenant-context-22)
@@ -54,7 +56,7 @@ Threat model of the client API (1.9 contract v0.2, 1.10 contract v0.3):
 
 | Threat | Mitigation |
 | ------ | ---------- |
-| Stolen session token | SHA-256 at rest; short TTL (`clients.token_ttl`); since 2.7.0, only when the host turns on `clients.session_sliding` (off by default), the expiry slides while used, capped at `clients.session_absolute_ttl` after issue, and only for a request that passed every check; never logged nor put in audit events; per-request user checker on the token's user (since 1.29, `client_api.user_checker`, on by default: disabled, locked or expired account → `401` and the token is deleted; also before login and device exchange; refuses nothing with Symfony's default `InMemoryUserChecker`, which the build logs, `required: true` fails it); per-request `ClientCredentialStateInterface` (revoked credential, disabled user, sign out everywhere after `issuedAt` → `401`); `ClientTokenRevoker::revokeByCredential()` on credential deletion; `ClientTokenRevoker::revokeById()` (1.34.0) for one session (owner or admin roles, unknown and foreign ids answer alike); logout |
+| Stolen session token | SHA-256 at rest; short TTL (`clients.token_ttl`); since 2.7.0, only when the host turns on `clients.session_sliding` (off by default), the expiry slides while used, capped at `clients.session_absolute_ttl` after issue, and only for a request that passed every check; never logged nor put in audit events; per-request user checker on the token's user (since 1.29, `client_api.user_checker`, on by default: disabled, locked or expired account → `401` and the token is deleted; also before login and device exchange; refuses nothing with Symfony's default `InMemoryUserChecker`, which the build logs, `required: true` fails it); per-request `ClientCredentialStateInterface` (revoked credential, disabled user, sign out everywhere after `issuedAt` → `401`); `ClientTokenRevoker::revokeByCredential()` on credential deletion (since 2.9.0, with the device token exchange on, it ends every family token of the device of a revoked time credential); `ClientTokenRevoker::revokeById()` (1.34.0) for one session (owner or admin roles, unknown and foreign ids answer alike); logout |
 | Second hidden token list | Tokens are not listed to users; the host credential list is the only one (device approval creates a host credential through `ClientCredentialMinterInterface`) |
 | Over-privileged client | Fixed scopes per token (`timer:read`, `timer:write`, `tasks:read`, `entries:read`), checked per endpoint (`403 insufficient_scope`); no write access to entries. Scopes fail closed: only an absent list grants every scope; an empty list or an unknown / misspelled / future scope is refused (`400 invalid_scope` on `device/code`, `InvalidArgumentException` from `ClientAuthResult::success()`), and a stored list is never widened (tokens issued before 1.9, without stored scopes, keep every scope) |
 | IDOR on tasks | `TaskAccessPolicyInterface::mayTrack()` per `timer/start` / `timer/switch`, deny by default; missing and foreign task → same `403 task_forbidden` |
@@ -102,6 +104,89 @@ Operations: purge expired tokens and device requests with `php bin/console nowo:
   and the leave warnings log the reason only (no user id, date, label or exception message). `GET workday` answers
   carry `Cache-Control: no-store, private` and `Vary: Authorization`. The bundle's reminder suppression fails open when
   the provider throws: the host register must suppress reminders on leave days itself (FR-025).
+
+## Device token exchange (2.9)
+
+`POST device/exchange` (opt-in, `client_api.device_flow.exchange.enabled`) mints **family credentials from the time
+token** without an approval page, so it is held to the device-flow rules of 2.7.x:
+
+- **Who.** Only a `time` token that passes every check of the time API (account, credential, per-token and per-IP rate
+  limit, module): a family token is refused (`403 insufficient_scope`), and only the client types of
+  `exchange.client_types` (default `desktop`; `web` cannot be configured) exchange (`403 exchange_forbidden`). Each
+  family is granted by the approval page's rules for **the token's owner** at the time of the call
+  (`DeviceAuthorizationService::grantRefusal()`: registered family and scopes, `ClientCapabilitiesResolver::canGrant()`
+  with `ANY_CONTEXT`); deny by default: unknown families and scopes are dropped, `time` is never exchanged, a failing
+  provider refuses (`not_allowed`). The optional `ClientCapabilityRefusalReasonInterface` only says **why** a family was
+  refused; it is asked after `canUse()` said no and can never grant. **Configure `client_api.capabilities.provider`
+  (strongly recommended)**: without one, every registered family is granted to every person who holds a time token, as
+  on the approval page but with no person approving; the container build writes that to its compiler log (audit
+  ZHK-I1).
+- **Lock, re-check, single use.** The time token's row is locked (`SELECT … FOR UPDATE`) and read again: a token revoked
+  or expired since the guard (its expiry checked again under the lock, its hash compared in constant time) mints
+  nothing (`401`). Under that lock a replay claim is taken for `replay_window_seconds` (default 5): a second exchange of
+  the token in the window answers `409 exchange_in_progress` and mints nothing, so two parallel calls never both mint.
+- **Rate limit.** `rate_limit` exchanges (default 10) per token per `rate_limit_window_seconds` (default 3600), on top of
+  the per-token and per-IP limits of every route (`429` + `Retry-After`). A malformed body (400) costs nothing.
+- **Errors.** Only a malformed body is `400 invalid_request`, with the bundle's own message (audit ZHK-L2). Any other
+  failure — a host minter's exception included, whatever its class — goes to the house error handling (`500`, or `409`
+  `CONFLICT_001` with `Retry-After` for a transient storage failure) and is never echoed to the client.
+- **Expiry.** A minted token never expires after the time token it was exchanged for (capped at issue; audit ZHK-I2).
+  With `clients.session_sliding` each token then slides on its own use, capped at `session_absolute_ttl`.
+- **Rotation, no plaintext kept.** Every exchange deletes the device's previous token of each family it mints and asks
+  the host to revoke that credential once no token uses it; tokens are stored as SHA-256 only and handed out once, in a
+  `Cache-Control: no-store` answer. Credentials minted by a call that then failed (a host or storage error) are revoked,
+  best effort, before the error is answered, so no orphan credential is left behind.
+- **Device lifetime.** With the exchange on, the device's sign-out (`POST logout` with its time token), the revocation
+  of its time session (`revokeById()` / `revokeSession()`, owner or admin) and — audit ZHK-M1 — the revocation of the
+  credential behind its time token (`revokeByCredential()`, the host's answer to a stolen token or a deleted app
+  password) end **every** session of that device (same owner, same device key), the family tokens minted with their own
+  credentials included. One transaction (audit ZHK-L1): the time token's row is locked first (`SELECT … FOR UPDATE`,
+  expired rows included), then the device's sessions and the time session are deleted; an exchange in flight holds the
+  same lock, so the cascade waits for it and ends the tokens it committed, and an exchange that comes after finds the
+  time token gone (`401`). A failure deletes nothing (retry). A family token's own expiry, the account check,
+  credential state and "sign out everywhere" apply to each token as before.
+  **Residual (audit ZHP-L1):** on MySQL / MariaDB REPEATABLE READ, calling `revokeById()` / `revokeSession()` /
+  `revokeByCredential()` inside a host transaction that has already read may miss the family tokens an exchange in
+  flight committed (the cascade reads the device's sessions from the host's older snapshot); those tokens stay valid
+  until they expire or are revoked. Call the revoker outside your own transaction. `POST logout` is unaffected (no
+  outer transaction).
+- **Audit and logs.** `token_issued` (reason `device_exchange`), `device_denied` (the refusal reason) and `token_revoked`
+  (reason `exchange_rotated`, `device_logout` or `device_revoked`) carry ids only: user, credential, client type, IP
+  prefix, family and the device key (a random UUID, never a secret). The log line has counts only. Never a token, a
+  hash, a scope label or a name.
+- **Residual.** The replay claim lives in the rate-limit cache pool (`client_api.rate_limit.cache_pool`): use a pool
+  shared by every web server (Redis, the database), as for the rate limits. A host credential minted by a call whose
+  revocation then also fails stays in the host's list (logged, `device_credential_orphaned`): the host's minter should
+  also expire credentials no token uses.
+
+## Voiding imported time (2.9)
+
+`imports.voidable` (off by default) lets a manager **void** imported time (ClickUp, Jira, …) instead of deleting it
+(owner rule: tracked time is never deleted). The row stays, listed and exported with who, when and why, and counts in
+no total; only an explicit restore makes it count again.
+
+- **One entry** (`TimeEntryVoidService::void()` / `unvoid()`): a new access-check action `void_imported` (change kind
+  `void` / `unvoid`), **denied by default** for everyone, admins and the owner included; the host grants it through
+  `TimeEntryAccessCheckEvent` / `TimeEntryIdAccessCheckEvent`, and a listener never widens an entry without a task across
+  tenants. The entry is locked and read again (same owner or person, still imported, not anonymised); the period lock
+  applies (`409`, `period_locked` for an ownerless entry). Reason at most 255 characters. Edit, resume and correction of
+  an imported entry stay refused.
+- **In bulk** (`ImportedTimeEntryVoidService`): every imported entry of one external source (exact match), optionally
+  of one task, owner or person, and of one tenant scope (`ImportedTimeEntryCriteria::$scopeKey`, byte for byte; an entry
+  without a scope never matches a scoped criteria). **Denied by default** (audit ZHK-L3): each call dispatches
+  `ImportedTimeEntriesVoidAccessCheckEvent` (`nowo_time_track.time_entries.imported_void_access_check`: the actor, the
+  criteria, the direction) before anything is read and is refused `TimeEntryVoidRefusedException::FORBIDDEN`, with
+  nothing written, unless a host listener grants it after its own check (manager of that board / person, in that
+  tenant — narrow the criteria with `scopeKey`). No grant is asked per entry; the service skips (counts) anonymised
+  entries, entries of a locked or submitted period and entries already in the target state. Batches of at most 500, each one transaction with the rows locked and read again. The resume cursor is
+  signed (HMAC-SHA256 with `kernel.secret`) and bound to the criteria (its scope key included), the direction and the
+  actor: a cursor of another call, actor or scope is refused, so it cannot be used to reach entries the host did not
+  authorise; the access check runs again for every batch.
+- **Imports keep the void.** The writer never clears `voidedAt` / `voidedBy` / `voidReason`; a removal upstream keeps a
+  voided row (a void committed between the removal's read and its `DELETE` wins).
+- **Events** (`TimeEntryVoidedEvent`, `TimeEntryUnvoidedEvent`, `ImportedTimeEntriesVoidedEvent`) carry ids, counts and
+  the reason the manager typed (the host should store its length, not the text, if it audits off-site); never a
+  description, a task title or a person's name.
 
 ## Sliding sessions and multi-family approval (2.7)
 
@@ -220,7 +305,7 @@ Since 2.2.0 (Beacon Desktop BD-2, Beacon constraints R3, R4, R7):
 | Task title leaked to an owner without access | Imported entries of a task the owner cannot track show the translated *Task not visible* in the API, export (JSON / CSV) and reports. The stored `taskTitleSnapshot` is never masked: host template overrides (including a surgical `nowo_ui_list_row` override) must use `hidden_task_entry_ids`, and host lists and exports must call `TimerService::hiddenTaskEntryIds()` and `toArray(false, …)`. Since 1.12 the description of a masked entry is hidden too. Masking follows what the entry owner may track, not the viewer |
 | Imported-entry reads bypass a host store or decorator | Since 1.12 the imported-entry store (`ImportedTimeEntryStoreInterface`, 2.0) resolves to the configured `TimeEntryRepositoryInterface` service and fails closed (`LogicException`) when it does not implement the interface |
 | Time lost when tasks or boards are deleted | `time_track_entries` has no foreign key to tasks or boards: entries keep their `task_id` and snapshots and simply stop being linked. The bundle never calls `remove*()` itself |
-| Deleting imported time without authority | Single deletion needs a `delete_imported` grant (default deny); bulk removals are host calls after its own check; never a side effect of deleting tasks or boards |
+| Deleting imported time without authority | Single deletion needs a `delete_imported` grant (default deny); bulk removals are host calls after its own check; never a side effect of deleting tasks or boards. Since 2.9.0 the bulk void needs a grant of `ImportedTimeEntriesVoidAccessCheckEvent` (default deny, once per call) |
 | Personal data in logs | The writer logs counts and the scope kind only, never descriptions, titles or ids of people |
 | Bulk removal of a deleted user's locked time | Since 1.15 `isRowBlocked()` follows the deleted user's id in `person_ref`; a row with no identity is kept while timesheets are on |
 

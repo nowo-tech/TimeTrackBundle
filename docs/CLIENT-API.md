@@ -10,6 +10,10 @@ defaults (`clients.routes.*`, `route_prefix`). Host wiring: [USAGE](USAGE.md#hos
 
 - [Paths and versions (1.29)](#paths-and-versions-129)
 - [Account check on every token use (1.29)](#account-check-on-every-token-use-129)
+- [Changes in 2.9 (device token exchange)](#changes-in-29-device-token-exchange)
+  - [POST device/exchange](#post-deviceexchange)
+  - [Rotation, sign-out and revocation](#rotation-sign-out-and-revocation)
+  - [Client checklist (2.9)](#client-checklist-29)
 - [Changes in 2.8 (timesheets in the request's context, host balance, contract §10.2)](#changes-in-28-timesheets-in-the-requests-context-host-balance-contract-102)
 - [Changes in 2.7 (sliding sessions and several families)](#changes-in-27-sliding-sessions-and-several-families)
   - [Sliding session expiry](#sliding-session-expiry)
@@ -145,6 +149,7 @@ the container build with a `LogicException` naming the missing key:
 | `entries_revisions` | GET, OPTIONS | `/api/time-track/entries/{id}/revisions` `nowo_time_track_api_entries_revisions` | `/api/time-track/v1/entries/{id}/revisions` `nowo_time_track_api_v1_entries_revisions` |
 | `device_code` | POST, OPTIONS | `/api/time-track/device/code` `nowo_time_track_api_device_code` | `/api/time-track/v1/device/code` `nowo_time_track_api_v1_device_code` |
 | `device_token` | POST, OPTIONS | `/api/time-track/device/token` `nowo_time_track_api_device_token` | `/api/time-track/v1/device/token` `nowo_time_track_api_v1_device_token` |
+| `device_exchange` (2.9) | POST, OPTIONS | `/api/time-track/device/exchange` `nowo_time_track_api_device_exchange` | `/api/time-track/v1/device/exchange` `nowo_time_track_api_v1_device_exchange` |
 
 `entries_create` has no `OPTIONS`: the `entries` route of the same path answers the preflight (both versions).
 
@@ -185,6 +190,95 @@ signs in again. With `revoke_tokens: false` the token works again as soon as the
 after the token lookup and before the last-used update, `ClientCredentialStateInterface`, the rate limit and the scope
 check. Options:
 [CONFIGURATION](CONFIGURATION.md#client-api-129).
+
+## Changes in 2.9 (device token exchange)
+
+Additive (CLIENTS request 2026-12-02, Beacon Desktop). Off by default: a host turns it on with
+`client_api.device_flow.exchange.enabled: true` (device flow on). Off, `POST device/exchange` answers
+`404 {error: "not_found"}` and nothing else changes. A 2.8 client changes nothing.
+
+### POST device/exchange
+
+A device signed in to time tracking (a `time` token of an allowed client type, `desktop` by default) gets the tokens of
+other scope families (for example `chat`, `tasks`) without a second approval page.
+
+```http
+POST /api/time-track/v1/device/exchange
+Authorization: Bearer <time token>
+Content-Type: application/json
+
+{"families": ["chat", {"family": "tasks", "scopes": ["task-board:read", "task-board:write"]}]}
+```
+
+- `families`: a list of 1 to 16 entries, each a family key or `{family, scopes?}`; a family at most once. Without
+  `scopes` the family gets **every** scope it registers (a family has no narrower default); with `scopes`, the scopes the
+  family does not register are dropped.
+- For each family the person may be granted **now** (the approval page's rules: the family and its scopes registered,
+  the host's capabilities provider asked with `ANY_CONTEXT`), the host mints a new credential
+  (`ClientFamilyCredentialMinterInterface::mintForFamily()`, the time token's device key, client type and name) and the
+  bundle a new token with the same sliding-expiry policy as every client token (`clients.session_*`).
+- Every other family is listed as refused; **a refused family is never an error for the whole call**:
+  - `unknown_family`: not registered, `time` (never exchanged), or none of the asked scopes is the family's;
+  - `feature_off`: switched off where the person works (only when the host's provider also implements
+    `ClientCapabilityRefusalReasonInterface` and says so);
+  - `not_allowed`: anything else the provider refuses (role, permission, membership; a failing provider too).
+
+`200`, `Cache-Control: no-store, private`, one answer per asked family, in the order asked:
+
+```json
+{"families": [
+  {"family": "chat", "accessToken": "…", "expiresAt": "2026-12-09T10:00:00+00:00", "scopes": ["chat:read", "chat:write"]},
+  {"family": "tasks", "refused": "feature_off"}
+]}
+```
+
+| Status | `error` | When |
+| --- | --- | --- |
+| 400 | `invalid_request` | `families` missing or not a list of 1–16 keys / `{family, scopes?}`, a family twice, `scopes` not a list |
+| 401 | `invalid_token` | no, unknown, expired or revoked token, a refused account or inactive credential (as on every route); also a token revoked or expired while the exchange waited for its row |
+| 403 | `insufficient_scope` | a token of another family (only a `time` token exchanges) |
+| 403 | `exchange_forbidden` | the token's client type is not in `client_api.device_flow.exchange.client_types` (default `[desktop]`) |
+| 403 | `module_forbidden` | the person may no longer use time tracking (as on every time route) |
+| 404 | `not_found` | the exchange is off (fall back to the approval page) |
+| 409 | `exchange_in_progress` | another exchange of the same token ran within `replay_window_seconds` (default 5); `Retry-After` |
+| 429 | `rate_limited` | more than `rate_limit` exchanges (default 10) of the token per `rate_limit_window_seconds` (default 3600), or the per-token / per-IP limit of every route; `Retry-After` |
+
+A 400 costs nothing (no replay window, no rate-limit hit); only a malformed body is a 400. A storage conflict answers
+`409 {code: "CONFLICT_001"}` with `Retry-After` and nothing minted; any other server failure (a host error included) is
+a `5xx` with nothing minted — retry after the replay window. A minted token never expires after the time token it was
+exchanged for (`expiresAt` ≤ the time token's expiry).
+
+### Rotation, sign-out and revocation
+
+- **Every exchange rotates** (agreed with CLIENTS 2026-12-02): the device's previous token of each family it mints is
+  deleted (audited `token_revoked`, reason `exchange_rotated`) and, when no token uses its credential any more, the host
+  is asked to revoke that credential (`OrphanedCredentialRevokerInterface`, best effort). Tokens stay hashed only; the
+  server never keeps a copy it could answer again, so a repeated call never returns the same tokens. A family not asked
+  again is left alone.
+- **Replay guard:** a second exchange of the same token within `replay_window_seconds` answers `409
+  exchange_in_progress` and mints nothing (the first one's tokens are the valid ones). The claim is taken under the time
+  token's row lock: two parallel calls never both mint.
+- **Sign-out:** with the exchange on, `POST logout` with the device's `time` token ends **every** session of the device
+  (the tokens of every family, minted by the exchange or the device flow), audited `token_revoked` with reason
+  `device_logout` and the device key; their credentials are revoked as above. Another device of the person is left
+  alone. A family token presented to the time `logout` is still left alone (2.2 rule).
+- **Revocation:** `ClientTokenRevoker::revokeById()` / `revokeSession()` of a device's `time` session, and
+  `revokeByCredential()` of the credential behind it (a deleted app password), end its other sessions too (reason
+  `device_revoked`) together with the time session. Revoking a family session ends that session only.
+- **Racing an exchange:** the sign-out and the revocations lock the time token's row first, as the exchange does: one
+  that arrives while an exchange runs waits for it and ends the tokens it minted; an exchange that arrives after them
+  answers `401`. No token of the device survives its sign-out.
+- **Audit (ids only):** one `token_issued` per minted token (reason `device_exchange`, the family, the credential id
+  and, new in 2.9, `deviceKey` on `ClientApiEvent`), one `device_denied` per refused family (the refusal reason). Never a
+  token, a scope label or a name.
+
+### Client checklist (2.9)
+
+- Call it after sign-in and when the app gains focus with a family missing; **single-flight** it and keep the last
+  `200` (a second call within the window is `409`: keep what you have, retry after `Retry-After` only if you lost it).
+- On `404`, fall back to the device flow approval page (`device/code` with `families`) once.
+- Store each family's `accessToken` with its `expiresAt`; replace the family's previous token (it was revoked).
+- `401` → sign in again. `refused` → hide that module (`feature_off`: "switched off by your organisation").
 
 ## Changes in 2.8 (timesheets in the request's context, host balance, contract §10.2)
 
@@ -292,7 +386,7 @@ Every other field is unchanged; without a provider the response has no `notifica
 ```json
 {"userId": "42", "scopeFamily": "chat", "scopes": ["chat:read"], "context": "org:7f9c…",
  "modules": {"time": true, "chat": true, "tasks": true},
- "grantableScopes": {"time": ["time:read"], "chat": ["chat:read"], "tasks": ["tasks:read"]},
+ "grantableScopes": {"time": ["time:read"], "chat": ["chat:read"], "tasks": ["task-board:read"]},
  "notifications": {"chatPreviewMax": "sender", "tasksPreviewMax": "sender"}}
 ```
 
@@ -453,7 +547,7 @@ X-Beacon-Context: org:<uuid>            (optional; the host's context header)
 ```json
 {"userId": "42", "scopeFamily": "chat", "scopes": ["chat:read", "chat:write"], "context": "org:7f9c…",
  "modules": {"time": false, "chat": true, "tasks": true},
- "grantableScopes": {"chat": ["chat:read", "chat:write"], "tasks": ["tasks:read", "tasks:write"]}}
+ "grantableScopes": {"chat": ["chat:read", "chat:write"], "tasks": ["task-board:read", "task-board:write"]}}
 ```
 
 - **Any family's token** (time, chat, tasks, …) of the person; also the unversioned `/api/time-track/me/capabilities`.

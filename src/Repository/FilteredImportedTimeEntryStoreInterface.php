@@ -19,7 +19,11 @@ interface FilteredImportedTimeEntryStoreInterface extends ImportedTimeEntryStore
      * Like {@see ImportedTimeEntryStoreInterface::removeImported()}, but a row for which `$keep` returns true is not
      * deleted (nor counted). `userId` is null for an ownerless entry, and the row has its `personRef`.
      *
-     * @param callable(array{id: string, userId: string|null, personRef: string|null, scopeKey: string|null, startedAt: DateTimeImmutable}): bool $keep
+     * Since 2.9.0 (TT-VOID-IMPORTED) the row also carries `voided` (whether the entry is voided): with `imports.voidable` on,
+     * the writer keeps voided rows, so a store that leaves it out deletes them. A store should also delete a row read not
+     * voided only while it is still not voided (a void committed meanwhile wins), as the Doctrine store does.
+     *
+     * @param callable(array{id: string, userId: string|null, personRef: string|null, scopeKey: string|null, startedAt: DateTimeImmutable, voided?: bool}): bool $keep
      */
     public function removeImportedWhere(ImportedTimeEntryScope $scope, callable $keep, int $batchSize = 500): ImportedTimeEntryRemoval;
 }

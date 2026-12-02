@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Nowo\TimeTrackBundle\DependencyInjection\Compiler;
 
 use LogicException;
+use Nowo\TimeTrackBundle\Client\ClientCapabilitiesResolver;
 use Nowo\TimeTrackBundle\Client\ClientFamilyCredentialMinterInterface;
 use Nowo\TimeTrackBundle\Client\ConfigDeviceScopeFamilyProvider;
 use Nowo\TimeTrackBundle\DependencyInjection\TimeTrackExtension;
+use Nowo\TimeTrackBundle\Service\DeviceFamilyExchangeService;
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 
@@ -24,6 +26,10 @@ use function sprintf;
  * families, or any {@see TimeTrackExtension::SCOPE_FAMILY_PROVIDER_TAG} service) and the issuer is the bundle's opaque
  * default or a known class that does not implement the interface. A service whose class cannot be known here is left to
  * the runtime check (approving fails, nothing is minted).
+ *
+ * Since 2.9.0 (audit ZHK-I1): with the device token exchange on (`client_api.device_flow.exchange.enabled`) and no
+ * `client_api.capabilities.provider`, every registered family is granted to every person who holds a time token, with no
+ * approval page; the pass writes that to the container compiler log (strongly recommended: configure a provider).
  *
  * @internal
  */
@@ -54,6 +60,9 @@ final class ScopeFamilyMinterPass implements CompilerPassInterface
         }
         if ($sources === []) {
             return;
+        }
+        if ($container->hasDefinition(DeviceFamilyExchangeService::class) && !$container->getDefinition(DeviceFamilyExchangeService::class)->hasTag('container.excluded') && $container->hasDefinition(ClientCapabilitiesResolver::class) && ($container->getDefinition(ClientCapabilitiesResolver::class)->getArguments()['$provider'] ?? null) === null) {
+            $container->log($this, sprintf('nowo_time_track.client_api.device_flow.exchange is on without client_api.capabilities.provider: every registered scope family (%s) is granted to every person who holds a time token, with no approval page. Configure a capabilities provider (strongly recommended).', $sources[0]));
         }
 
         $issuer = $parameters->get(self::ISSUER_PARAMETER);

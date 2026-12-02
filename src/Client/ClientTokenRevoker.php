@@ -38,7 +38,9 @@ use function is_string;
  * - since 1.34.0, {@see self::revokeById()} ends **one** session by its id ("sign out this device"), authorised for its
  *   owner and `security.admin_roles`, then {@see ClientSessionAccessCheckEvent};
  * - since 1.40.0, {@see self::revokeSession()} does the same with the actor given by id or {@see TimeTrackUserRef}
- *   ({@see ClientSessionRevokerInterface}, no Symfony user object).
+ *   ({@see ClientSessionRevokerInterface}, no Symfony user object);
+ * - since 2.9.0, with the device token exchange on, revoking a device's `time` session ends the device's other sessions
+ *   (the tokens of every family it holds) too ({@see DeviceSessionCascade}).
  *
  * The per-request {@see ClientCredentialStateInterface} check covers everything else (disabled user, sign out
  * everywhere, ...). Stateless: safe in a FrankenPHP worker with kernel reset off.
@@ -56,6 +58,8 @@ final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
      * @param string $userClass Since 1.40.0: `user_class` (the class of the reference built from a bare actor id)
      * @param list<class-string> $acceptedUserClasses Since 1.40.1: `accepted_user_classes` (with `user_class`, the classes a
      *                                                reference given to {@see self::revokeSession()} may name)
+     * @param DeviceSessionCascade|null $deviceCascade Since 2.9.0: with `client_api.device_flow.exchange.enabled`, revoking a
+     *                                                 `time` session ends every other session of its device first
      */
     public function __construct(
         private CredentialClientTokenRepositoryInterface $tokens,
@@ -66,6 +70,7 @@ final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
         ?LoggerInterface $logger = null,
         private string $userClass = '',
         private array $acceptedUserClasses = [],
+        private ?DeviceSessionCascade $deviceCascade = null,
     ) {
         $this->logger = $logger ?? new NullLogger();
     }
@@ -73,8 +78,15 @@ final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
     /**
      * Deletes every session token issued from the credential and returns how many were deleted.
      *
+     * Since 2.9.0 (audit ZHK-M1), with the device token exchange on (`client_api.device_flow.exchange.enabled`): each
+     * `time` session of the credential ends its whole device first ({@see DeviceSessionCascade::endDevice()}, reason
+     * `device_revoked`) — the tokens of every family the device holds (minted by the device flow or the exchange, with
+     * their own credentials) end with it and are audited `token_revoked`; the count is still the credential's own tokens.
+     *
      * @param string $credentialId Host credential id (as passed to ClientAuthResult::success() or returned by the issuer)
      * @param UserInterface|null $user Owner, for the audit event
+     *
+     * @throws TransientStorageFailure When the device cascade failed transiently (deadlock, lock wait timeout): retry
      */
     public function revokeByCredential(string $credentialId, ?UserInterface $user = null): int
     {
@@ -82,8 +94,16 @@ final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
             return 0;
         }
 
+        $count = 0;
+        if ($this->deviceCascade instanceof DeviceSessionCascade) {
+            foreach ($this->deviceCascade->store()->findSessionsByCredentialId($credentialId) as $session) {
+                if ($session->scopeFamily === DeviceScopeFamily::TIME && $this->deviceCascade->endDevice($session->ownerId, $session->deviceKey ?? $session->id, $session->id, null, DeviceSessionCascade::REASON_REVOKED)) {
+                    ++$count;
+                }
+            }
+        }
         // @igor-ignore - Request-scoped value or I/O delegate (response, clock value, repository call); no worker state.
-        $count = $this->tokens->removeByCredentialId($credentialId);
+        $count += $this->tokens->removeByCredentialId($credentialId);
         $this->auditor?->record(ClientApiAuditAction::CredentialRevoked, $user, $credentialId, null, null);
 
         return $count;
@@ -196,8 +216,15 @@ final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
 
             return ClientSessionRevocation::NotFound;
         }
-        // @igor-ignore - Request-scoped value or I/O delegate (repository call); no worker state.
-        if ($store->removeSessionById($session->id) === 0) {
+        // Since 2.9.0 (device token exchange): the device's other sessions (its family tokens) end with its time session,
+        // in one unit that locks the time token first (audit ZHK-L1): a failure deletes nothing and may be retried.
+        if ($this->deviceCascade instanceof DeviceSessionCascade && $session->scopeFamily === DeviceScopeFamily::TIME) {
+            $removed = $this->deviceCascade->endDevice($session->ownerId, $session->deviceKey ?? $session->id, $session->id, null, DeviceSessionCascade::REASON_REVOKED);
+        } else {
+            // @igor-ignore - Request-scoped value or I/O delegate (repository call); no worker state.
+            $removed = $store->removeSessionById($session->id) > 0;
+        }
+        if (!$removed) {
             // A concurrent call revoked it first (or the purge removed it): the same answer as an unknown id.
             return ClientSessionRevocation::NotFound;
         }

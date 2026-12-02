@@ -262,7 +262,7 @@ Contract v0.2 ([CLIENT-API](CLIENT-API.md)). Every service id below is optional;
 | `client_api.rate_limit.device_per_ip` | `30` | Requests per client IP per window on `device/code`, `device/token` (IPv6 per /64, like every per-IP limit) |
 | `client_api.rate_limit.window_seconds` | `60` | Window |
 | `client_api.audit.denial_interval_seconds` | `60` | At most one `request_denied` audit event per credential (or IP /24 /64) and reason per interval |
-| `client_api.device_flow.enabled` | `false` | Route `device/code`, `device/token` (opt-in) |
+| `client_api.device_flow.enabled` | `false` | Route `device/code`, `device/token` and (2.9.0) `device/exchange` (opt-in) |
 | `client_api.device_flow.default_page` | `true` | Also route the bundle verification page (`routes.device_verify`) |
 | `client_api.device_flow.verification_uri` | `null` | Absolute `https://` URL of the host page (required when `default_page` is false; `http://localhost` allowed) |
 | `client_api.device_flow.code_ttl` | `600` | Lifetime of a device request (60–3600 s) |
@@ -295,6 +295,10 @@ tokens only and the context header is ignored, exactly as in 2.1.
 
 | Key | Default | Description |
 |---|---|---|
+| `client_api.device_flow.exchange.enabled` | `false` | Since 2.9.0: route answer of `POST device/exchange` (a `time` token mints the tokens of other families on the same device, no approval page); also makes a device's sign-out, time-session revocation or time-credential revocation (`revokeByCredential()`) end every family of the device. Off: `404`. **Set `client_api.capabilities.provider` with it (strongly recommended)**: without one every registered family is granted to every person with a time token. The build logs that warning only to the container compiler log (`var/cache/<env>/*Compiler.log`), never at runtime: check it after enabling the exchange |
+| `client_api.device_flow.exchange.client_types` | `[desktop]` | Client types whose time token may exchange (`desktop`, `extension`); others answer `403 exchange_forbidden` |
+| `client_api.device_flow.exchange.rate_limit` / `rate_limit_window_seconds` | `10` / `3600` | Exchanges per time token per window (1–1000 / 60–86400 s); above it `429` |
+| `client_api.device_flow.exchange.replay_window_seconds` | `5` | A second exchange of the same token within it answers `409 exchange_in_progress` (1–300 s). Keep `client_api.rate_limit.cache_pool` shared by every web server |
 | `client_api.device_flow.scope_families` | `{}` | Extra scope families: `<key>: { label: <name>, scopes: { '<resource>:<action>': <label> } }`. Key: `[a-z][a-z0-9_]{0,31}`; scope: `<resource>:<action>` in lower case. `time` and the time scopes are TimeTrack's own and refused; a scope belongs to one family. Services implementing `DeviceScopeFamilyProviderInterface` (autoconfigured, tag `nowo_time_track.device_scope_family_provider`) add more |
 | `client_api.context.policy` | `null` | Service id implementing `ClientContextPolicyInterface`: turns the explicit tenant context on (asked on every request; it must never change the user's stored web context) |
 | `client_api.context.header` | `X-Client-Context` | Name of the context header (Beacon: `X-Beacon-Context`). Letters, digits and dashes; standard headers (`Authorization`, `Cookie`, …) are refused. Added to the CORS `Access-Control-Allow-Headers` when a policy is set |
@@ -424,6 +428,7 @@ URLs are kept.
 nowo_time_track:
   imports:
     max_entry_seconds: 2678400   # longest single imported entry (31 days); 3600–31622400
+    voidable: false              # since 2.9.0: true = managers may void / restore imported entries (USAGE "Voiding imported time")
   retention:
     include_imported: false      # imported entries stay out of retention purges
     anonymise_on_user_delete: false   # since 1.15: true = a user removed through the entity manager leaves the hours, not the person
