@@ -55,6 +55,7 @@ use Nowo\TimeTrackBundle\Client\CurrentClientContext;
 use Nowo\TimeTrackBundle\Client\DefaultClientAuthenticator;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyProviderInterface;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyRegistry;
+use Nowo\TimeTrackBundle\Client\DeviceSessionCascade;
 use Nowo\TimeTrackBundle\Client\IdleCheckSettingsResolver;
 use Nowo\TimeTrackBundle\Client\NullClientUserProfileProvider;
 use Nowo\TimeTrackBundle\Client\OpaqueClientCredentialIssuer;
@@ -170,6 +171,8 @@ use Nowo\TimeTrackBundle\Security\TaskProviderTaskAccessChecker;
 use Nowo\TimeTrackBundle\Security\TimeTrackAccessCheckerInterface;
 use Nowo\TimeTrackBundle\Service\ClientAuthService;
 use Nowo\TimeTrackBundle\Service\DeviceAuthorizationService;
+use Nowo\TimeTrackBundle\Service\DeviceFamilyExchangeService;
+use Nowo\TimeTrackBundle\Service\ImportedTimeEntryVoidService;
 use Nowo\TimeTrackBundle\Service\ManualEntryService;
 use Nowo\TimeTrackBundle\Service\TeamAccessGuard;
 use Nowo\TimeTrackBundle\Service\TimeEntryBillableService;
@@ -718,7 +721,8 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
             ? new Reference($correlationProvider)
             : new Reference(CorrelationIdProviderInterface::class, ContainerInterface::NULL_ON_INVALID_REFERENCE);
         /** @var array{enabled: bool, max_age_days: int} $manual */
-        $manual = $container->getParameter('nowo_time_track.manual_entries');
+        $manual   = $container->getParameter('nowo_time_track.manual_entries');
+        $voidable = (bool) $container->getParameter('nowo_time_track.imports.voidable');
         $container->setDefinition(TimeEntryOperations::class, (new Definition(TimeEntryOperations::class))
             ->setArguments([
                 '$entries'         => new Reference(TimeEntryRepositoryInterface::class),
@@ -750,6 +754,23 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
                 '$eventDispatcher' => new Reference('event_dispatcher', ContainerInterface::NULL_ON_INVALID_REFERENCE),
                 '$correlation'     => $correlationRef,
                 '$serviceAccounts' => new Reference(ServiceAccountPolicyInterface::class),
+                '$clock'           => new Reference(ClockInterface::class, ContainerInterface::NULL_ON_INVALID_REFERENCE),
+                '$logger'          => new Reference('logger', ContainerInterface::IGNORE_ON_INVALID_REFERENCE),
+                '$importsVoidable' => $voidable,
+            ])
+            ->addTag('monolog.logger', ['channel' => 'time_track']));
+        // Since 2.9.0 (TT-VOID-IMPORTED): bulk void / unvoid of imported entries (public, for host controllers; the host
+        // authorises the scope). Refuses every call while imports.voidable is off.
+        $container->setDefinition(ImportedTimeEntryVoidService::class, (new Definition(ImportedTimeEntryVoidService::class))
+            ->setPublic(true)
+            ->setArguments([
+                '$entries'         => new Reference(TimeEntryRepositoryInterface::class),
+                '$revisions'       => new Reference(TimeEntryRevisionRepositoryInterface::class),
+                '$secret'          => '%kernel.secret%',
+                '$enabled'         => $voidable,
+                '$periodLockGuard' => new Reference(PeriodLockGuard::class, ContainerInterface::NULL_ON_INVALID_REFERENCE),
+                '$eventDispatcher' => new Reference('event_dispatcher', ContainerInterface::NULL_ON_INVALID_REFERENCE),
+                '$correlation'     => $correlationRef,
                 '$clock'           => new Reference(ClockInterface::class, ContainerInterface::NULL_ON_INVALID_REFERENCE),
                 '$logger'          => new Reference('logger', ContainerInterface::IGNORE_ON_INVALID_REFERENCE),
             ])
@@ -884,12 +905,14 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
      */
     private function registerImports(ContainerBuilder $container, array $config): void
     {
-        /** @var array{max_entry_seconds: int} $imports */
+        /** @var array{max_entry_seconds: int, voidable: bool} $imports */
         $imports = $config['imports'];
         /** @var array{include_imported: bool, anonymise_on_user_delete: bool, former_person_listener: bool} $retention */
         $retention = $config['retention'];
 
         $container->setParameter('nowo_time_track.imports.max_entry_seconds', $imports['max_entry_seconds']);
+        // Since 2.9.0 (TT-VOID-IMPORTED): imported entries may be voided (single and bulk) and removals keep voided ones.
+        $container->setParameter('nowo_time_track.imports.voidable', $imports['voidable']);
         $container->setParameter('nowo_time_track.retention.include_imported', $retention['include_imported']);
         // Since 1.12 (FJ-L3) / 1.23.0: the framework-free store (REQ-ARCH-001 rule 3) follows TimeEntryRepositoryInterface
         // (host replacement or decorator), never the raw store.
@@ -903,6 +926,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
                 '$maxEntrySeconds' => $imports['max_entry_seconds'],
                 '$logger'          => new Reference('logger', ContainerInterface::IGNORE_ON_INVALID_REFERENCE),
                 '$clock'           => new Reference(ClockInterface::class, ContainerInterface::NULL_ON_INVALID_REFERENCE),
+                '$keepVoided'      => $imports['voidable'],
             ])
             ->addTag('monolog.logger', ['channel' => 'time_track']));
         $container->setDefinition(TimeEntryRetentionPolicy::class, (new Definition(TimeEntryRetentionPolicy::class))
@@ -1548,7 +1572,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
      */
     private function registerClientApi(ContainerBuilder $container, array $config): void
     {
-        /** @var array{routes: array{include: list<string>}, allowed_origins: list<string>, allow_tauri_webview_origins: bool|null, allow_metadata: bool, settings_provider: string|null, credential_state: string|null, credential_issuer: string|null, task_access_checker: string|null, profile_provider: string|null, backdate: array{max_seconds: int, clock_skew_seconds: int}, idle: array{allow_reassign: bool}, idle_check: array{enabled: bool, threshold_minutes: int, answer_timeout_minutes: int, user_can_disable: bool, provider: string|null}, task_url: array{origin: string|null}, rate_limit: array{cache_pool: string, per_token: int, per_ip: int, device_per_ip: int, window_seconds: int}, audit: array{denial_interval_seconds: int}, device_flow: array{enabled: bool, default_page: bool, verification_uri: string|null, code_ttl: int, interval: int, lookup_limit: int, lookup_window_seconds: int, max_pending_per_prefix: int, max_pending: int, scope_families: array<string, array{label: string, scopes: array<string, string>}>}, prefix: string, user_checker: array{enabled: bool, service: string|null, firewall: string|null, revoke_tokens: bool, required: bool}, context: array{policy: string|null, header: string, required: bool}, capabilities: array{provider: string|null, notifications_provider: string|null}, corrections: array{enabled: bool}} $api */
+        /** @var array{routes: array{include: list<string>}, allowed_origins: list<string>, allow_tauri_webview_origins: bool|null, allow_metadata: bool, settings_provider: string|null, credential_state: string|null, credential_issuer: string|null, task_access_checker: string|null, profile_provider: string|null, backdate: array{max_seconds: int, clock_skew_seconds: int}, idle: array{allow_reassign: bool}, idle_check: array{enabled: bool, threshold_minutes: int, answer_timeout_minutes: int, user_can_disable: bool, provider: string|null}, task_url: array{origin: string|null}, rate_limit: array{cache_pool: string, per_token: int, per_ip: int, device_per_ip: int, window_seconds: int}, audit: array{denial_interval_seconds: int}, device_flow: array{enabled: bool, default_page: bool, verification_uri: string|null, code_ttl: int, interval: int, lookup_limit: int, lookup_window_seconds: int, max_pending_per_prefix: int, max_pending: int, exchange: array{enabled: bool, client_types: list<string>, rate_limit: int, rate_limit_window_seconds: int, replay_window_seconds: int}, scope_families: array<string, array{label: string, scopes: array<string, string>}>}, prefix: string, user_checker: array{enabled: bool, service: string|null, firewall: string|null, revoke_tokens: bool, required: bool}, context: array{policy: string|null, header: string, required: bool}, capabilities: array{provider: string|null, notifications_provider: string|null}, corrections: array{enabled: bool}} $api */
         $api = $config['client_api'];
         /** @var array{provider: string|null, extension: array<string, string|null>, desktop: array<string, string|null>, min_supported_version: array{provider: string|null, extension: string|null, desktop: string|null, web: string|null}} $distribution */
         $distribution = $config['client_distribution'];
@@ -1662,6 +1686,39 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
                 '$capabilities'        => new Reference(ClientCapabilitiesResolver::class),
             ])
             ->addTag('monolog.logger', ['channel' => 'time_track']));
+
+        // Since 2.9.0 (Beacon Desktop): the device token exchange and the device cascade of sign-out / revocation (opt-in).
+        $exchange = $device['exchange'];
+        if ($device['enabled'] && $exchange['enabled']) {
+            $container->setDefinition(DeviceSessionCascade::class, (new Definition(DeviceSessionCascade::class))
+                ->setArguments([
+                    '$tokens'           => new Reference(ClientTokenRepositoryInterface::class),
+                    '$auditor'          => new Reference(ClientApiAuditor::class),
+                    '$credentialIssuer' => new Reference(ClientCredentialIssuerInterface::class),
+                    '$logger'           => $loggerRef,
+                ])
+                ->addTag('monolog.logger', ['channel' => 'time_track']));
+            $container->setDefinition(DeviceFamilyExchangeService::class, (new Definition(DeviceFamilyExchangeService::class))
+                ->setArguments([
+                    '$devices'                => new Reference(DeviceAuthorizationService::class),
+                    '$credentialIssuer'       => new Reference(ClientCredentialIssuerInterface::class),
+                    '$authService'            => new Reference(ClientAuthService::class),
+                    '$cascade'                => new Reference(DeviceSessionCascade::class),
+                    '$auditor'                => new Reference(ClientApiAuditor::class),
+                    '$rateLimiter'            => new Reference(ClientApiRateLimiter::class),
+                    '$families'               => new Reference(DeviceScopeFamilyRegistry::class),
+                    '$capabilities'           => new Reference(ClientCapabilitiesResolver::class),
+                    '$clientTypes'            => array_values(array_unique($exchange['client_types'])),
+                    '$rateLimit'              => $exchange['rate_limit'],
+                    '$rateLimitWindowSeconds' => $exchange['rate_limit_window_seconds'],
+                    '$replayWindowSeconds'    => $exchange['replay_window_seconds'],
+                    '$logger'                 => $loggerRef,
+                ])
+                ->addTag('monolog.logger', ['channel' => 'time_track']));
+            $container->getDefinition(TimeTrackClientDeviceController::class)->setArgument('$exchange', new Reference(DeviceFamilyExchangeService::class));
+            $container->getDefinition(TimeTrackClientApiController::class)->setArgument('$deviceCascade', new Reference(DeviceSessionCascade::class));
+            $container->getDefinition(ClientTokenRevoker::class)->setArgument('$deviceCascade', new Reference(DeviceSessionCascade::class));
+        }
 
         $container->setDefinition(ClientTaskPresenter::class, (new Definition(ClientTaskPresenter::class))
             ->setArguments([

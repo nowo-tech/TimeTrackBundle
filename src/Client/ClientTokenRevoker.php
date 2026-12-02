@@ -38,7 +38,9 @@ use function is_string;
  * - since 1.34.0, {@see self::revokeById()} ends **one** session by its id ("sign out this device"), authorised for its
  *   owner and `security.admin_roles`, then {@see ClientSessionAccessCheckEvent};
  * - since 1.40.0, {@see self::revokeSession()} does the same with the actor given by id or {@see TimeTrackUserRef}
- *   ({@see ClientSessionRevokerInterface}, no Symfony user object).
+ *   ({@see ClientSessionRevokerInterface}, no Symfony user object);
+ * - since 2.9.0, with the device token exchange on, revoking a device's `time` session ends the device's other sessions
+ *   (the tokens of every family it holds) too ({@see DeviceSessionCascade}).
  *
  * The per-request {@see ClientCredentialStateInterface} check covers everything else (disabled user, sign out
  * everywhere, ...). Stateless: safe in a FrankenPHP worker with kernel reset off.
@@ -56,6 +58,8 @@ final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
      * @param string $userClass Since 1.40.0: `user_class` (the class of the reference built from a bare actor id)
      * @param list<class-string> $acceptedUserClasses Since 1.40.1: `accepted_user_classes` (with `user_class`, the classes a
      *                                                reference given to {@see self::revokeSession()} may name)
+     * @param DeviceSessionCascade|null $deviceCascade Since 2.9.0: with `client_api.device_flow.exchange.enabled`, revoking a
+     *                                                 `time` session ends every other session of its device first
      */
     public function __construct(
         private CredentialClientTokenRepositoryInterface $tokens,
@@ -66,6 +70,7 @@ final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
         ?LoggerInterface $logger = null,
         private string $userClass = '',
         private array $acceptedUserClasses = [],
+        private ?DeviceSessionCascade $deviceCascade = null,
     ) {
         $this->logger = $logger ?? new NullLogger();
     }
@@ -195,6 +200,11 @@ final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
             $this->logger->info('TimeTrack client session revocation refused.', ['bundle' => 'time_track', 'action' => 'client_session_revoke', 'reason' => 'forbidden']);
 
             return ClientSessionRevocation::NotFound;
+        }
+        // Since 2.9.0 (device token exchange): the device's other sessions (its family tokens) end with its time session,
+        // first, so a failure leaves the time session in place and the call may be retried.
+        if ($this->deviceCascade instanceof DeviceSessionCascade && $session->scopeFamily === DeviceScopeFamily::TIME) {
+            $this->deviceCascade->endDevice($session->ownerId, $session->deviceKey ?? $session->id, $session->id, null, DeviceSessionCascade::REASON_REVOKED);
         }
         // @igor-ignore - Request-scoped value or I/O delegate (repository call); no worker state.
         if ($store->removeSessionById($session->id) === 0) {

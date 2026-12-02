@@ -6,6 +6,8 @@
 - [Attack surface](#attack-surface)
 - [Threat model](#threat-model)
 - [Client API](#client-api)
+- [Device token exchange (2.9)](#device-token-exchange-29)
+- [Voiding imported time (2.9)](#voiding-imported-time-29)
 - [Sliding sessions and multi-family approval (2.7)](#sliding-sessions-and-multi-family-approval-27)
 - [Client capabilities (2.4)](#client-capabilities-24)
 - [Scope families and tenant context (2.2)](#scope-families-and-tenant-context-22)
@@ -102,6 +104,66 @@ Operations: purge expired tokens and device requests with `php bin/console nowo:
   and the leave warnings log the reason only (no user id, date, label or exception message). `GET workday` answers
   carry `Cache-Control: no-store, private` and `Vary: Authorization`. The bundle's reminder suppression fails open when
   the provider throws: the host register must suppress reminders on leave days itself (FR-025).
+
+## Device token exchange (2.9)
+
+`POST device/exchange` (opt-in, `client_api.device_flow.exchange.enabled`) mints **family credentials from the time
+token** without an approval page, so it is held to the device-flow rules of 2.7.x:
+
+- **Who.** Only a `time` token that passes every check of the time API (account, credential, per-token and per-IP rate
+  limit, module): a family token is refused (`403 insufficient_scope`), and only the client types of
+  `exchange.client_types` (default `desktop`; `web` cannot be configured) exchange (`403 exchange_forbidden`). Each
+  family is granted by the approval page's rules for **the token's owner** at the time of the call
+  (`DeviceAuthorizationService::grantRefusal()`: registered family and scopes, `ClientCapabilitiesResolver::canGrant()`
+  with `ANY_CONTEXT`); deny by default: unknown families and scopes are dropped, `time` is never exchanged, a failing
+  provider refuses (`not_allowed`). The optional `ClientCapabilityRefusalReasonInterface` only says **why** a family was
+  refused; it is asked after `canUse()` said no and can never grant.
+- **Lock, re-check, single use.** The time token's row is locked (`SELECT … FOR UPDATE`) and read again: a token revoked
+  or expired since the guard (its expiry checked again under the lock, its hash compared in constant time) mints
+  nothing (`401`). Under that lock a replay claim is taken for `replay_window_seconds` (default 5): a second exchange of
+  the token in the window answers `409 exchange_in_progress` and mints nothing, so two parallel calls never both mint.
+- **Rate limit.** `rate_limit` exchanges (default 10) per token per `rate_limit_window_seconds` (default 3600), on top of
+  the per-token and per-IP limits of every route (`429` + `Retry-After`). A malformed body (400) costs nothing.
+- **Rotation, no plaintext kept.** Every exchange deletes the device's previous token of each family it mints and asks
+  the host to revoke that credential once no token uses it; tokens are stored as SHA-256 only and handed out once, in a
+  `Cache-Control: no-store` answer. Credentials minted by a call that then failed (a host or storage error) are revoked,
+  best effort, before the error is answered, so no orphan credential is left behind.
+- **Device lifetime.** With the exchange on, the device's sign-out (`POST logout` with its time token) or the
+  revocation of its time session (`revokeById()` / `revokeSession()`, owner or admin) ends **every** session of that
+  device (same owner, same device key), first, so a failure leaves the time session in place for a retry. A family
+  token's own expiry, the account check, credential state and "sign out everywhere" apply to each token as before.
+- **Audit and logs.** `token_issued` (reason `device_exchange`), `device_denied` (the refusal reason) and `token_revoked`
+  (reason `exchange_rotated`, `device_logout` or `device_revoked`) carry ids only: user, credential, client type, IP
+  prefix, family and the device key (a random UUID, never a secret). The log line has counts only. Never a token, a
+  hash, a scope label or a name.
+- **Residual.** The replay claim lives in the rate-limit cache pool (`client_api.rate_limit.cache_pool`): use a pool
+  shared by every web server (Redis, the database), as for the rate limits. A host credential minted by a call whose
+  revocation then also fails stays in the host's list (logged, `device_credential_orphaned`): the host's minter should
+  also expire credentials no token uses.
+
+## Voiding imported time (2.9)
+
+`imports.voidable` (off by default) lets a manager **void** imported time (ClickUp, Jira, …) instead of deleting it
+(owner rule: tracked time is never deleted). The row stays, listed and exported with who, when and why, and counts in
+no total; only an explicit restore makes it count again.
+
+- **One entry** (`TimeEntryVoidService::void()` / `unvoid()`): a new access-check action `void_imported` (change kind
+  `void` / `unvoid`), **denied by default** for everyone, admins and the owner included; the host grants it through
+  `TimeEntryAccessCheckEvent` / `TimeEntryIdAccessCheckEvent`, and a listener never widens an entry without a task across
+  tenants. The entry is locked and read again (same owner or person, still imported, not anonymised); the period lock
+  applies (`409`, `period_locked` for an ownerless entry). Reason at most 255 characters. Edit, resume and correction of
+  an imported entry stay refused.
+- **In bulk** (`ImportedTimeEntryVoidService`): every imported entry of one external source (exact match), optionally
+  of one task, owner or person. **The host authorises the scope before the call**; the service grants nothing per
+  entry, and skips (counts) anonymised entries, entries of a locked or submitted period and entries already in the
+  target state. Batches of at most 500, each one transaction with the rows locked and read again. The resume cursor is
+  signed (HMAC-SHA256 with `kernel.secret`) and bound to the criteria, the direction and the actor: a cursor of another
+  call, actor or scope is refused, so it cannot be used to reach entries the host did not authorise.
+- **Imports keep the void.** The writer never clears `voidedAt` / `voidedBy` / `voidReason`; a removal upstream keeps a
+  voided row (a void committed between the removal's read and its `DELETE` wins).
+- **Events** (`TimeEntryVoidedEvent`, `TimeEntryUnvoidedEvent`, `ImportedTimeEntriesVoidedEvent`) carry ids, counts and
+  the reason the manager typed (the host should store its length, not the text, if it audits off-site); never a
+  description, a task title or a person's name.
 
 ## Sliding sessions and multi-family approval (2.7)
 

@@ -66,4 +66,30 @@ final readonly class ClientApiRateLimiter
 
         return 0;
     }
+
+    /**
+     * Since 2.9.0 (device token exchange replay guard): claims the key for `$seconds` from now (a sliding window, not a
+     * fixed one). Returns 0 when this call took the claim, or the seconds left of the claim another call holds. Not atomic
+     * on its own (PSR-6): the caller serialises the calls for one key (the exchange holds the token's row lock).
+     *
+     * @param string $bucket Bucket name
+     * @param string $key Bucket key (hashed before use)
+     * @param int $seconds Length of the claim (at least 1)
+     */
+    public function claim(string $bucket, string $key, int $seconds): int
+    {
+        $seconds = max(1, $seconds);
+        $now     = $this->clock->now()->getTimestamp();
+        $item    = $this->cache->getItem(self::CACHE_PREFIX . $bucket . '_' . hash('sha256', $key));
+        $since   = $item->isHit() && is_int($item->get()) ? $item->get() : null;
+        if ($since !== null && $since <= $now && $now - $since < $seconds) {
+            return $since + $seconds - $now;
+        }
+
+        $item->set($now);
+        $item->expiresAfter($seconds);
+        $this->cache->save($item);
+
+        return 0;
+    }
 }

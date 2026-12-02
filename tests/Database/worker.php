@@ -14,12 +14,17 @@ declare(strict_types=1);
  * read the only entry by id and add 1 to its metadata counter `n` through `TimeEntryOperationsInterface::correct()` with
  * the version read), `revoke-session` (1.40.0: `revoke` through `ClientSessionRevokerInterface::revokeSession()` by id),
  * `device-purge` (2.7.1, audit ZGC-L1: `DeviceAuthorizationService::purgeExpired()`; the credentials it revoked are counted
- * in `refused.device_code_expired`).
+ * in `refused.device_code_expired`), `exchange` (2.9.0: the device token exchange of the only `time` token for `chat`;
+ * refusals counted by their error), `void-imported` (2.9.0: the bulk void of every imported entry of `clickup:race`, batch
+ * by batch; `ok` = entries this process voided, `refused.skipped` = entries it found voided already, `refused.transient`
+ * = batches retried after a transient failure).
  */
 
 use Doctrine\ORM\EntityManagerInterface;
 use Nowo\TimeTrackBundle\Client\ClientSessionRevokerInterface;
 use Nowo\TimeTrackBundle\Client\ClientTokenRevoker;
+use Nowo\TimeTrackBundle\Doctrine\TimeTrackEntityManager;
+use Nowo\TimeTrackBundle\Entity\ClientToken;
 use Nowo\TimeTrackBundle\Entry\TimeEntryCorrection;
 use Nowo\TimeTrackBundle\Entry\TimeEntryOperationsInterface;
 use Nowo\TimeTrackBundle\Enum\ClientApiAuditAction;
@@ -28,12 +33,17 @@ use Nowo\TimeTrackBundle\Enum\LedgerKind;
 use Nowo\TimeTrackBundle\Event\ClientApiEvent;
 use Nowo\TimeTrackBundle\Event\TimeTrackEvents;
 use Nowo\TimeTrackBundle\Exception\ActiveTimerConflictException;
+use Nowo\TimeTrackBundle\Exception\DeviceExchangeRefusedException;
 use Nowo\TimeTrackBundle\Exception\LedgerRefusedException;
 use Nowo\TimeTrackBundle\Exception\TimeEntryCorrectionException;
+use Nowo\TimeTrackBundle\Import\ImportedTimeEntryCriteria;
 use Nowo\TimeTrackBundle\Query\TimeEntryQueryInterface;
 use Nowo\TimeTrackBundle\Service\DeviceAuthorizationService;
+use Nowo\TimeTrackBundle\Service\DeviceFamilyExchangeService;
+use Nowo\TimeTrackBundle\Service\ImportedTimeEntryVoidService;
 use Nowo\TimeTrackBundle\Service\TimerService;
 use Nowo\TimeTrackBundle\Tests\Fixtures\FunctionalEntity\AppUser;
+use Nowo\TimeTrackBundle\Tests\Stub\RecordingFamilyCredentialMinter;
 use Nowo\TimeTrackBundle\Tests\Stub\StubTimesheetApproverProvider;
 use Nowo\TimeTrackBundle\Tests\Support\FixedScopeProvider;
 use Nowo\TimeTrackBundle\Tests\Support\FixedWorkingCalendar;
@@ -52,7 +62,12 @@ $kernel = new FunctionalKernel([
     'timesheets'   => ['enabled' => true, 'scope_provider' => FixedScopeProvider::class, 'approver_provider' => StubTimesheetApproverProvider::class],
     'working_time' => ['enabled' => true, 'calendar_provider' => FixedWorkingCalendar::class],
     'entries'      => ['allow_without_task' => true],
-    'client_api'   => ['device_flow' => ['enabled' => true]],
+    // Since 2.9.0: the device token exchange (a `chat` family, a family-aware minter) and voidable imports.
+    'client_api' => [
+        'device_flow'       => ['enabled' => true, 'exchange' => ['enabled' => true], 'scope_families' => ['chat' => ['label' => 'Chat', 'scopes' => ['chat:read' => 'Read']]]],
+        'credential_issuer' => RecordingFamilyCredentialMinter::class,
+    ],
+    'imports' => ['voidable' => true],
 ], debug: false);
 $kernel->boot();
 $container = $kernel->getContainer()->get('test.service_container');
@@ -70,6 +85,12 @@ $entryOps  = $container->get(TimeEntryOperationsInterface::class);
 $query     = $container->get(TimeEntryQueryInterface::class);
 $devices   = $container->get(DeviceAuthorizationService::class);
 $events    = $container->get('event_dispatcher');
+$exchange  = $container->get(DeviceFamilyExchangeService::class);
+$bulkVoid  = $container->get(ImportedTimeEntryVoidService::class);
+$bundleEm  = $container->get(TimeTrackEntityManager::class);
+if (!$exchange instanceof DeviceFamilyExchangeService || !$bulkVoid instanceof ImportedTimeEntryVoidService || !$bundleEm instanceof EntityManagerInterface) {
+    throw new LogicException('The functional kernel lacks a 2.9.0 service of the worker.');
+}
 if (!$em instanceof EntityManagerInterface || !$scopes instanceof FixedScopeProvider || !$approvers instanceof StubTimesheetApproverProvider || !$ledger instanceof BalanceLedger || !$timers instanceof TimerService || !$revoker instanceof ClientTokenRevoker || !$sessions2 instanceof ClientSessionRevokerInterface || !$entryOps instanceof TimeEntryOperationsInterface || !$query instanceof TimeEntryQueryInterface || !$devices instanceof DeviceAuthorizationService || !$events instanceof EventDispatcherInterface) {
     throw new LogicException('The functional kernel lacks a service of the worker.');
 }
@@ -104,6 +125,38 @@ for ($i = 0; $i < (int) $count; ++$i) {
                 $report['refused'][$refused->errorCode] = ($report['refused'][$refused->errorCode] ?? 0) + 1;
             } catch (TransientStorageFailure) {
                 $report['refused']['transient'] = ($report['refused']['transient'] ?? 0) + 1;
+            }
+            $report['detached'] += $em->contains($owner) ? 0 : 1;
+
+            continue;
+        }
+        if ($action === 'exchange') {
+            $token = $bundleEm->find(ClientToken::class, (string) $em->getConnection()->fetchOne("SELECT id FROM time_track_client_tokens WHERE scope_family = 'time'"));
+            try {
+                $exchange->exchange($token instanceof ClientToken ? $token : throw new LogicException('No time token.'), $owner, ['chat'], null);
+                ++$report['ok'];
+            } catch (DeviceExchangeRefusedException $refused) {
+                $report['refused'][$refused->error] = ($report['refused'][$refused->error] ?? 0) + 1;
+            }
+
+            continue;
+        }
+        if ($action === 'void-imported') {
+            $cursor = null;
+            while (($report['refused']['transient'] ?? 0) < 50) {
+                try {
+                    $batch = $bulkVoid->voidImported($owner, new ImportedTimeEntryCriteria('clickup:race'), 'race', 10, $cursor);
+                } catch (TransientStorageFailure) {
+                    $report['refused']['transient'] = ($report['refused']['transient'] ?? 0) + 1;
+
+                    continue; // The same cursor again: nothing of the batch was written.
+                }
+                $report['ok'] += $batch->changed;
+                $report['refused']['skipped'] = ($report['refused']['skipped'] ?? 0) + $batch->skipped;
+                $cursor                       = $batch->nextCursor;
+                if ($cursor === null) {
+                    break;
+                }
             }
             $report['detached'] += $em->contains($owner) ? 0 : 1;
 

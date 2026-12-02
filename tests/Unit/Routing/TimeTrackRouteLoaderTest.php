@@ -294,9 +294,9 @@ final class TimeTrackRouteLoaderTest extends TestCase
         ksort($attributes);
         ksort($routes);
 
-        self::assertCount(45, $routes);
+        self::assertCount(46, $routes);
         self::assertSame($attributes, $routes);
-        self::assertCount(41, $versioned);
+        self::assertCount(42, $versioned);
         foreach ($versioned as $path) {
             self::assertStringStartsWith('/api/time-track/v1/', $path);
         }

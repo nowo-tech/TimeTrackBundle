@@ -17,6 +17,7 @@ use Nowo\TimeTrackBundle\Subject\ActivityTypeProviderInterface;
 use Nowo\TimeTrackBundle\Tests\Fixtures\DddHost\HostUser;
 use Nowo\TimeTrackBundle\Tests\Fixtures\FunctionalEntity\AppUser;
 use Nowo\TimeTrackBundle\Tests\Fixtures\HostTimer\HostTimerTestController;
+use Nowo\TimeTrackBundle\Tests\Stub\ExchangeCredentialMinter;
 use Nowo\TimeTrackBundle\Tests\Stub\FrozenMonitoringClock;
 use Nowo\TimeTrackBundle\Tests\Stub\HostFlushListener;
 use Nowo\TimeTrackBundle\Tests\Stub\LeaveDaysOffProfileProvider;
@@ -24,6 +25,7 @@ use Nowo\TimeTrackBundle\Tests\Stub\MutableCalendarOAuthAppProvider;
 use Nowo\TimeTrackBundle\Tests\Stub\MutableProfileProvider;
 use Nowo\TimeTrackBundle\Tests\Stub\PeriodScopePolicy;
 use Nowo\TimeTrackBundle\Tests\Stub\PsrOnlyClock;
+use Nowo\TimeTrackBundle\Tests\Stub\ReasonedClientCapabilitiesProvider;
 use Nowo\TimeTrackBundle\Tests\Stub\RecordingFamilyCredentialMinter;
 use Nowo\TimeTrackBundle\Tests\Stub\RecordingTaskAccessChecker;
 use Nowo\TimeTrackBundle\Tests\Stub\StubBillableDefaultProvider;
@@ -201,6 +203,9 @@ final class FunctionalKernel extends Kernel implements CompilerPassInterface
         $container->services()->set(StubClientCapabilitiesProvider::class)->public();
         $container->services()->set(StubClientNotificationCapabilitiesProvider::class)->public();
         $container->services()->set(RecordingFamilyCredentialMinter::class)->public();
+        // Since 2.9.0: the reasoned capabilities provider and the revoking minter of the device token exchange tests.
+        $container->services()->set(ReasonedClientCapabilitiesProvider::class)->public();
+        $container->services()->set(ExchangeCredentialMinter::class)->public();
         // Since 1.26: the host's monitoring policy and evidence store (used where a test sets client_api.monitoring).
         $container->services()->set(StubMonitoringPolicySource::class)->public();
         $container->services()->set(StubMonitoringEvidenceStore::class)->public();

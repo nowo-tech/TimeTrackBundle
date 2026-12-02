@@ -23,6 +23,7 @@ use Nowo\TimeTrackBundle\Exception\TimeEntryVoidRefusedException;
 use Nowo\TimeTrackBundle\Integration\ServiceAccountPolicyInterface;
 use Nowo\TimeTrackBundle\Port\TimeTrackUserRefs;
 use Nowo\TimeTrackBundle\Repository\ActiveTimerRepositoryInterface;
+use Nowo\TimeTrackBundle\Repository\ImportedTimeEntryVoidStoreInterface;
 use Nowo\TimeTrackBundle\Repository\LockingFindableTimeEntryRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\TimeEntryRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\TimeEntryRevisionRepositoryInterface;
@@ -85,6 +86,7 @@ final readonly class TimeEntryVoidService
         private ?ServiceAccountPolicyInterface $serviceAccounts = null,
         ?ClockInterface $clock = null,
         ?LoggerInterface $logger = null,
+        private bool $importsVoidable = false,
     ) {
         $this->clock  = $clock ?? new NativeClock();
         $this->logger = $logger ?? new NullLogger();
@@ -184,41 +186,53 @@ final readonly class TimeEntryVoidService
         if (!self::isValidReason($reason)) {
             throw new InvalidArgumentException('A void reason is at most 255 characters.');
         }
-        if ($entry->isReadOnly()) {
+        $imported = $entry->isReadOnly();
+        if ($imported && !$this->importsVoidable) {
             throw new TimeEntryVoidRefusedException(TimeEntryVoidRefusedException::READ_ONLY);
         }
-        $owner = $entry->getUser();
-        if ($entry->isAnonymised() || !$owner instanceof UserInterface) {
+        $owner     = $entry->getUser();
+        $personRef = $imported && $owner === null ? $entry->getPersonRef() : null;
+        // Since 2.9.0 an ownerless imported entry of a person (not anonymised) may be voided too.
+        if ($entry->isAnonymised() || (!$owner instanceof UserInterface && $personRef === null)) {
             throw new TimeEntryVoidRefusedException(TimeEntryVoidRefusedException::ANONYMISED);
         }
-        // Since 2.6.0 the `edit` check says which change it guards.
-        if (!$this->accessGuard->isEditGranted($actor, $entry, $void ? TimeEntryChangeKind::Void : TimeEntryChangeKind::Unvoid)) {
-            $this->logger->info('TimeTrack entry void refused.', ['bundle' => 'time_track', 'action' => $void ? 'entry_void' : 'entry_unvoid', 'reason' => TimeEntryVoidRefusedException::FORBIDDEN]);
+        // Since 2.6.0 the `edit` check says which change it guards; since 2.9.0 an imported entry asks `void_imported`.
+        $granted = $imported
+            ? $this->accessGuard->canVoidImportedEntry($actor, $entry, $void)
+            : $this->accessGuard->isEditGranted($actor, $entry, $void ? TimeEntryChangeKind::Void : TimeEntryChangeKind::Unvoid);
+        if (!$granted) {
+            $this->logger->info('TimeTrack entry void refused.', ['bundle' => 'time_track', 'action' => $void ? 'entry_void' : 'entry_unvoid', 'reason' => TimeEntryVoidRefusedException::FORBIDDEN, 'imported' => $imported]);
 
             throw new TimeEntryVoidRefusedException(TimeEntryVoidRefusedException::FORBIDDEN);
         }
         $store = $this->entries;
-        if (!$store instanceof LockingFindableTimeEntryRepositoryInterface) {
+        if (!$store instanceof LockingFindableTimeEntryRepositoryInterface || (!$owner instanceof UserInterface && !$store instanceof ImportedTimeEntryVoidStoreInterface)) {
             throw new TimeEntryVoidRefusedException(TimeEntryVoidRefusedException::NOT_FOUND);
         }
 
-        $ownerId       = UserIdResolver::getId($owner);
+        $ownerId       = $owner instanceof UserInterface ? UserIdResolver::getId($owner) : null;
         $actorId       = UserIdResolver::getId($actor);
         $entryId       = $entry->getId();
         $reason        = self::cleanReason($reason);
         $now           = StorageTime::normalize($this->clock->now());
         $correlationId = $this->correlation?->current()?->value;
         // @igor-ignore - Request-scoped closure passed to a per-request call; nothing is stored on the service.
-        $operation = function () use ($store, $owner, $ownerId, $actorId, $entryId, $void, $channel, $reason, $now, $correlationId): TimeEntry {
-            $current = $this->reread($store, $entryId, $ownerId);
+        $operation = function () use ($store, $owner, $ownerId, $personRef, $imported, $actorId, $entryId, $void, $channel, $reason, $now, $correlationId): TimeEntry {
+            $current = $this->reread($store, $entryId, $ownerId, $personRef, $imported);
             if ($void === $current->isVoided()) {
                 throw new TimeEntryVoidRefusedException($void ? TimeEntryVoidRefusedException::ALREADY_VOIDED : TimeEntryVoidRefusedException::NOT_VOIDED);
             }
-            $this->periodLockGuard?->assertWritable($owner, $current->getScopeKey(), $current->getStartedAt(), WriteKind::Edit, true);
-            if (!$void && !($this->serviceAccounts?->isServiceAccount(TimeTrackUserRefs::fromUser($owner)) ?? false) && EntryOverlap::exists($this->entries, $this->timers, $ownerId, $current->getStartedAt(), $current->getEndedAt(), $entryId)) {
+            if ($owner instanceof UserInterface) {
+                $this->periodLockGuard?->assertWritable($owner, $current->getScopeKey(), $current->getStartedAt(), WriteKind::Edit, true);
+            } elseif ($this->periodLockGuard?->isEntryWritable($current) === false) {
+                // Since 2.9.0: an ownerless imported entry is judged as the writer judges it (no owner to name in a 409).
+                throw new TimeEntryVoidRefusedException(TimeEntryVoidRefusedException::PERIOD_LOCKED);
+            }
+            // An imported entry never counts for overlaps (only live entries do), so unvoiding one checks none.
+            if (!$void && !$imported && !($this->serviceAccounts?->isServiceAccount(TimeTrackUserRefs::fromUser($owner)) ?? false) && EntryOverlap::exists($this->entries, $this->timers, (string) $ownerId, $current->getStartedAt(), $current->getEndedAt(), $entryId)) {
                 throw new TimeEntryVoidRefusedException(TimeEntryVoidRefusedException::OVERLAP);
             }
-            $void ? $current->void($now, $actorId, $reason) : $current->unvoid();
+            $void ? $current->void($now, $actorId, $reason, $imported) : $current->unvoid();
             // @igor-ignore - I/O delegate (a row persisted in the store, flushed by this unit); no worker state.
             $this->revisions->append(new TimeEntryRevision($current, $this->revisions->lastSeq($entryId) + 1, $void ? EntryRevisionKind::Voided : EntryRevisionKind::Unvoided, EntryChangeSet::voided($void), $actorId, $channel, $now, $reason, $correlationId));
             $this->entries->save($current);
@@ -226,7 +240,10 @@ final readonly class TimeEntryVoidService
             return $current;
         };
         try {
-            $current = $store instanceof UserSerialisedTimeEntryRepositoryInterface ? $store->inUserTransaction($owner, $operation) : $operation();
+            // An ownerless entry reaches this line only with a store implementing ImportedTimeEntryVoidStoreInterface.
+            $current = $owner instanceof UserInterface
+                ? ($store instanceof UserSerialisedTimeEntryRepositoryInterface ? $store->inUserTransaction($owner, $operation) : $operation())
+                : ($store instanceof ImportedTimeEntryVoidStoreInterface ? $store->inEntryTransaction($operation) : $operation());
         } catch (UniqueConstraintViolationException $race) {
             // Audit ZEL-TT-I2: two writers took the same revision `seq` (a store without the owner's serialisation):
             // nothing was written, the request may be retried (409 + CONFLICT_001 + Retry-After).
@@ -236,30 +253,34 @@ final readonly class TimeEntryVoidService
         try {
             $event = $void ? TimeEntryVoidedEvent::class : TimeEntryUnvoidedEvent::class;
             $this->eventDispatcher?->dispatch(
-                new $event($entryId, $ownerId, $actorId, EntryChangeSet::voided($void), $channel->value, $reason, $correlationId, $now, $current->getStartedAt(), $current->getEndedAt(), $current->getDurationSeconds(), $current->taskIdOrNull()),
+                new $event($entryId, $ownerId ?? '', $actorId, EntryChangeSet::voided($void), $channel->value, $reason, $correlationId, $now, $current->getStartedAt(), $current->getEndedAt(), $current->getDurationSeconds(), $current->taskIdOrNull(), $personRef, $current->getExternalSource()),
                 $void ? TimeTrackEvents::TIME_ENTRY_VOIDED : TimeTrackEvents::TIME_ENTRY_UNVOIDED,
             );
         } catch (Throwable $exception) {
             $this->logger->warning('TimeTrack entry void listener failed.', ['bundle' => 'time_track', 'action' => $void ? 'entry_void' : 'entry_unvoid', 'exception' => $exception::class]);
         }
-        $this->logger->info($void ? 'TimeTrack entry voided.' : 'TimeTrack entry unvoided.', ['bundle' => 'time_track', 'action' => $void ? 'entry_void' : 'entry_unvoid', 'channel' => $channel->value]);
+        $this->logger->info($void ? 'TimeTrack entry voided.' : 'TimeTrack entry unvoided.', ['bundle' => 'time_track', 'action' => $void ? 'entry_void' : 'entry_unvoid', 'channel' => $channel->value, 'imported' => $imported]);
 
         return $current;
     }
 
     /**
-     * The entry as the store has it now, under a row lock, checked again: still there, live and the owner's (an anonymised entry has no owner).
+     * The entry as the store has it now, under a row lock, checked again: still there, not anonymised and the same owner
+     * (an anonymised entry has no owner; since 2.9.0 an ownerless imported entry keeps its person).
      *
      * @throws TimeEntryVoidRefusedException
      */
-    private function reread(LockingFindableTimeEntryRepositoryInterface $store, string $entryId, string $ownerId): TimeEntry
+    private function reread(LockingFindableTimeEntryRepositoryInterface $store, string $entryId, ?string $ownerId, ?string $personRef, bool $imported): TimeEntry
     {
         $current = $store->findForUpdate($entryId);
-        if (!$current instanceof TimeEntry || $current->getUserId() !== $ownerId) {
+        if (!$current instanceof TimeEntry || $current->getUserId() !== $ownerId || ($ownerId === null && $current->getPersonRef() !== $personRef)) {
             throw new TimeEntryVoidRefusedException(TimeEntryVoidRefusedException::NOT_FOUND);
         }
-        if ($current->isReadOnly()) {
+        if ($current->isReadOnly() !== $imported) {
             throw new TimeEntryVoidRefusedException(TimeEntryVoidRefusedException::READ_ONLY);
+        }
+        if ($current->isAnonymised()) {
+            throw new TimeEntryVoidRefusedException(TimeEntryVoidRefusedException::ANONYMISED);
         }
 
         return $current;

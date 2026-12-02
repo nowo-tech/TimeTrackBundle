@@ -159,6 +159,29 @@ final readonly class ClientCapabilitiesResolver
     }
 
     /**
+     * Since 2.9.0 (device token exchange): why a family the person may not be granted ({@see self::canGrant()} false) is
+     * refused: {@see ClientCapabilityRefusalReasonInterface::FEATURE_OFF} when the provider implements
+     * {@see ClientCapabilityRefusalReasonInterface} and says so, {@see ClientCapabilityRefusalReasonInterface::NOT_ALLOWED}
+     * otherwise (no provider, another answer, an exception: logged).
+     */
+    public function refusalReason(object $user, string $scopeFamily): string
+    {
+        if (!$this->provider instanceof ClientCapabilityRefusalReasonInterface) {
+            return ClientCapabilityRefusalReasonInterface::NOT_ALLOWED;
+        }
+
+        try {
+            $reason = $this->provider->refusalReason(TimeTrackUserRefs::fromUser($user), $scopeFamily);
+        } catch (Throwable $exception) {
+            $this->logger->warning('TimeTrack client capabilities refusal reason failed.', ['bundle' => 'time_track', 'action' => 'client_capabilities', 'family' => $scopeFamily, 'exception' => $exception::class]);
+
+            return ClientCapabilityRefusalReasonInterface::NOT_ALLOWED;
+        }
+
+        return $reason === ClientCapabilityRefusalReasonInterface::FEATURE_OFF ? $reason : ClientCapabilityRefusalReasonInterface::NOT_ALLOWED;
+    }
+
+    /**
      * The modules of the person in the request's context, each asked as on a request of that family
      * ({@see self::canUseInRequest()}): `context` (the effective context of the token's family, {@see self::effectiveContext()}),
      * `modules` (family key => usable; {@see self::MODULES} always present, false while not registered) and

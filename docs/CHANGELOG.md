@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+  - [Added (2.9.0, unreleased)](#added-290-unreleased)
+  - [Changed (2.9.0, unreleased)](#changed-290-unreleased)
+  - [Security (2.9.0, unreleased)](#security-290-unreleased)
+  - [Tests (2.9.0, unreleased)](#tests-290-unreleased)
 - [[2.8.1] - 2026-12-02](#281---2026-12-02)
   - [Fixed](#fixed)
 - [[2.8.0] - 2026-12-01](#280---2026-12-01)
@@ -304,6 +308,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Documentation](#documentation-12)
 
 ## [Unreleased]
+
+### Added (2.9.0, unreleased)
+
+- **Device token exchange** (CLIENTS request 2026-12-02, Beacon Desktop). `POST device/exchange` (and its v1 path, route
+  key `device_exchange`) with a device's `time` token and `{families: ["chat", {family, scopes?}, …]}` mints one host
+  credential and one token per family the person may be granted now, on the same device (no approval page), and lists
+  the others as refused (`not_allowed`, `feature_off`, `unknown_family`): `200 {families: [{family, accessToken,
+  expiresAt, scopes} | {family, refused}]}`; `401`, `403 exchange_forbidden`, `404` (off), `409 exchange_in_progress`,
+  `429`. Opt-in `client_api.device_flow.exchange` (`enabled`, `client_types` default `[desktop]`, `rate_limit` 10 per
+  `rate_limit_window_seconds` 3600, `replay_window_seconds` 5). Every exchange rotates the device's tokens of the
+  families it mints. New `Service\DeviceFamilyExchangeService`, `Exception\DeviceExchangeRefusedException`,
+  `Client\DeviceSessionCascade`, `Repository\DeviceClientTokenRepositoryInterface` (implemented by the Doctrine store),
+  `DeviceAuthorizationService::grantRefusal()`, `ClientCapabilitiesResolver::refusalReason()`,
+  `ClientApiRateLimiter::claim()`, and the optional `Client\ClientCapabilityRefusalReasonInterface` on the capabilities
+  provider (tells `feature_off` from `not_allowed`).
+- **Device sign-out ends every family** (with the exchange on). `POST logout` with a device's time token, and
+  `ClientTokenRevoker::revokeById()` / `revokeSession()` of a device's time session, end the device's other sessions
+  first (audited `token_revoked`, reasons `device_logout` / `device_revoked`) and ask the host to revoke their
+  credentials (`OrphanedCredentialRevokerInterface`, best effort).
+- `ClientApiEvent::$deviceKey` (and `deviceKey` in `toArray()` when set) on the exchange's and the cascade's events;
+  `ClientSessionRecord::$deviceKey`.
+- **Void imported time** (TT-VOID-IMPORTED, Beacon spec 208 T017). Opt-in `imports.voidable`: a manager voids or restores
+  one imported entry (`TimeEntryVoidService::void()` / `unvoid()`, new access action `void_imported`, denied by default)
+  or every imported entry of a source, optionally of one task, owner or person, in resumable signed batches
+  (`Service\ImportedTimeEntryVoidService::voidImported()` / `unvoidImported()`, `Import\ImportedTimeEntryCriteria`,
+  `Import\ImportedTimeEntryVoidResult`, `Event\ImportedTimeEntriesVoidedEvent` with
+  `TimeTrackEvents::TIME_ENTRIES_IMPORTED_VOIDED` / `TIME_ENTRIES_IMPORTED_UNVOIDED`,
+  `Repository\ImportedTimeEntryVoidStoreInterface`). The next import keeps the void; a removal keeps voided rows.
+  `TimeEntryVoidRefusedException::PERIOD_LOCKED`, `TeamAccessGuard::ACTION_VOID_IMPORTED` /
+  `canVoidImportedEntry()`, `TimeEntryVoidedEvent` / `TimeEntryUnvoidedEvent` `$personRef` and `$externalSource`.
+
+### Changed (2.9.0, unreleased)
+
+- With `imports.voidable` on, the `remove*()` methods of `ImportedTimeEntryWriter` keep voided entries (counted as
+  kept), and a store's `FilteredImportedTimeEntryStoreInterface::removeImportedWhere()` rows carry `voided`. Off, nothing
+  changes.
+- `TimeEntry::void()` takes an optional `$allowImported` (internal; false keeps the 2.5 refusal).
+
+### Security (2.9.0, unreleased)
+
+- The exchange follows the device-flow rules: the time token's row is locked and read again (expiry, hash), a replay
+  claim under that lock (one exchange per token per window), a per-token rate limit, the approval page's grant rules
+  for the token's owner (deny by default), rotation without a recoverable copy, credentials of a failed call revoked,
+  audit with ids only and `Cache-Control: no-store`. See [SECURITY.md](SECURITY.md#device-token-exchange-29).
+- Voiding imported entries is denied by default; the bulk cursor is HMAC-signed and bound to the criteria, the
+  direction and the actor. See [SECURITY.md](SECURITY.md#voiding-imported-time-29).
+
+### Tests (2.9.0, unreleased)
+
+- `DeviceExchangeClientApiTest`, `ImportedVoidTest`, and in `LoadReadinessDatabaseTest` two processes exchanging one
+  token, an exchange behind the token's lock and two processes voiding the same imported entries (MySQL 8.4,
+  MariaDB 11.4, PostgreSQL 16).
 
 ## [2.8.1] - 2026-12-02
 

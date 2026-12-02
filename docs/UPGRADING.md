@@ -2,6 +2,7 @@
 
 ## Table of contents
 
+- [To 2.9.0](#to-290)
 - [To 2.8.0](#to-280)
 - [To 2.7.1](#to-271)
 - [To 2.7.0](#to-270)
@@ -140,6 +141,28 @@
 - [To 1.3.0](#to-130)
   - [Twig Extra Bundle (REQ-TWIG-004)](#twig-extra-bundle-req-twig-004)
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
+
+## To 2.9.0
+
+From **2.8.x** (a minor: no schema change, nothing to do unless you opt in).
+
+- **Device token exchange (opt-in).** Set `client_api.device_flow.exchange.enabled: true` (the device flow on, a
+  family-aware `credential_issuer`). Make the minter also implement `OrphanedCredentialRevokerInterface` so rotated and
+  orphaned credentials are revoked in your list, and use a `client_api.rate_limit.cache_pool` shared by every web server
+  (the replay guard lives there). To tell "switched off" from "not allowed", implement
+  `Client\ClientCapabilityRefusalReasonInterface` on your capabilities provider (optional). Publishing a subset of the
+  client routes (`client_api.routes.include`)? Add `device_exchange` (it needs `logout`).
+- **Device sign-out with the exchange on.** `POST logout` with a time token and `revokeById()` / `revokeSession()` of a
+  time session now end the device's other family sessions too. Off, nothing changes.
+- **Custom token stores.** The exchange and the cascade need `Repository\DeviceClientTokenRepositoryInterface` (the
+  Doctrine store implements it); without it they throw `LogicException`.
+- **Void imported time (opt-in).** Set `imports.voidable: true`, grant the `void_imported` access-check action to your
+  managers (denied by default) and authorise the scope before calling `ImportedTimeEntryVoidService`. With it on,
+  `remove*()` keeps voided entries: a custom `FilteredImportedTimeEntryStoreInterface` should fill the row's `voided`
+  key (a store that leaves it out deletes voided rows) and delete a row only while it is still not voided.
+- **Event listeners.** `TimeEntryVoidedEvent` / `TimeEntryUnvoidedEvent` may now concern an imported entry
+  (`externalSource` set); for an ownerless one `ownerId` is `''` and `personRef` is set. `ClientApiEvent::toArray()`
+  adds `deviceKey` only on the exchange's and the cascade's events.
 
 ## To 2.8.0
 

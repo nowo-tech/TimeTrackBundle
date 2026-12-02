@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Nowo\TimeTrackBundle\Repository;
 
 use DateTimeImmutable;
+use Doctrine\DBAL\LockMode;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\Query;
 use Doctrine\Persistence\ManagerRegistry;
 use Nowo\TimeTrackBundle\Doctrine\DoctrineUserReferenceResolver;
 use Nowo\TimeTrackBundle\Doctrine\OwnedRows;
@@ -21,13 +23,14 @@ use Psr\Clock\ClockInterface;
 use Symfony\Component\Clock\NativeClock;
 
 use function is_array;
+use function is_int;
 use function is_scalar;
 use function is_string;
 
 /**
  * Doctrine ORM store of the hashed client tokens.
  */
-final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepositoryInterface, CredentialClientTokenRepositoryInterface, ClientSessionRepositoryInterface, UserClientTokenRepositoryInterface, SlidingClientTokenRepositoryInterface
+final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepositoryInterface, CredentialClientTokenRepositoryInterface, ClientSessionRepositoryInterface, UserClientTokenRepositoryInterface, SlidingClientTokenRepositoryInterface, DeviceClientTokenRepositoryInterface
 {
     /**
      * Receives the entity manager, the registry (worker-mode recovery) and the clock.
@@ -159,7 +162,7 @@ final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepo
     public function findSessionById(string $sessionId): ?ClientSessionRecord
     {
         $row = $this->entityManager->createQueryBuilder()
-            ->select('t.id AS id', 'IDENTITY(t.user) AS ownerId', 't.credentialId AS credentialId', 't.clientType AS clientType', 't.scopeFamily AS scopeFamily')
+            ->select('t.id AS id', 'IDENTITY(t.user) AS ownerId', 't.credentialId AS credentialId', 't.clientType AS clientType', 't.scopeFamily AS scopeFamily', 't.deviceKey AS deviceKey')
             ->from(ClientToken::class, 't')
             ->where('t.id = :id')
             ->setParameter('id', $sessionId)
@@ -178,6 +181,7 @@ final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepo
             is_scalar($credentialId) ? (string) $credentialId : null,
             $clientType instanceof ClientType ? $clientType : ClientType::from(is_scalar($clientType) ? (string) $clientType : ''),
             is_string($row['scopeFamily'] ?? null) ? $row['scopeFamily'] : 'time',
+            is_string($row['deviceKey'] ?? null) ? $row['deviceKey'] : null,
         );
     }
 
@@ -198,5 +202,95 @@ final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepo
         $runner = $this->runner ?? new TimeTrackTransactionRunner($this->entityManager, $this->managerRegistry);
 
         return (int) $runner->runStatements(fn (): mixed => TimeTrackSavepoint::execute($query, $this->entityManager));
+    }
+
+    /**
+     * Since 2.9.0: runs the unit through the bundle's runner (one transaction; a savepoint inside an open one).
+     */
+    public function inTransaction(callable $unit): mixed
+    {
+        return ($this->runner ?? new TimeTrackTransactionRunner($this->entityManager, $this->managerRegistry))->run($unit);
+    }
+
+    /**
+     * Since 2.9.0: the token locked (`SELECT … FOR UPDATE`) and read again (a managed instance is refreshed in place);
+     * null when it is gone, expired, or its stored id differs from the one asked for (a case-insensitive collation).
+     */
+    public function lockById(string $tokenId): ?ClientToken
+    {
+        /** @var ClientToken|null $token */
+        $token = $this->entityManager->createQueryBuilder()
+            ->select('t')
+            ->from(ClientToken::class, 't')
+            ->where('t.id = :id')
+            ->setParameter('id', $tokenId)
+            ->getQuery()
+            ->setLockMode(LockMode::PESSIMISTIC_WRITE)
+            ->setHint(Query::HINT_REFRESH, true)
+            ->getOneOrNullResult();
+
+        return $token instanceof ClientToken && $token->getId() === $tokenId && !$token->isExpired($this->clock->now()) ? $token : null;
+    }
+
+    /**
+     * Since 2.9.0: the sessions of one device of one owner, read as scalars (no entity enters the manager), the owner and
+     * the device key compared byte for byte in PHP.
+     */
+    public function findDeviceSessions(string $ownerId, string $deviceKey): array
+    {
+        if ($ownerId === '' || $deviceKey === '' || !DoctrineUserReferenceResolver::isExactId($ownerId)) {
+            return [];
+        }
+        /** @var list<array<string, mixed>> $rows */
+        $rows = $this->entityManager->createQueryBuilder()
+            ->select('t.id AS id', 'IDENTITY(t.user) AS ownerId', 't.credentialId AS credentialId', 't.clientType AS clientType', 't.scopeFamily AS scopeFamily', 't.deviceKey AS deviceKey')
+            ->from(ClientToken::class, 't')
+            ->where('t.deviceKey = :key OR t.id = :key')
+            ->setParameter('key', $deviceKey)
+            ->orderBy('t.id', 'ASC')
+            ->getQuery()
+            ->getArrayResult();
+        $sessions = [];
+        foreach ($rows as $row) {
+            $owner = $row['ownerId'] ?? null;
+            $id    = $row['id'] ?? null;
+            if (!is_string($id) || !is_string($owner) && !is_int($owner) || (string) $owner !== $ownerId || ($row['deviceKey'] !== $deviceKey && $id !== $deviceKey)) {
+                continue;
+            }
+            $clientType   = $row['clientType'] ?? null;
+            $credentialId = $row['credentialId'] ?? null;
+            $sessions[]   = new ClientSessionRecord(
+                $id,
+                $ownerId,
+                is_scalar($credentialId) ? (string) $credentialId : null,
+                $clientType instanceof ClientType ? $clientType : ClientType::from(is_scalar($clientType) ? (string) $clientType : ''),
+                is_string($row['scopeFamily'] ?? null) ? $row['scopeFamily'] : 'time',
+                is_string($row['deviceKey']) ? $row['deviceKey'] : null,
+            );
+        }
+
+        return $sessions;
+    }
+
+    /**
+     * Since 2.9.0: deletes the tokens with these ids (DQL statements by chunk).
+     */
+    public function removeByIds(array $tokenIds): int
+    {
+        return OwnedRows::delete($this->entityManager, ClientToken::class, $tokenIds);
+    }
+
+    /**
+     * Since 2.9.0: how many tokens were issued from the credential (expired ones included).
+     */
+    public function countByCredentialId(string $credentialId): int
+    {
+        return (int) $this->entityManager->createQueryBuilder()
+            ->select('COUNT(t.id)')
+            ->from(ClientToken::class, 't')
+            ->where('t.credentialId = :credential')
+            ->setParameter('credential', $credentialId)
+            ->getQuery()
+            ->getSingleScalarResult();
     }
 }

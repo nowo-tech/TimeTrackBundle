@@ -231,7 +231,23 @@ final readonly class DeviceAuthorizationService
      */
     public function approvableFamilies(DeviceAuthorization $authorization, object $user): array
     {
-        return array_values(array_filter($authorization->getOfferedFamilies(), fn (DeviceScopeRequest $family): bool => $this->isRequestAvailable($family) && $this->canGrant($user, $family->family)));
+        return array_values(array_filter($authorization->getOfferedFamilies(), fn (DeviceScopeRequest $family): bool => $this->grantRefusal($user, $family) === null));
+    }
+
+    /**
+     * Since 2.9.0: why a family request may not be granted to the user now (null = it may): the rules of the approval
+     * ({@see self::approvableFamilies()}) — {@see DeviceAuthorizationRefusedException::FAMILY_UNAVAILABLE} when the family
+     * or one of its scopes is no longer registered, {@see DeviceAuthorizationRefusedException::FAMILY_NOT_GRANTED} when the
+     * host's capabilities provider refuses the family to the user (asked with
+     * {@see ClientCapabilitiesProviderInterface::ANY_CONTEXT}). The device token exchange asks the same.
+     */
+    public function grantRefusal(object $user, DeviceScopeRequest $family): ?string
+    {
+        return match (true) {
+            !$this->isRequestAvailable($family)      => DeviceAuthorizationRefusedException::FAMILY_UNAVAILABLE,
+            !$this->canGrant($user, $family->family) => DeviceAuthorizationRefusedException::FAMILY_NOT_GRANTED,
+            default                                  => null,
+        };
     }
 
     /**
@@ -297,12 +313,8 @@ final readonly class DeviceAuthorizationService
             } else {
                 foreach ($current->getOfferedFamilies() as $offered) {
                     // Since 2.2.0 (audit ZBV-L1) / 2.4.0 (spec 262): refused under the lock when no longer registered or grantable.
-                    $reason = match (true) {
-                        !in_array($offered->family, $ticked, true) => DeviceAuthorizationRefusedException::NOTHING_SELECTED,
-                        !$this->isRequestAvailable($offered)       => DeviceAuthorizationRefusedException::FAMILY_UNAVAILABLE,
-                        !$this->canGrant($user, $offered->family)  => DeviceAuthorizationRefusedException::FAMILY_NOT_GRANTED,
-                        default                                    => null,
-                    };
+                    // Since 2.9.0 the registry and grant rules are those of grantRefusal() (the device token exchange too).
+                    $reason = !in_array($offered->family, $ticked, true) ? DeviceAuthorizationRefusedException::NOTHING_SELECTED : $this->grantRefusal($user, $offered);
                     if ($reason !== null) {
                         $denied[$offered->family] = $reason;
 

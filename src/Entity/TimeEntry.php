@@ -662,13 +662,18 @@ class TimeEntry
      * Since 2.5.0: voids the entry (kept, listed and exported, excluded from every total). No checks here: use
      * {@see TimeEntryVoidService}.
      *
-     * @throws LogicException When the entry is imported (read-only), anonymised or already voided
+     * Since 2.9.0 (TT-VOID-IMPORTED) `$allowImported` (the `imports.voidable` option) lets an imported (read-only) entry be
+     * voided too; it stays read-only for every other change (edit, resume, correction).
+     *
+     * @param bool $allowImported Since 2.9.0: accept an imported entry (false = refused, as up to 2.8)
+     *
+     * @throws LogicException When the entry is imported (read-only, unless allowed), anonymised or already voided
      *
      * @internal used by the bundle's services only
      */
-    public function void(DateTimeImmutable $at, ?string $by, ?string $reason): void
+    public function void(DateTimeImmutable $at, ?string $by, ?string $reason, bool $allowImported = false): void
     {
-        if ($this->isReadOnly() || $this->isAnonymised() || $this->isVoided()) {
+        if (($this->isReadOnly() && !$allowImported) || $this->isAnonymised() || $this->isVoided()) {
             throw new LogicException('Only a live, counting entry that is not anonymised can be voided.');
         }
         // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.
@@ -680,7 +685,8 @@ class TimeEntry
     }
 
     /**
-     * Since 2.5.0: makes a voided entry count again.
+     * Since 2.5.0: makes a voided entry count again. Since 2.9.0 also a voided imported entry (only the
+     * `imports.voidable` paths of {@see TimeEntryVoidService} can void one).
      *
      * @throws LogicException When the entry is not voided
      *

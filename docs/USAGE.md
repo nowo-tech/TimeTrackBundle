@@ -32,6 +32,7 @@
 - [The change an edit check guards (2.6)](#the-change-an-edit-check-guards-26)
 - [Erasing revision texts from your own retention (2.6)](#erasing-revision-texts-from-your-own-retention-26)
 - [Corrected and voided entries (2.5)](#corrected-and-voided-entries-25)
+  - [Voiding imported time (2.9)](#voiding-imported-time-29)
 - [Leave on the clients (1.22, spec 204)](#leave-on-the-clients-122-spec-204)
 - [Timer for token principals and service accounts (1.25)](#timer-for-token-principals-and-service-accounts-125)
 - [Activity monitoring ports (1.26)](#activity-monitoring-ports-126)
@@ -1658,6 +1659,49 @@ $voids->unvoid($this->getUser(), $entry, EntryChangeChannel::Web);
 `totalSeconds()` and `totals()`. It no longer takes its span (overlap check, backdate clamp), and with activity
 monitoring its span's evidence is discarded (`MonitoringSpanDiscardedEvent` reason `entry_voided`) and no new evidence
 is accepted for it.
+
+### Voiding imported time (2.9)
+
+With `imports.voidable: true` (off by default) a manager voids imported time (ClickUp, Jira, …) instead of deleting it.
+The next import keeps the void (it updates the row's times and description, never `voidedAt` / `voidedBy` /
+`voidReason`); an entry removed upstream stays when voided (`remove*()` counts it as kept). Only an explicit unvoid
+restores it.
+
+```php
+// One entry: grant the `void_imported` check (denied by default, admins included), e.g. for project managers.
+$dispatcher->addListener(TimeTrackEvents::TIME_ENTRY_ACCESS_CHECK, function (TimeEntryAccessCheckEvent $event): void {
+    if ($event->getAction() === TeamAccessGuard::ACTION_VOID_IMPORTED && $this->managesTask($event->getUserId(), $event->getEntry()->getTaskId())) {
+        $event->grant(); // getChange(): TimeEntryChangeKind::Void or ::Unvoid
+    }
+});
+$voids->void($manager, $entry, EntryChangeChannel::Web, 'Duplicate of the Jira log');
+$voids->unvoid($manager, $entry, EntryChangeChannel::Web, 'Restored');
+
+// In bulk: authorise the scope first (this service checks no grant per entry), then batch by batch.
+$criteria = new ImportedTimeEntryCriteria('clickup:dir-1', taskId: 'task-42'); // or ownerId: / personRef:
+$cursor   = null;
+do {
+    $batch  = $bulkVoids->voidImported($manager, $criteria, 'Wrong board', 100, $cursor); // or unvoidImported()
+    $cursor = $batch->nextCursor; // signed, bound to the criteria, the direction and the actor
+} while (!$batch->isDone());
+```
+
+| Refusal | When |
+|---|---|
+| `TimeEntryVoidRefusedException` `read_only` | an imported entry while `imports.voidable` is off |
+| `TimeEntryVoidRefusedException` `forbidden` | no `void_imported` grant (one entry) |
+| `TimeEntryVoidRefusedException` `anonymised` | an anonymised entry, or an ownerless one without a person |
+| `TimeEntryVoidRefusedException` `period_locked` (409) | an ownerless imported entry in a locked or submitted period (an owned one: `PeriodLockedException` / `PeriodSubmittedException`) |
+| `LogicException` | bulk: `imports.voidable` off, a store without `ImportedTimeEntryVoidStoreInterface`, or no `kernel.secret` |
+| `InvalidArgumentException` | bulk: a blank or too long reason, a cursor of another call / actor / criteria or tampered |
+| `InvalidImportedTimeEntryException` | `ImportedTimeEntryCriteria`: a malformed source, task, owner id or person, or both an owner and a person |
+
+The bulk form skips (and counts in `skipped`) anonymised entries, entries of a locked or submitted period and entries
+already in the target state. Each changed entry gets a revision row; each batch that changed entries dispatches one
+`ImportedTimeEntriesVoidedEvent` (`nowo_time_track.time_entries.imported_voided` / `…imported_unvoided`) with the
+criteria, the counts and the seconds per task. `TimeEntryVoidedEvent` / `TimeEntryUnvoidedEvent` carry `externalSource`
+and, for an ownerless entry, `personRef` (`ownerId` is then `''`). Totals and exports already skip / mark voided rows; the
+client API's `GET entries` / `export` list them with `voided: true`.
 
 **History.** `Service\TimeEntryHistory::forViewer($viewer, $entryId)` returns the entry and its revisions in order for
 whoever may see the entry (`TeamAccessGuard::canViewEntry()`) or its timesheet (`TimesheetAccessGuard::canView()`: the

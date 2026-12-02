@@ -56,10 +56,11 @@ final readonly class ClientApiAuditor
      * @param object|null $user Acting user (its id is resolved; null when unknown)
      * @param string|null $clientIp Full client IP (only its /24 or /64 prefix leaves this method)
      * @param string|null $scopeFamily Since 2.2.0: scope family of the token or device request (null when unknown)
+     * @param string|null $deviceKey Since 2.9.0: device key of the device the action concerns (null = not recorded)
      */
-    public function record(ClientApiAuditAction $action, ?object $user, ?string $credentialId, ?ClientType $clientType, ?string $clientIp, ?string $reason = null, ?string $scopeFamily = null): void
+    public function record(ClientApiAuditAction $action, ?object $user, ?string $credentialId, ?ClientType $clientType, ?string $clientIp, ?string $reason = null, ?string $scopeFamily = null, ?string $deviceKey = null): void
     {
-        $this->recordForUserId($action, $user !== null ? $this->userId($user) : null, $credentialId, $clientType, $clientIp, $reason, $scopeFamily);
+        $this->recordForUserId($action, $user !== null ? $this->userId($user) : null, $credentialId, $clientType, $clientIp, $reason, $scopeFamily, $deviceKey);
     }
 
     /**
@@ -68,8 +69,9 @@ final readonly class ClientApiAuditor
      * @param string|null $userId Id of the user the action concerns (null when unknown)
      * @param string|null $clientIp Full client IP (only its /24 or /64 prefix leaves this method)
      * @param string|null $scopeFamily Since 2.2.0: scope family of the token or device request (null when unknown)
+     * @param string|null $deviceKey Since 2.9.0: device key of the device the action concerns (null = not recorded)
      */
-    public function recordForUserId(ClientApiAuditAction $action, ?string $userId, ?string $credentialId, ?ClientType $clientType, ?string $clientIp, ?string $reason = null, ?string $scopeFamily = null): void
+    public function recordForUserId(ClientApiAuditAction $action, ?string $userId, ?string $credentialId, ?ClientType $clientType, ?string $clientIp, ?string $reason = null, ?string $scopeFamily = null, ?string $deviceKey = null): void
     {
         $event = new ClientApiEvent(
             $action,
@@ -80,6 +82,7 @@ final readonly class ClientApiAuditor
             $reason,
             $this->clock->now(),
             $scopeFamily,
+            $deviceKey,
         );
 
         $this->eventDispatcher?->dispatch($event, TimeTrackEvents::CLIENT_API);

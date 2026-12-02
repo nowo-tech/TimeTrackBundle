@@ -113,6 +113,9 @@ final readonly class ImportedTimeEntryWriter
 
     /**
      * Creates the object.
+     *
+     * @param bool $keepVoided Since 2.9.0 (TT-VOID-IMPORTED): `imports.voidable` — the `remove*()` methods keep voided
+     *                         entries (a provider entry removed upstream stays voided; nothing voided is ever deleted)
      */
     public function __construct(
         TimeEntryRepositoryInterface $repository,
@@ -123,6 +126,7 @@ final readonly class ImportedTimeEntryWriter
         private ?PeriodLockGuard $periodLockGuard = null,
         private ?TimesheetScopeProviderInterface $scopeProvider = null,
         ?UserReferenceResolverInterface $userReferences = null,
+        private bool $keepVoided = false,
     ) {
         if (!$repository instanceof ImportedTimeEntryStoreInterface) {
             throw new LogicException('Imported time entries require a repository implementing ImportedTimeEntryStoreInterface.');
@@ -682,15 +686,18 @@ final readonly class ImportedTimeEntryWriter
 
     private function removeScope(ImportedTimeEntryScope $scope, ?string $actorId): int
     {
-        $guard = $this->periodLockGuard;
-        if ($guard?->isEnabled() === true) {
+        $guard  = $this->periodLockGuard?->isEnabled() === true ? $this->periodLockGuard : null;
+        $voided = $this->keepVoided;
+        if ($guard instanceof PeriodLockGuard || $voided) {
             if (!$this->repository instanceof FilteredImportedTimeEntryStoreInterface) {
-                throw new LogicException('With timesheets on, removing imported entries requires a repository implementing FilteredImportedTimeEntryStoreInterface.');
+                throw new LogicException('With timesheets or imports.voidable on, removing imported entries requires a repository implementing FilteredImportedTimeEntryStoreInterface.');
             }
+            // Since 2.9.0 (TT-VOID-IMPORTED): with imports.voidable on, a voided entry is kept (counted as kept).
             // @igor-ignore - I/O delegate (repository / writer call); no worker state.
             $removal = $this->repository->removeImportedWhere(
                 $scope,
-                static fn (array $row): bool => $guard->isRowBlocked($row['userId'], $row['personRef'], $row['scopeKey'], $row['startedAt']),
+                static fn (array $row): bool => ($voided && ($row['voided'] ?? false) === true)
+                    || ($guard instanceof PeriodLockGuard && $guard->isRowBlocked($row['userId'], $row['personRef'], $row['scopeKey'], $row['startedAt'])),
             );
         } else {
             // @igor-ignore - I/O delegate (repository / writer call); no worker state.

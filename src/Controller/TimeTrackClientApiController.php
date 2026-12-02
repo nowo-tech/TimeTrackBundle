@@ -29,6 +29,7 @@ use Nowo\TimeTrackBundle\Client\ClientWorkingHoursNormalizer;
 use Nowo\TimeTrackBundle\Client\ClientWorkingTimeContext;
 use Nowo\TimeTrackBundle\Client\ConfigClientApiSettingsProvider;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamily;
+use Nowo\TimeTrackBundle\Client\DeviceSessionCascade;
 use Nowo\TimeTrackBundle\Client\IdleCheckSettingsResolver;
 use Nowo\TimeTrackBundle\DependencyInjection\Configuration;
 use Nowo\TimeTrackBundle\Dto\ClampedTime;
@@ -219,6 +220,7 @@ final readonly class TimeTrackClientApiController
         private ?ClientAllocationPresenter $allocations = null,
         private ?ClientContextResolver $contexts = null,
         private ?ClientCapabilitiesResolver $capabilities = null,
+        private ?DeviceSessionCascade $deviceCascade = null,
     ) {
         $this->clock             = $clock ?? new NativeClock();
         $this->logger            = $logger ?? new NullLogger();
@@ -290,6 +292,12 @@ final readonly class TimeTrackClientApiController
         }
 
         $plain = ClientApiGuard::bearerToken($request);
+        // Since 2.9.0 (device token exchange on): the device's other sessions (its family tokens) end first, so a failure
+        // leaves the time session in place and the sign-out may be retried.
+        $current = $plain !== null && $this->deviceCascade instanceof DeviceSessionCascade ? $this->authService->findToken($plain) : null;
+        if ($current instanceof ClientToken && $current->isTimeFamily()) {
+            $this->deviceCascade?->endDevice((string) UserIdResolver::idOf($current->getUser()), $current->getDeviceKey() ?? $current->getId(), $current->getId(), $request->getClientIp(), DeviceSessionCascade::REASON_LOGOUT);
+        }
         // Since 2.2.0: the time API revokes time tokens only (a token of another family is revoked through its own API).
         $revoked = $plain !== null ? $this->authService->logout($plain, DeviceScopeFamily::TIME) : null;
         if ($revoked instanceof ClientToken) {

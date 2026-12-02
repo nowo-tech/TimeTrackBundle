@@ -18,6 +18,8 @@ final readonly class ClientSessionRecord
      * @param string|null $credentialId Host credential the session was issued from
      * @param ClientType $clientType Client that holds the session
      * @param string $scopeFamily Since 2.2.0: scope family of the session (`time` for every older row)
+     * @param string|null $deviceKey Since 2.9.0: device key of the session (null = not read, or issued without one: the
+     *                               session id then stands for its device)
      */
     public function __construct(
         public string $id,
@@ -25,6 +27,7 @@ final readonly class ClientSessionRecord
         public ?string $credentialId,
         public ClientType $clientType,
         public string $scopeFamily = 'time',
+        public ?string $deviceKey = null,
     ) {
     }
 }

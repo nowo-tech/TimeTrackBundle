@@ -116,6 +116,8 @@ final class TimeTrackRouteLoader extends Loader
     private const DEVICE_ROUTES = [
         'device_code'  => TimeTrackClientDeviceController::class . '::code',
         'device_token' => TimeTrackClientDeviceController::class . '::token',
+        // Since 2.9.0: answers 404 unless client_api.device_flow.exchange.enabled.
+        'device_exchange' => TimeTrackClientDeviceController::class . '::exchange',
     ];
 
     /** Since 1.29: the route type of the client API only (unversioned + v1 routes, no manage UI). */
@@ -206,6 +208,8 @@ final class TimeTrackRouteLoader extends Loader
         // Tokens a client cannot revoke are not acceptable.
         'login'        => ['logout'],
         'device_token' => ['logout'],
+        // Since 2.9.0: the minted family tokens end with the device's sign-out.
+        'device_exchange' => ['logout'],
         // A worker keeps the right to delete their own screenshot; uploads are gated by the acknowledgement.
         'monitoring_upload'            => ['monitoring_screenshot_delete', 'monitoring_acknowledge'],
         'monitoring_screenshot_intent' => ['monitoring_screenshot_delete', 'monitoring_acknowledge'],

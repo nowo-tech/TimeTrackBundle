@@ -14,7 +14,8 @@ use const DATE_ATOM;
  * revoked, device approved / denied and refused requests (rate limited per credential). Carries no token, no
  * credential secret, no note and no full IP: only the /24 (IPv4) or /64 (IPv6) prefix. Since 2.2.0 it also names the
  * scope family (`time`, or a host family such as `chat`) of the token or request when one is known, so a host audit
- * store can tell the families of one device apart.
+ * store can tell the families of one device apart. Since 2.9.0 the device key (a random UUID that groups the tokens of
+ * one device, never a secret) when the action concerns one device (the device token exchange and its cascade).
  */
 final readonly class ClientApiEvent
 {
@@ -27,6 +28,7 @@ final readonly class ClientApiEvent
      * @param string|null $reason Denial reason (`invalid_token`, `credential_inactive`, `insufficient_scope`, `task_forbidden`, `rate_limited`); since 1.26 the monitoring refusal code or `v<version>` of an acknowledgement
      * @param DateTimeImmutable $occurredAt When it happened
      * @param string|null $scopeFamily Since 2.2.0: scope family of the token or device request (null when unknown, e.g. an unknown token on the time API)
+     * @param string|null $deviceKey Since 2.9.0: device key of the device the action concerns (null when not recorded)
      */
     public function __construct(
         public ClientApiAuditAction $action,
@@ -37,17 +39,19 @@ final readonly class ClientApiEvent
         public ?string $reason,
         public DateTimeImmutable $occurredAt,
         public ?string $scopeFamily = null,
+        public ?string $deviceKey = null,
     ) {
     }
 
     /**
-     * Event payload as an array (for host audit stores).
+     * Event payload as an array (for host audit stores). Since 2.9.0 `deviceKey` is present only when the event carries one
+     * (the shape of every other event is unchanged).
      *
-     * @return array{action: string, userId: string|null, credentialId: string|null, clientType: string|null, ipPrefix: string|null, reason: string|null, occurredAt: string, scopeFamily: string|null}
+     * @return array{action: string, userId: string|null, credentialId: string|null, clientType: string|null, ipPrefix: string|null, reason: string|null, occurredAt: string, scopeFamily: string|null, deviceKey?: string}
      */
     public function toArray(): array
     {
-        return [
+        $payload = [
             'action'       => $this->action->value,
             'userId'       => $this->userId,
             'credentialId' => $this->credentialId,
@@ -57,5 +61,7 @@ final readonly class ClientApiEvent
             'occurredAt'   => $this->occurredAt->format(DATE_ATOM),
             'scopeFamily'  => $this->scopeFamily,
         ];
+
+        return $this->deviceKey !== null ? $payload + ['deviceKey' => $this->deviceKey] : $payload;
     }
 }
