@@ -13,6 +13,7 @@ use Symfony\Component\Config\Definition\BaseNode;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\Processor;
 
+use function count;
 use function sprintf;
 
 final class ConfigurationTest extends TestCase
@@ -34,6 +35,41 @@ final class ConfigurationTest extends TestCase
         self::assertNull($config['security']['manager_can_edit_entries']);
         self::assertArrayNotHasKey('heartbeat', $config['clients']['routes']);
         self::assertNull($config['clients']['login_rate_limit']['max_attempts_per_ip']);
+    }
+
+    #[DataProvider('nullableIntegerNodes')]
+    public function testExplicitNullOnNullableIntegerNodeMeansOffAndKeepsValidValues(string $section, string $path, int $valid): void
+    {
+        $get = static function (array $config) use ($section, $path): mixed {
+            $node = $config[$section];
+            foreach (explode('.', $path) as $key) {
+                $node = $node[$key];
+            }
+
+            return $node;
+        };
+        $build = static function (mixed $value) use ($section, $path): array {
+            $keys = explode('.', $path);
+            $leaf = $value;
+            for ($i = count($keys) - 1; $i >= 0; --$i) {
+                $leaf = [$keys[$i] => $leaf];
+            }
+
+            return (new Processor())->processConfiguration(new Configuration(), [['user_class' => User::class, $section => $leaf]]);
+        };
+
+        self::assertNull($get($build(null)));
+        self::assertSame($valid, $get($build($valid)));
+    }
+
+    /**
+     * @return iterable<string, array{string, string, int}>
+     */
+    public static function nullableIntegerNodes(): iterable
+    {
+        yield 'timesheets.auto_lock_after_days' => ['timesheets', 'auto_lock_after_days', 10];
+        yield 'clients.login_rate_limit.max_attempts_per_ip' => ['clients', 'login_rate_limit.max_attempts_per_ip', 25];
+        yield 'clients.login_rate_limit.max_attempts_per_username' => ['clients', 'login_rate_limit.max_attempts_per_username', 25];
     }
 
     /**

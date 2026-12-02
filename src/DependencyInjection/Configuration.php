@@ -411,11 +411,13 @@ final class Configuration implements ConfigurationInterface
                         ->integerNode('max_attempts_per_ip')
                             ->info('Failed logins per client IP (any username) within interval_seconds. null = 5 × max_attempts.')
                             ->defaultNull()
+                            ->beforeNormalization()->ifNull()->thenUnset()->end() // explicit null (~) = unset = default null
                             ->min(1)
                         ->end()
                         ->integerNode('max_attempts_per_username')
                             ->info('Failed logins per username (any client IP) within interval_seconds. null = 5 × max_attempts.')
                             ->defaultNull()
+                            ->beforeNormalization()->ifNull()->thenUnset()->end() // explicit null (~) = unset = default null
                             ->min(1)
                         ->end()
                     ->end()
@@ -1483,6 +1485,7 @@ final class Configuration implements ConfigurationInterface
                 ->integerNode('auto_lock_after_days')
                     ->info('Lock every period N days after its end (nowo:time-track:timesheets:auto-lock); null = off.')
                     ->defaultNull()
+                    ->beforeNormalization()->ifNull()->thenUnset()->end() // explicit null (~) = unset = default null
                     ->min(1)
                     ->max(366)
                 ->end()
