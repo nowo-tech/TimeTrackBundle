@@ -2,6 +2,9 @@
 
 ## Table of contents
 
+- [To 2.10.0](#to-2100)
+  - [Schema (2.10.0)](#schema-2100)
+  - [What changes (2.10.0)](#what-changes-2100)
 - [To 2.9.0](#to-290)
 - [To 2.8.0](#to-280)
 - [To 2.7.1](#to-271)
@@ -141,6 +144,91 @@
 - [To 1.3.0](#to-130)
   - [Twig Extra Bundle (REQ-TWIG-004)](#twig-extra-bundle-req-twig-004)
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
+
+## To 2.10.0
+
+From **2.9.x** (a minor: one additive index, no code change needed).
+
+### Schema (2.10.0)
+
+The device cascade (sign-out or revocation of a device's time session with the exchange on) now reads the device's
+sessions with a device-scoped locking read (audit ZHP-L1). It relies on one new index of the client tokens on
+`(device_key, user_id)`. **Create it before you deploy 2.10.0.** Without it the bundle stays correct (the same tokens
+end), but MySQL / MariaDB lock every token of the owner while a device ends, so two devices of one person ended at the
+same moment can deadlock (`TransientStorageFailure`, `409` + `CONFLICT_001`, nothing deleted, retry). PostgreSQL locks
+only the returned rows either way. No column is added and no row is rewritten.
+
+Apply the reference scripts of `docs/sql/2.10.0` (default table prefix: with `table_prefix` replace
+`time_track_client_tokens` by your prefixed table name; the index name may stay). The demo migration
+`demo/symfony8/migrations/Version20261202000000.php` carries the MySQL statements.
+
+MySQL 8.4 (`mysql-up.sql`, online: no lock on reads or writes while it builds):
+
+```sql
+-- TimeTrackBundle 2.10.0, MySQL 8.4, default table prefix. Device-scoped locking read of the device cascade (audit ZHP-L1): one secondary index on the device key and the owner of every client token, so that revoking one device locks only that device's rows. Additive: no column, no row rewritten; run it before deploying 2.10.0 (without it the bundle stays correct, only more contended). Built online (INPLACE, no lock on reads or writes).
+CREATE INDEX time_track_client_tokens_device_idx ON time_track_client_tokens (device_key, user_id) ALGORITHM=INPLACE LOCK=NONE;
+```
+
+MariaDB 10.6+ / 11.4 (`mariadb-up.sql`):
+
+```sql
+-- TimeTrackBundle 2.10.0, MariaDB 10.6+ / 11.4, default table prefix. Device-scoped locking read of the device cascade (audit ZHP-L1): one secondary index on the device key and the owner of every client token, so that revoking one device locks only that device's rows. Additive: no column, no row rewritten; run it before deploying 2.10.0 (without it the bundle stays correct, only more contended). Built online (INPLACE, no lock on reads or writes).
+CREATE INDEX time_track_client_tokens_device_idx ON time_track_client_tokens (device_key, user_id) ALGORITHM=INPLACE LOCK=NONE;
+```
+
+PostgreSQL 16 (`postgresql-up.sql`, built `CONCURRENTLY` outside a transaction; a Doctrine Migrations host that wants
+one transaction drops `CONCURRENTLY` and accepts the write lock of the build):
+
+```sql
+-- TimeTrackBundle 2.10.0, PostgreSQL 16 (default table prefix). Device-scoped locking read of the device cascade (audit ZHP-L1): one secondary index on the device key and the owner of every client token, so that revoking one device locks only that device's rows. Additive: no column, no row rewritten; run it before deploying 2.10.0 (without it the bundle stays correct, only more contended). The index is built CONCURRENTLY, outside a transaction (a Doctrine Migrations host that wants one transaction drops CONCURRENTLY and accepts the write lock of the build). Run with psql.
+\set ON_ERROR_STOP on
+CREATE INDEX CONCURRENTLY time_track_client_tokens_device_idx ON time_track_client_tokens (device_key, user_id);
+```
+
+SQLite 3.35+ (`sqlite-up.sql`):
+
+```sql
+-- TimeTrackBundle 2.10.0, SQLite 3.35+ (default table prefix). Device-scoped locking read of the device cascade (audit ZHP-L1): one secondary index on the device key and the owner of every client token, so that revoking one device locks only that device's rows. Additive: no column, no row rewritten; run it before deploying 2.10.0 (without it the bundle stays correct, only more contended). Run with the sqlite3 CLI.
+.bail on
+CREATE INDEX time_track_client_tokens_device_idx ON time_track_client_tokens (device_key, user_id);
+```
+
+Rollback to 2.9 (`*-down.sql`) drops the index only (no data):
+
+```sql
+-- TimeTrackBundle 2.10.0 rollback to 2.9, MySQL 8.4. Drops the device index only (no data): the device cascade stays correct and locks more rows than the device's.
+DROP INDEX time_track_client_tokens_device_idx ON time_track_client_tokens;
+```
+
+```sql
+-- TimeTrackBundle 2.10.0 rollback to 2.9, MariaDB 10.6+ / 11.4. Drops the device index only (no data): the device cascade stays correct and locks more rows than the device's.
+DROP INDEX time_track_client_tokens_device_idx ON time_track_client_tokens;
+```
+
+```sql
+-- TimeTrackBundle 2.10.0 rollback to 2.9, PostgreSQL 16. Drops the device index only (no data): the device cascade stays correct and locks more rows than the device's. Run with psql.
+\set ON_ERROR_STOP on
+DROP INDEX CONCURRENTLY IF EXISTS time_track_client_tokens_device_idx;
+```
+
+```sql
+-- TimeTrackBundle 2.10.0 rollback to 2.9, SQLite 3.35+. Drops the device index only (no data): the device cascade stays correct and locks more rows than the device's. Run with the sqlite3 CLI.
+.bail on
+DROP INDEX time_track_client_tokens_device_idx;
+```
+
+`doctrine:schema:update --dump-sql` (or `doctrine:migrations:diff`) shows the same `CREATE INDEX` on a host that builds
+its schema from the mapping.
+
+### What changes (2.10.0)
+
+- **Revocations inside your transaction.** `revokeById()` / `revokeSession()` / `revokeByCredential()` of a time session
+  may now be called inside a transaction of yours that has already read: the cascade's locking read still sees the
+  family tokens an exchange committed since (2.9.0 documented this as a residual: call the revoker outside your
+  transaction). The locks are held until your transaction ends: keep it short.
+- **Custom token stores.** Implement `Repository\LockingDeviceClientTokenRepositoryInterface::lockDeviceSessions()`
+  (the sessions of one device, `SELECT … FOR UPDATE`, that device's rows only, never a token hash) to get the same
+  guarantee; a store with only `DeviceClientTokenRepositoryInterface` keeps the 2.9.0 plain read.
 
 ## To 2.9.0
 

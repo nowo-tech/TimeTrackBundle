@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+  - [Added (2.10.0, unreleased)](#added-2100-unreleased)
+  - [Security (2.10.0, unreleased)](#security-2100-unreleased)
+  - [Tests (2.10.0, unreleased)](#tests-2100-unreleased)
+  - [Documentation (2.10.0, unreleased)](#documentation-2100-unreleased)
 - [[2.9.0] - 2026-12-02](#290---2026-12-02)
   - [Added (2.9.0, unreleased)](#added-290-unreleased)
   - [Changed (2.9.0, unreleased)](#changed-290-unreleased)
@@ -310,6 +314,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Documentation](#documentation-12)
 
 ## [Unreleased]
+
+### Added (2.10.0, unreleased)
+
+- **Device index of the client tokens** (audit ZHP-L1): `time_track_client_tokens_device_idx` on `time_track_client_tokens
+  (device_key, user_id)` in the attribute and XML mappings. Additive, no column and no row rewritten; reference scripts
+  in `docs/sql/2.10.0` (MySQL 8.4, MariaDB 10.6+ / 11.4 online `INPLACE`, PostgreSQL 16 `CONCURRENTLY`, SQLite), the demo
+  migration `Version20261202000000` and UPGRADING "To 2.10.0". Run it before deploying: without it the bundle stays
+  correct, only more contended.
+- `Repository\LockingDeviceClientTokenRepositoryInterface::lockDeviceSessions()` (optional store capability; the
+  Doctrine store implements it): the sessions of one device read with `SELECT … FOR UPDATE`, that device's rows only.
+
+### Security (2.10.0, unreleased)
+
+- **Audit ZHP-L1 (residual of 2.9.0, closed):** on MySQL / MariaDB REPEATABLE READ, `revokeById()`, `revokeSession()` or
+  `revokeByCredential()` called inside a host transaction that had already read could miss the family tokens an exchange
+  in flight committed, because the device cascade read the device's sessions plainly, from the host's older snapshot.
+  The cascade now locks the time token's row first and then reads the device's sessions with a device-scoped locking
+  read (`device_key = ? AND user_id = ?` through the new index, in id order, plus the token whose id is the device key
+  by primary key; scalar columns only, never the hash; owner and device key compared again byte for byte), which sees
+  the latest committed rows whatever the snapshot. Only that device's rows are locked: the 2.9.0 pre-tag attempt, a
+  locking read narrowed by owner only, locked every token of the owner and deadlocked two cascades of two devices of
+  one owner. The exchange's rotation read stays a plain read under the time token's lock (see CONCURRENCY.md).
+
+### Tests (2.10.0, unreleased)
+
+- `LoadReadinessDatabaseTest` (MySQL 8.4, MariaDB 11.4, PostgreSQL 16, DBAL 3 and 4): a revocation inside a host
+  transaction with an older snapshot ends the chat token another process's exchange committed since (fails on MySQL and
+  MariaDB without the locking read); two processes ending disjoint devices of one owner never deadlock; the device's
+  locking read leaves the owner's other devices free (plans printed, the index asserted on MySQL / MariaDB; without the
+  index the result is the same and the other device is locked on MySQL / MariaDB).
+- `DeviceIndexSchemaTest`: the 2.10.0 scripts match the mapping on every platform and are carried by UPGRADING and the
+  demo migration; `ScopeFamilySchemaTest` rolls the index back before the 2.2.0 scripts. `DeviceExchangeClientApiTest`:
+  the locking read returns exactly the plain read's sessions; a custom store without it still ends the device.
+
+### Documentation (2.10.0, unreleased)
+
+- CONCURRENCY.md, SECURITY.md and USAGE.md: the ZHP-L1 residual removed; the device index, the lock order and the
+  exchange's plain rotation read documented; residual risks for a missing index and for two time sessions of one
+  device revoked at once. Spec Kit `specs/014-device-scoped-lock/`.
 
 ## [2.9.0] - 2026-12-02
 

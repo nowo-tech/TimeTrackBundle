@@ -10,6 +10,8 @@
             <index name="time_track_client_tokens_hash_idx" columns="token_hash"/>
             <index name="time_track_client_tokens_expires_idx" columns="expires_at"/>
             <index name="time_track_client_tokens_credential_idx" columns="credential_id"/>
+            <!-- Since 2.10.0 (audit ZHP-L1): the device cascade's locking read locks only that device's rows. -->
+            <index name="time_track_client_tokens_device_idx" columns="device_key,user_id"/>
         </indexes>
         <id name="id" type="string" column="id" length="36"/>
         <field name="createdAt" type="datetime_immutable" column="created_at"/>

@@ -1,0 +1,3 @@
+-- TimeTrackBundle 2.10.0, PostgreSQL 16 (default table prefix). Device-scoped locking read of the device cascade (audit ZHP-L1): one secondary index on the device key and the owner of every client token, so that revoking one device locks only that device's rows. Additive: no column, no row rewritten; run it before deploying 2.10.0 (without it the bundle stays correct, only more contended). The index is built CONCURRENTLY, outside a transaction (a Doctrine Migrations host that wants one transaction drops CONCURRENTLY and accepts the write lock of the build). Run with psql.
+\set ON_ERROR_STOP on
+CREATE INDEX CONCURRENTLY time_track_client_tokens_device_idx ON time_track_client_tokens (device_key, user_id);

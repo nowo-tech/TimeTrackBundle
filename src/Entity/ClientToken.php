@@ -35,6 +35,8 @@ use function preg_match;
 #[ORM\Index(name: 'time_track_client_tokens_hash_idx', columns: ['token_hash'])]
 #[ORM\Index(name: 'time_track_client_tokens_expires_idx', columns: ['expires_at'])]
 #[ORM\Index(name: 'time_track_client_tokens_credential_idx', columns: ['credential_id'])]
+// Since 2.10.0 (audit ZHP-L1): the device cascade's locking read (`device_key = ? AND user_id = ?`) locks only that device's rows.
+#[ORM\Index(name: 'time_track_client_tokens_device_idx', columns: ['device_key', 'user_id'])]
 class ClientToken
 {
     #[ORM\Id]

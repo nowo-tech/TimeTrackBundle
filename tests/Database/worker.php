@@ -18,7 +18,10 @@ declare(strict_types=1);
  * refusals counted by their error), `void-imported` (2.9.0: the bulk void of every imported entry of `clickup:race`, batch
  * by batch; `ok` = entries this process voided, `refused.skipped` = entries it found voided already, `refused.transient`
  * = batches retried after a transient failure; the host grants the bulk access check, audit ZHK-L3), `exchange-slow`
- * (audit ZHK-L1: `exchange` with a host minter that holds each mint 3 s inside the exchange's unit).
+ * (audit ZHK-L1: `exchange` with a host minter that holds each mint 3 s inside the exchange's unit), `end-devices-even` /
+ * `end-devices-odd` (2.10.0, audit ZHP-L1: revoke the time session of every other device of the owner by id — the time
+ * tokens in id order, those at even or odd positions — so two processes end disjoint devices of one owner at once; each
+ * revocation runs the device cascade; `ok` = devices ended, `refused.not_found` = time sessions gone already).
  */
 
 use Doctrine\ORM\EntityManagerInterface;
@@ -124,7 +127,16 @@ if ($action === 'exchange-slow') {
 fgets(\STDIN); // The start signal.
 // 1.34.0 `revoke`: every process revokes the same sessions (ids read once, before the loop), in the same order.
 $sessions = $action === 'revoke' || $action === 'revoke-session' ? array_map(strval(...), $em->getConnection()->fetchFirstColumn('SELECT id FROM time_track_client_tokens ORDER BY id')) : [];
-$entryId  = $action === 'correct' ? (string) $em->getConnection()->fetchOne('SELECT id FROM time_track_entries') : '';
+// 2.10.0 `end-devices-*`: the owner's time sessions (ids read once), every other one by position.
+$devicesToEnd = [];
+if ($action === 'end-devices-even' || $action === 'end-devices-odd') {
+    foreach ($em->getConnection()->fetchFirstColumn("SELECT id FROM time_track_client_tokens WHERE scope_family = 'time' ORDER BY id") as $position => $id) {
+        if ($position % 2 === ($action === 'end-devices-odd' ? 1 : 0)) {
+            $devicesToEnd[] = (string) $id;
+        }
+    }
+}
+$entryId = $action === 'correct' ? (string) $em->getConnection()->fetchOne('SELECT id FROM time_track_entries') : '';
 for ($i = 0; $i < (int) $count; ++$i) {
     try {
         if ($action === 'correct') {
@@ -150,6 +162,17 @@ for ($i = 0; $i < (int) $count; ++$i) {
                 ++$report['ok'];
             } catch (DeviceExchangeRefusedException $refused) {
                 $report['refused'][$refused->error] = ($report['refused'][$refused->error] ?? 0) + 1;
+            }
+
+            continue;
+        }
+        if ($action === 'end-devices-even' || $action === 'end-devices-odd') {
+            foreach ($devicesToEnd as $timeId) {
+                if ($revoker->revokeById($timeId, $owner)->isRevoked()) {
+                    ++$report['ok'];
+                } else {
+                    $report['refused']['not_found'] = ($report['refused']['not_found'] ?? 0) + 1;
+                }
             }
 
             continue;

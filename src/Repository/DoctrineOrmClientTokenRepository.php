@@ -12,6 +12,7 @@ use Doctrine\ORM\Query;
 use Doctrine\Persistence\ManagerRegistry;
 use Nowo\TimeTrackBundle\Doctrine\DoctrineUserReferenceResolver;
 use Nowo\TimeTrackBundle\Doctrine\OwnedRows;
+use Nowo\TimeTrackBundle\Doctrine\OwnerIdColumn;
 use Nowo\TimeTrackBundle\Doctrine\RecoveringFlusher;
 use Nowo\TimeTrackBundle\Doctrine\TimeTrackSavepoint;
 use Nowo\TimeTrackBundle\Dto\ClientSessionRecord;
@@ -22,16 +23,23 @@ use Nowo\TransactionContract\TransientStorageFailure;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\Clock\NativeClock;
 
+use function array_values;
 use function is_array;
 use function is_int;
 use function is_scalar;
 use function is_string;
+use function ksort;
+
+use const SORT_STRING;
 
 /**
  * Doctrine ORM store of the hashed client tokens.
  */
-final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepositoryInterface, CredentialClientTokenRepositoryInterface, ClientSessionRepositoryInterface, UserClientTokenRepositoryInterface, SlidingClientTokenRepositoryInterface, DeviceClientTokenRepositoryInterface
+final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepositoryInterface, CredentialClientTokenRepositoryInterface, ClientSessionRepositoryInterface, UserClientTokenRepositoryInterface, SlidingClientTokenRepositoryInterface, LockingDeviceClientTokenRepositoryInterface
 {
+    /** Since 2.10.0: the scalar columns of a session read (never the token hash). */
+    private const SESSION_COLUMNS = ['t.id AS id', 'IDENTITY(t.user) AS ownerId', 't.credentialId AS credentialId', 't.clientType AS clientType', 't.scopeFamily AS scopeFamily', 't.deviceKey AS deviceKey'];
+
     /**
      * Receives the entity manager, the registry (worker-mode recovery) and the clock.
      */
@@ -243,24 +251,56 @@ final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepo
         }
         /** @var list<array<string, mixed>> $rows */
         $rows = $this->entityManager->createQueryBuilder()
-            ->select('t.id AS id', 'IDENTITY(t.user) AS ownerId', 't.credentialId AS credentialId', 't.clientType AS clientType', 't.scopeFamily AS scopeFamily', 't.deviceKey AS deviceKey')
+            ->select(...self::SESSION_COLUMNS)
             ->from(ClientToken::class, 't')
             ->where('t.deviceKey = :key OR t.id = :key')
             ->setParameter('key', $deviceKey)
             ->orderBy('t.id', 'ASC')
             ->getQuery()
             ->getArrayResult();
-        $sessions = [];
-        foreach ($rows as $row) {
-            $owner = $row['ownerId'] ?? null;
-            $id    = $row['id'] ?? null;
-            if (!is_string($id) || !is_string($owner) && !is_int($owner) || (string) $owner !== $ownerId || ($row['deviceKey'] !== $deviceKey && $id !== $deviceKey)) {
-                continue;
-            }
-            $sessions[] = $this->sessionRecord($id, $ownerId, $row);
-        }
 
-        return $sessions;
+        return $this->deviceSessions($rows, $ownerId, $deviceKey);
+    }
+
+    /**
+     * Since 2.10.0 (audit ZHP-L1): {@see self::findDeviceSessions()} as locking reads (`SELECT … FOR UPDATE`) that lock
+     * the device's rows only. Two equality lookups, each on an index, so the plan never widens to every token of the
+     * owner (2.9.0 pre-tag: a lock on every row of the owner deadlocked two cascades of two devices of one owner):
+     *
+     * 1. `device_key = :key AND user_id = :owner`, in id order, through `time_track_client_tokens_device_idx`
+     *    (`device_key`, `user_id`);
+     * 2. `id = :key AND user_id = :owner` by primary key (the token issued without a device key whose id is the key).
+     *
+     * Scalars only, never the hash; owner and device key compared again byte for byte in PHP. Without the index (a host
+     * that has not run the 2.10.0 schema change) the result is the same, but statement 1 may lock more rows than the
+     * device's (more lock waits and deadlocks, each a retry-safe {@see TransientStorageFailure}).
+     */
+    public function lockDeviceSessions(string $ownerId, string $deviceKey): array
+    {
+        if ($ownerId === '' || $deviceKey === '' || !DoctrineUserReferenceResolver::isExactId($ownerId) || !OwnerIdColumn::accepts($this->entityManager, ClientToken::class, $ownerId)) {
+            return [];
+        }
+        $rows = [];
+        foreach (['t.deviceKey = :key', 't.id = :key'] as $match) {
+            /** @var list<array<string, mixed>> $locked */
+            $locked = $this->entityManager->createQueryBuilder()
+                ->select(...self::SESSION_COLUMNS)
+                ->from(ClientToken::class, 't')
+                ->where($match)
+                ->andWhere('IDENTITY(t.user) = :owner')
+                ->setParameter('key', $deviceKey)
+                ->setParameter('owner', $ownerId)
+                ->orderBy('t.id', 'ASC')
+                ->getQuery()
+                ->setLockMode(LockMode::PESSIMISTIC_WRITE)
+                ->getArrayResult();
+            foreach ($locked as $row) {
+                $rows[is_scalar($row['id'] ?? null) ? (string) $row['id'] : ''] = $row;
+            }
+        }
+        ksort($rows, SORT_STRING);
+
+        return $this->deviceSessions(array_values($rows), $ownerId, $deviceKey);
     }
 
     /**
@@ -340,6 +380,28 @@ final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepo
             ->setParameter('credential', $credentialId)
             ->getQuery()
             ->getSingleScalarResult();
+    }
+
+    /**
+     * The rows of exactly this owner and device (byte for byte: a case-insensitive collation may return look-alikes).
+     *
+     * @param list<array<string, mixed>> $rows Scalar rows of {@see self::SESSION_COLUMNS}
+     *
+     * @return list<ClientSessionRecord>
+     */
+    private function deviceSessions(array $rows, string $ownerId, string $deviceKey): array
+    {
+        $sessions = [];
+        foreach ($rows as $row) {
+            $owner = $row['ownerId'] ?? null;
+            $id    = $row['id'] ?? null;
+            if (!is_string($id) || !is_string($owner) && !is_int($owner) || (string) $owner !== $ownerId || ($row['deviceKey'] !== $deviceKey && $id !== $deviceKey)) {
+                continue;
+            }
+            $sessions[] = $this->sessionRecord($id, $ownerId, $row);
+        }
+
+        return $sessions;
     }
 
     /**
