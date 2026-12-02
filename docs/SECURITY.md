@@ -145,6 +145,11 @@ token** without an approval page, so it is held to the device-flow rules of 2.7.
   same lock, so the cascade waits for it and ends the tokens it committed, and an exchange that comes after finds the
   time token gone (`401`). A failure deletes nothing (retry). A family token's own expiry, the account check,
   credential state and "sign out everywhere" apply to each token as before.
+  **Residual (audit ZHP-L1):** on MySQL / MariaDB REPEATABLE READ, calling `revokeById()` / `revokeSession()` /
+  `revokeByCredential()` inside a host transaction that has already read may miss the family tokens an exchange in
+  flight committed (the cascade reads the device's sessions from the host's older snapshot); those tokens stay valid
+  until they expire or are revoked. Call the revoker outside your own transaction. `POST logout` is unaffected (no
+  outer transaction).
 - **Audit and logs.** `token_issued` (reason `device_exchange`), `device_denied` (the refusal reason) and `token_revoked`
   (reason `exchange_rotated`, `device_logout` or `device_revoked`) carry ids only: user, credential, client type, IP
   prefix, family and the device key (a random UUID, never a secret). The log line has counts only. Never a token, a

@@ -65,9 +65,8 @@ final readonly class DeviceSessionCascade
      *
      * One unit of the store (audit ZHK-L1): the time token's row is locked first (`SELECT … FOR UPDATE`, expired rows
      * included), then the device's sessions are read and deleted, the time session last. An exchange of that time token
-     * holds the same lock while it mints, so the cascade waits for it and then sees (and deletes) the tokens it committed —
-     * through a locking read (audit ZHP-L1), so even inside a host transaction whose REPEATABLE READ snapshot is older;
-     * the locks are taken time row first, then the family rows in id order; an exchange that comes after the cascade finds the time token gone (401). The other sessions are audited
+     * holds the same lock while it mints, so the cascade waits for it and then sees (and deletes) the tokens it committed;
+     * an exchange that comes after the cascade finds the time token gone (401). The other sessions are audited
      * (`token_revoked`, the reason, the device key) and their orphaned credentials released after the commit; the caller
      * audits the time session.
      *
@@ -83,7 +82,7 @@ final readonly class DeviceSessionCascade
         $unit = static function () use ($store, $ownerId, $deviceKey, $timeTokenId): array {
             $locked   = $store->lockRowById($timeTokenId);
             $sessions = [];
-            foreach ($store->lockDeviceSessions($ownerId, $deviceKey) as $session) {
+            foreach ($store->findDeviceSessions($ownerId, $deviceKey) as $session) {
                 if ($session->id !== $timeTokenId) {
                     $sessions[] = $session;
                 }

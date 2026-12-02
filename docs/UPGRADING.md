@@ -159,7 +159,7 @@ From **2.8.x** (a minor: no schema change, nothing to do unless you opt in).
   sessions too, in one unit that locks the time token first. Off, nothing changes. A minted family token never expires
   after its time token. Only a malformed exchange body is `400`; any other failure goes to your error handling.
 - **Custom token stores.** The exchange and the cascade need `Repository\DeviceClientTokenRepositoryInterface` (the
-  Doctrine store implements it: `lockById()`, `lockRowById()`, `findDeviceSessions()`, `lockDeviceSessions()`, `findSessionsByCredentialId()`,
+  Doctrine store implements it: `lockById()`, `lockRowById()`, `findDeviceSessions()`, `findSessionsByCredentialId()`,
   `removeByIds()`, `countByCredentialId()`, `inTransaction()`); without it they throw `LogicException`.
 - **Void imported time (opt-in).** Set `imports.voidable: true` and grant the `void_imported` access-check action to
   your managers (denied by default). The bulk `ImportedTimeEntryVoidService` is **denied by default** too: grant

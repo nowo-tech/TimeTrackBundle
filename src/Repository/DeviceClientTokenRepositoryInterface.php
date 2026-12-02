@@ -59,15 +59,6 @@ interface DeviceClientTokenRepositoryInterface
     public function findDeviceSessions(string $ownerId, string $deviceKey): array;
 
     /**
-     * {@see self::findDeviceSessions()} as a locking read (`SELECT … FOR UPDATE`, in id order) inside the caller's
-     * transaction: it sees the latest committed rows whatever the snapshot of an enclosing host transaction. The device
-     * cascade reads the sessions it deletes with it, after locking the time token (audit ZHP-L1).
-     *
-     * @return list<ClientSessionRecord>
-     */
-    public function lockDeviceSessions(string $ownerId, string $deviceKey): array;
-
-    /**
      * Deletes the tokens with these ids and returns how many were deleted.
      *
      * @param list<string> $tokenIds
