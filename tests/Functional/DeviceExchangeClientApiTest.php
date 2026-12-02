@@ -296,7 +296,8 @@ final class DeviceExchangeClientApiTest extends FunctionalTestCase
         self::assertResponseIsSuccessful();
 
         $families = $this->families($this->exchange($this->login(), ['chat']));
-        $timeId   = $this->tokenRows('time')[1]->getId();
+        // The second device's time session: the device key of its chat token (two sign-ins may share a created_at second).
+        $timeId = (string) $this->tokenRow('chat')->getDeviceKey();
         self::assertSame(ClientSessionRevocation::Revoked, $revoker->revokeById($timeId, $this->user));
         $this->api('GET', '/api/time-track/v1/me/capabilities', null, $this->string($families[0], 'accessToken'));
         self::assertResponseStatusCodeSame(401);
