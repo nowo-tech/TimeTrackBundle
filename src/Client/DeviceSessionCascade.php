@@ -85,7 +85,9 @@ final readonly class DeviceSessionCascade
         // @igor-ignore - the closure runs once inside this call, it is not stored.
         $unit = static function () use ($store, $ownerId, $deviceKey, $timeTokenId): array {
             $locked = $store->lockRowById($timeTokenId);
-            // Audit ZHP-L1: a locking read sees the latest committed rows whatever the caller's snapshot.
+            // Audit ZHP-L1: on InnoDB REPEATABLE READ (MariaDB innodb_snapshot_isolation=OFF) and PostgreSQL READ COMMITTED a
+            // locking read sees the latest committed rows whatever the caller's snapshot. Not on PostgreSQL REPEATABLE
+            // READ / SERIALIZABLE; MariaDB snapshot isolation ON fails with 1020 -> TransientStorageFailure (audit ZHT-1).
             $device   = $store instanceof LockingDeviceClientTokenRepositoryInterface ? $store->lockDeviceSessions($ownerId, $deviceKey) : $store->findDeviceSessions($ownerId, $deviceKey);
             $sessions = [];
             foreach ($device as $session) {
