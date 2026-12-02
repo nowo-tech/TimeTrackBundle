@@ -42,6 +42,7 @@ final class ScopeFamilySchemaTest extends FunctionalTestCase
         $devices->startFamily(ClientType::Desktop, 'Chat', new DeviceScopeRequest('chat', ['chat:read']), null, 'dev', 'owner');
         $this->clearEntityManagers();
 
+        DeviceIndexSchemaTest::runScripts($conn, 'down'); // Since 2.10.0: the device index first (it holds device_key).
         $this->runScripts($conn, 'down');
         foreach (['time_track_client_tokens' => ['scope_family', 'device_key', 'client_name'], 'time_track_device_codes' => ['scope_family', 'device_key', 'link_owner_id']] as $table => $columns) {
             $introspected = $conn->createSchemaManager()->introspectTable($table);
@@ -53,6 +54,7 @@ final class ScopeFamilySchemaTest extends FunctionalTestCase
         self::assertSame(['Time'], $conn->fetchFirstColumn('SELECT client_name FROM time_track_device_codes'), 'the rollback drops the chat request only (audit ZBV-L2)');
 
         $this->runScripts($conn, 'up');
+        DeviceIndexSchemaTest::runScripts($conn, 'up');
         ScopeKeyCollation::apply($conn);
         self::assertSame([], (new SchemaTool($em))->getUpdateSchemaSql($em->getMetadataFactory()->getAllMetadata()), 'the up script is exactly the 2.2 mapping');
         self::assertSame('time', $conn->fetchOne('SELECT scope_family FROM time_track_client_tokens'), 'an older token is a time token');

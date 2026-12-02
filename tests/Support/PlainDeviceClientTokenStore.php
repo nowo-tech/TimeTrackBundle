@@ -1,0 +1,82 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Nowo\TimeTrackBundle\Tests\Support;
+
+use Nowo\TimeTrackBundle\Entity\ClientToken;
+use Nowo\TimeTrackBundle\Repository\ClientTokenRepositoryInterface;
+use Nowo\TimeTrackBundle\Repository\DeviceClientTokenRepositoryInterface;
+use Nowo\TimeTrackBundle\Repository\DoctrineOrmClientTokenRepository;
+use Nowo\TimeTrackBundle\Repository\LockingDeviceClientTokenRepositoryInterface;
+
+/**
+ * Since 2.10.0: a custom token store with the 2.9.0 device capability only (no
+ * {@see LockingDeviceClientTokenRepositoryInterface}); it records how often the device's
+ * sessions were read plainly and delegates everything to the Doctrine store.
+ */
+final class PlainDeviceClientTokenStore implements ClientTokenRepositoryInterface, DeviceClientTokenRepositoryInterface
+{
+    public int $plainReads = 0;
+
+    public function __construct(private readonly DoctrineOrmClientTokenRepository $inner)
+    {
+    }
+
+    public function save(ClientToken $token): void
+    {
+        $this->inner->save($token);
+    }
+
+    public function remove(ClientToken $token): void
+    {
+        $this->inner->remove($token);
+    }
+
+    public function findValidByTokenHash(string $tokenHash): ?ClientToken
+    {
+        return $this->inner->findValidByTokenHash($tokenHash);
+    }
+
+    public function purgeExpired(): int
+    {
+        return $this->inner->purgeExpired();
+    }
+
+    public function inTransaction(callable $unit): mixed
+    {
+        return $this->inner->inTransaction($unit);
+    }
+
+    public function lockById(string $tokenId): ?ClientToken
+    {
+        return $this->inner->lockById($tokenId);
+    }
+
+    public function lockRowById(string $tokenId): bool
+    {
+        return $this->inner->lockRowById($tokenId);
+    }
+
+    public function findSessionsByCredentialId(string $credentialId): array
+    {
+        return $this->inner->findSessionsByCredentialId($credentialId);
+    }
+
+    public function findDeviceSessions(string $ownerId, string $deviceKey): array
+    {
+        ++$this->plainReads;
+
+        return $this->inner->findDeviceSessions($ownerId, $deviceKey);
+    }
+
+    public function removeByIds(array $tokenIds): int
+    {
+        return $this->inner->removeByIds($tokenIds);
+    }
+
+    public function countByCredentialId(string $credentialId): int
+    {
+        return $this->inner->countByCredentialId($credentialId);
+    }
+}

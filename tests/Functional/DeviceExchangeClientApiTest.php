@@ -22,6 +22,7 @@ use Nowo\TimeTrackBundle\Event\ClientApiEvent;
 use Nowo\TimeTrackBundle\Event\TimeTrackEvents;
 use Nowo\TimeTrackBundle\Exception\DeviceExchangeRefusedException;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmClientTokenRepository;
+use Nowo\TimeTrackBundle\Repository\LockingDeviceClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Service\ClientAuthService;
 use Nowo\TimeTrackBundle\Service\DeviceAuthorizationService;
 use Nowo\TimeTrackBundle\Service\DeviceFamilyExchangeService;
@@ -29,6 +30,7 @@ use Nowo\TimeTrackBundle\Tests\Stub\ExchangeCredentialMinter;
 use Nowo\TimeTrackBundle\Tests\Stub\ReasonedClientCapabilitiesProvider;
 use Nowo\TimeTrackBundle\Tests\Support\HookClock;
 use Nowo\TimeTrackBundle\Tests\Support\InMemoryClientTokenRepository;
+use Nowo\TimeTrackBundle\Tests\Support\PlainDeviceClientTokenStore;
 use Nowo\TimeTrackBundle\Tests\Support\ServiceCopy;
 use Psr\Cache\CacheItemPoolInterface;
 use RuntimeException;
@@ -40,7 +42,10 @@ use function array_keys;
 use function array_map;
 use function array_values;
 use function in_array;
+use function sort;
 use function str_repeat;
+
+use const SORT_STRING;
 
 /**
  * Since 2.9.0 (Beacon Desktop, CLIENTS request 2026-12-02): `POST device/exchange` trades a desktop's `time` token for
@@ -451,6 +456,60 @@ final class DeviceExchangeClientApiTest extends FunctionalTestCase
         self::assertSame([], $store->findDeviceSessions(' ' . $this->user->getId(), 'device-1'), 'a look-alike id finds nothing');
         self::assertSame([], $store->findDeviceSessions((string) $this->user->getId(), ''));
         self::assertSame(1, $store->countByCredentialId('mine'));
+    }
+
+    /**
+     * Audit ZHP-L1 (2.10.0): the cascade's locking read of a device returns exactly what the plain read returns — the
+     * owner's tokens of that device key, and the token whose id is the key (issued without a device key) — once each, in
+     * id order, never another owner's, never for a look-alike or an id the owner column cannot hold.
+     */
+    public function testTheLockingDeviceReadIsTheOwnersDeviceOnly(): void
+    {
+        $auth = self::getContainer()->get(ClientAuthService::class);
+        self::assertInstanceOf(ClientAuthService::class, $auth);
+        $other = $this->createUser('other@example.com');
+        $auth->issueToken($this->user, ClientType::Desktop, 'time-cred');
+        $timeId = $this->tokenRow('time')->getId();
+        $auth->issueFamilyToken($this->user, ClientType::Desktop, 'chat-cred', 'chat', ['chat:read'], $timeId);
+        $auth->issueFamilyToken($this->user, ClientType::Desktop, 'tasks-cred', 'tasks', ['tasks:board'], $timeId);
+        $auth->issueFamilyToken($this->user, ClientType::Desktop, 'elsewhere', 'chat', ['chat:read'], 'device-2');
+        $auth->issueFamilyToken($other, ClientType::Desktop, 'theirs', 'chat', ['chat:read'], $timeId);
+        $store = self::getContainer()->get(DoctrineOrmClientTokenRepository::class);
+        self::assertInstanceOf(DoctrineOrmClientTokenRepository::class, $store);
+        $owner = (string) $this->user->getId();
+
+        $locked = $store->inTransaction(static fn (): array => $store->lockDeviceSessions($owner, $timeId));
+        self::assertEquals($store->findDeviceSessions($owner, $timeId), $locked, 'the same sessions as the plain read');
+        self::assertEqualsCanonicalizing(['time-cred', 'chat-cred', 'tasks-cred'], array_map(static fn (ClientSessionRecord $s): ?string => $s->credentialId, $locked));
+        $ids    = array_map(static fn (ClientSessionRecord $s): string => $s->id, $locked);
+        $sorted = $ids;
+        sort($sorted, SORT_STRING);
+        self::assertSame($sorted, $ids, 'in id order, each once');
+        self::assertSame(['elsewhere'], array_map(static fn (ClientSessionRecord $s): ?string => $s->credentialId, $store->inTransaction(static fn (): array => $store->lockDeviceSessions($owner, 'device-2'))));
+        self::assertSame([], $store->lockDeviceSessions('', $timeId));
+        self::assertSame([], $store->lockDeviceSessions($owner, ''));
+        self::assertSame([], $store->lockDeviceSessions(' ' . $owner, $timeId), 'a look-alike id locks nothing');
+        self::assertSame([], $store->lockDeviceSessions('nobody', $timeId), 'an id the integer owner column cannot hold locks nothing');
+    }
+
+    /**
+     * Audit ZHP-L1 (2.10.0): a custom store without {@see LockingDeviceClientTokenRepositoryInterface}
+     * still ends the whole device, through the plain 2.9.0 read.
+     */
+    public function testACustomStoreWithoutTheLockingReadStillEndsTheDevice(): void
+    {
+        $time = $this->login();
+        $this->exchange($time, ['chat', 'tasks']);
+        $timeId  = $this->tokenRow('time')->getId();
+        $cascade = self::getContainer()->get(DeviceSessionCascade::class);
+        self::assertInstanceOf(DeviceSessionCascade::class, $cascade);
+        $doctrine = self::getContainer()->get(DoctrineOrmClientTokenRepository::class);
+        self::assertInstanceOf(DoctrineOrmClientTokenRepository::class, $doctrine);
+        $plain = new PlainDeviceClientTokenStore($doctrine);
+
+        self::assertTrue(ServiceCopy::with($cascade, ['tokens' => $plain])->endDevice((string) $this->user->getId(), $timeId, $timeId, null, DeviceSessionCascade::REASON_LOGOUT));
+        self::assertSame(1, $plain->plainReads);
+        self::assertSame(0, $this->countRows('SELECT COUNT(*) FROM time_track_client_tokens'));
     }
 
     /**

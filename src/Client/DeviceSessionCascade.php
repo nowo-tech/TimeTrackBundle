@@ -10,6 +10,7 @@ use Nowo\TimeTrackBundle\Enum\ClientApiAuditAction;
 use Nowo\TimeTrackBundle\Port\Internal\ClientCredentialIssuerInterface;
 use Nowo\TimeTrackBundle\Repository\ClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\DeviceClientTokenRepositoryInterface;
+use Nowo\TimeTrackBundle\Repository\LockingDeviceClientTokenRepositoryInterface;
 use Nowo\TransactionContract\TransientStorageFailure;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -66,7 +67,10 @@ final readonly class DeviceSessionCascade
      * One unit of the store (audit ZHK-L1): the time token's row is locked first (`SELECT … FOR UPDATE`, expired rows
      * included), then the device's sessions are read and deleted, the time session last. An exchange of that time token
      * holds the same lock while it mints, so the cascade waits for it and then sees (and deletes) the tokens it committed;
-     * an exchange that comes after the cascade finds the time token gone (401). The other sessions are audited
+     * an exchange that comes after the cascade finds the time token gone (401). Since 2.10.0 (audit ZHP-L1) the device's
+     * sessions are a locking read too ({@see LockingDeviceClientTokenRepositoryInterface::lockDeviceSessions()}: that
+     * device's rows only, in id order, after the time row), so inside a host transaction that already read (MySQL /
+     * MariaDB REPEATABLE READ) the cascade still sees what the exchange committed; a store without it reads them plainly. The other sessions are audited
      * (`token_revoked`, the reason, the device key) and their orphaned credentials released after the commit; the caller
      * audits the time session.
      *
@@ -80,9 +84,11 @@ final readonly class DeviceSessionCascade
         $store = $this->store();
         // @igor-ignore - the closure runs once inside this call, it is not stored.
         $unit = static function () use ($store, $ownerId, $deviceKey, $timeTokenId): array {
-            $locked   = $store->lockRowById($timeTokenId);
+            $locked = $store->lockRowById($timeTokenId);
+            // Audit ZHP-L1: a locking read sees the latest committed rows whatever the caller's snapshot.
+            $device   = $store instanceof LockingDeviceClientTokenRepositoryInterface ? $store->lockDeviceSessions($ownerId, $deviceKey) : $store->findDeviceSessions($ownerId, $deviceKey);
             $sessions = [];
-            foreach ($store->findDeviceSessions($ownerId, $deviceKey) as $session) {
+            foreach ($device as $session) {
                 if ($session->id !== $timeTokenId) {
                     $sessions[] = $session;
                 }

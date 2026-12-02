@@ -32,12 +32,14 @@ use Nowo\TimeTrackBundle\Import\ImportedTimeEntryData;
 use Nowo\TimeTrackBundle\Import\ImportedTimeEntryWriter;
 use Nowo\TimeTrackBundle\Port\Internal\TimesheetScopeProviderInterface;
 use Nowo\TimeTrackBundle\Query\TimeEntryQueryInterface;
+use Nowo\TimeTrackBundle\Repository\DoctrineOrmClientTokenRepository;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmTimeEntryRepository;
 use Nowo\TimeTrackBundle\Repository\TimeEntryRepositoryInterface;
 use Nowo\TimeTrackBundle\Service\ClientAuthService;
 use Nowo\TimeTrackBundle\Service\DeviceAuthorizationService;
 use Nowo\TimeTrackBundle\Service\DeviceFamilyExchangeService;
 use Nowo\TimeTrackBundle\Tests\Fixtures\FunctionalEntity\AppUser;
+use Nowo\TimeTrackBundle\Tests\Functional\DeviceIndexSchemaTest;
 use Nowo\TimeTrackBundle\Tests\Functional\FunctionalTestCase;
 use Nowo\TimeTrackBundle\Tests\Stub\RecordingFamilyCredentialMinter;
 use Nowo\TimeTrackBundle\Tests\Stub\StubTimesheetApproverProvider;
@@ -50,6 +52,7 @@ use Nowo\TransactionContract\TransientStorageFailure;
 use Nowo\TransactionDoctrine\ConflictCode;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
+use function array_fill;
 use function array_map;
 use function fclose;
 use function fwrite;
@@ -57,11 +60,13 @@ use function json_decode;
 use function microtime;
 use function proc_close;
 use function proc_open;
+use function sprintf;
 use function stream_get_contents;
 use function usleep;
 
 use const DATE_ATOM;
 use const PHP_BINARY;
+use const STDERR;
 
 /**
  * 1.27.0 (Beacon spec 239): lock waits and concurrent processes on a real server (MySQL 8.4, MariaDB 11.4, PostgreSQL 16; CI job
@@ -84,6 +89,9 @@ use const PHP_BINARY;
  *   `exchange_in_progress`); an exchange behind the time token's row lock fails with nothing minted; two processes voiding
  *   the same imported entries in bulk void each exactly once (one revision each); audit ZHK-L1: a sign-out while another
  *   process's exchange holds the time token's lock waits for it and ends the tokens it committed.
+ * - 2.10.0 (audit ZHP-L1): a revocation inside a host transaction with an older snapshot still ends the token another
+ *   process's exchange committed since; two processes ending disjoint devices of one owner never deadlock; the device's
+ *   locking read leaves the owner's other devices free (EXPLAIN printed, the device index asserted on MySQL / MariaDB).
  */
 final class LoadReadinessDatabaseTest extends FunctionalTestCase
 {
@@ -628,6 +636,132 @@ final class LoadReadinessDatabaseTest extends FunctionalTestCase
     }
 
     /**
+     * Audit ZHP-L1 (2.10.0): the host opened a transaction and already read the client tokens (REPEATABLE READ on MySQL
+     * and MariaDB keeps that snapshot). Another process then exchanges the device's time token and commits a `chat`
+     * token. Revoking the time session inside the host's transaction still ends that chat token: the cascade reads the
+     * device's sessions with a locking read, which sees the latest committed rows whatever the snapshot (2.9.0: a plain
+     * read from the host's snapshot missed it, and the chat token stayed valid).
+     */
+    public function testARevocationInsideAnOlderHostSnapshotEndsWhatAnExchangeCommittedSince(): void
+    {
+        $auth = self::getContainer()->get(ClientAuthService::class);
+        self::assertInstanceOf(ClientAuthService::class, $auth);
+        $revoker = self::getContainer()->get(ClientTokenRevoker::class);
+        self::assertInstanceOf(ClientTokenRevoker::class, $revoker);
+        $auth->issueToken($this->user, ClientType::Desktop, 'app-cred-snapshot');
+        $connection = $this->entityManager()->getConnection();
+        $timeId     = (string) $connection->fetchOne("SELECT id FROM time_track_client_tokens WHERE scope_family = 'time'");
+        $observer   = $this->otherConnection();
+
+        $connection->beginTransaction();
+        try {
+            $connection->fetchAllAssociative('SELECT id, scope_family FROM time_track_client_tokens'); // The host's snapshot.
+            [$report] = $this->workers('exchange', 1, 1);
+            self::assertSame([], $report['errors'], (string) json_encode($report));
+            self::assertSame(1, $report['ok'], 'the other process committed a chat token');
+            self::assertSame(1, (int) $observer->fetchOne("SELECT COUNT(*) FROM time_track_client_tokens WHERE scope_family = 'chat'"));
+            if ($connection->getDatabasePlatform() instanceof AbstractMySQLPlatform) {
+                self::assertSame(0, (int) $connection->fetchOne("SELECT COUNT(*) FROM time_track_client_tokens WHERE scope_family = 'chat'"), 'the host\'s snapshot does not see it (the case of the audit)');
+            }
+
+            self::assertSame(ClientSessionRevocation::Revoked, $revoker->revokeById($timeId, $this->user));
+            $connection->commit();
+        } finally {
+            if ($connection->isTransactionActive()) {
+                $connection->rollBack(); // @phpstan-ignore frankenphp.worker.noRollbackAfterNestedBegin (the test plays the host's transaction)
+            }
+        }
+
+        self::assertSame(0, (int) $observer->fetchOne('SELECT COUNT(*) FROM time_track_client_tokens'), 'the chat token the exchange committed ended with the device');
+        $observer->close();
+    }
+
+    /**
+     * Audit ZHP-L1 (2.10.0): two processes end disjoint devices of one owner at the same moment (each revocation runs the
+     * device cascade). The cascade's locking read takes the device's rows only, through the device index, so they never
+     * deadlock (2.9.0 pre-tag: a locking read narrowed by owner only locked every token of the owner, and two cascades of
+     * two devices deadlocked).
+     */
+    public function testTwoProcessesEndingDevicesOfOneOwnerNeverDeadlock(): void
+    {
+        $auth = self::getContainer()->get(ClientAuthService::class);
+        self::assertInstanceOf(ClientAuthService::class, $auth);
+        for ($i = 0; $i < 40; ++$i) {
+            $device = sprintf('device-%02d', $i);
+            $auth->issueFamilyToken($this->user, ClientType::Desktop, 'app-cred-' . $i, 'time', ClientScope::values(ClientScope::normalize(null)), $device);
+            $auth->issueFamilyToken($this->user, ClientType::Desktop, 'chat-cred-' . $i, 'chat', ['chat:read'], $device);
+        }
+        $auth->issueFamilyToken($this->approver, ClientType::Desktop, 'chat-cred-other', 'chat', ['chat:read'], 'device-00');
+
+        $reports = $this->collect($this->spawnEach(['end-devices-even', 'end-devices-odd'], 1));
+
+        $ended = 0;
+        foreach ($reports as $report) {
+            self::assertSame([], $report['errors'], (string) json_encode($reports));
+            self::assertSame(20, $report['ok'], (string) json_encode($reports));
+            $ended += $report['ok'];
+        }
+        self::assertSame(40, $ended);
+        $connection = $this->entityManager()->getConnection();
+        self::assertSame(['chat-cred-other'], $connection->fetchFirstColumn('SELECT credential_id FROM time_track_client_tokens'), 'every device of the owner ended, another person\'s token on a same-named device kept');
+    }
+
+    /**
+     * Audit ZHP-L1 (2.10.0): the cascade's locking read of one device locks that device's rows and leaves the owner's
+     * other devices free. The plans are printed (EXPLAIN) and the index is asserted on MySQL / MariaDB (on PostgreSQL a
+     * `FOR UPDATE` locks the rows it returns only, whatever the plan). Without the index (a host that has not run the
+     * 2.10.0 schema change) the result stays the same, but on MySQL / MariaDB the other device is locked too: more
+     * contention, never a wrong result.
+     */
+    public function testTheDeviceLockLeavesTheOwnersOtherDevicesFree(): void
+    {
+        $auth = self::getContainer()->get(ClientAuthService::class);
+        self::assertInstanceOf(ClientAuthService::class, $auth);
+        for ($i = 0; $i < 30; ++$i) {
+            $auth->issueFamilyToken($this->user, ClientType::Desktop, 'app-cred-' . $i, 'time', ClientScope::values(ClientScope::normalize(null)), sprintf('device-%02d', $i));
+            $auth->issueFamilyToken($this->user, ClientType::Desktop, 'chat-cred-' . $i, 'chat', ['chat:read'], sprintf('device-%02d', $i));
+            $auth->issueFamilyToken($this->approver, ClientType::Desktop, 'chat-cred-x' . $i, 'chat', ['chat:read'], sprintf('other-%02d', $i));
+        }
+        $connection = $this->entityManager()->getConnection();
+        $mysql      = $connection->getDatabasePlatform() instanceof AbstractMySQLPlatform;
+        if ($mysql) {
+            $connection->fetchAllAssociative('ANALYZE TABLE time_track_client_tokens');
+        } else {
+            $connection->executeStatement('ANALYZE time_track_client_tokens');
+        }
+        $owner = (string) $this->user->getId();
+        $mine  = (string) $connection->fetchOne("SELECT id FROM time_track_client_tokens WHERE device_key = 'device-03' AND scope_family = 'chat'");
+        $other = (string) $connection->fetchOne("SELECT id FROM time_track_client_tokens WHERE device_key = 'device-04' AND scope_family = 'chat'");
+        $store = self::getContainer()->get(DoctrineOrmClientTokenRepository::class);
+        self::assertInstanceOf(DoctrineOrmClientTokenRepository::class, $store);
+        $probe = $this->otherConnection();
+
+        $device = 'SELECT id FROM time_track_client_tokens WHERE device_key = ? AND user_id = ? ORDER BY id ASC';
+        $plan   = $this->explain($connection, $device, ['device-03', $owner]);
+        fwrite(STDERR, "\n[ZHP-L1] EXPLAIN device read (" . $connection->getDatabasePlatform()::class . '): ' . json_encode($plan) . "\n");
+        fwrite(STDERR, '[ZHP-L1] EXPLAIN single OR read: ' . json_encode($this->explain($connection, 'SELECT id FROM time_track_client_tokens WHERE user_id = ? AND (device_key = ? OR id = ?) ORDER BY id ASC', [$owner, 'device-03', 'device-03'])) . "\n");
+        if ($mysql) {
+            self::assertSame('time_track_client_tokens_device_idx', $plan[0]['key'] ?? null, (string) json_encode($plan));
+            self::assertSame('ref', $plan[0]['type'] ?? null, (string) json_encode($plan));
+        }
+
+        $locked = $store->inTransaction(fn (): array => [$store->lockDeviceSessions($owner, 'device-03'), $this->lockedElsewhere($probe, $mine), $this->lockedElsewhere($probe, $other)]);
+        self::assertCount(2, $locked[0]);
+        self::assertTrue($locked[1], 'the device\'s own rows are locked');
+        self::assertFalse($locked[2], 'the owner\'s other device is free');
+
+        DeviceIndexSchemaTest::runScripts($connection, 'down');
+        $plan = $this->explain($connection, $device, ['device-03', $owner]);
+        fwrite(STDERR, '[ZHP-L1] EXPLAIN device read without the index: ' . json_encode($plan) . "\n");
+        $locked = $store->inTransaction(fn (): array => [$store->lockDeviceSessions($owner, 'device-03'), $this->lockedElsewhere($probe, $other)]);
+        self::assertCount(2, $locked[0], 'the same result without the index');
+        if ($mysql) {
+            self::assertTrue($locked[1], 'without the index InnoDB locks more than the device (contention only)');
+        }
+        $probe->close();
+    }
+
+    /**
      * 2.9.0 (TT-VOID-IMPORTED): two processes void every imported entry of one source in batches at the same moment. Rows
      * are locked in id order and read again under the lock: each entry is voided exactly once (one revision each), the
      * other process counts it as already voided; no error, nothing detached.
@@ -681,8 +815,20 @@ final class LoadReadinessDatabaseTest extends FunctionalTestCase
      */
     private function spawn(string $action, int $count, int $processes): array
     {
+        return $this->spawnEach($processes > 0 ? array_fill(0, $processes, $action) : [], $count);
+    }
+
+    /**
+     * Since 2.10.0: starts one worker per action (each with its own action) and gives them the start signal at once.
+     *
+     * @param list<string> $actions
+     *
+     * @return list<array{0: resource, 1: array<int, resource>}>
+     */
+    private function spawnEach(array $actions, int $count): array
+    {
         $running = [];
-        for ($i = 0; $i < $processes; ++$i) {
+        foreach ($actions as $action) {
             $pipes = [];
             // @phpstan-ignore-next-line (a test helper: the workers end after their loop, and the CI step has a timeout)
             $process = proc_open([PHP_BINARY, __DIR__ . '/worker.php', $action, (string) $count, (string) $this->user->getId(), (string) $this->approver->getId()], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['TIME_TRACK_TEST_DATABASE_URL' => FunctionalKernel::databaseUrl()] + getenv());
@@ -719,6 +865,45 @@ final class LoadReadinessDatabaseTest extends FunctionalTestCase
         }
 
         return $reports;
+    }
+
+    /**
+     * Whether the row is locked by another transaction (`FOR UPDATE NOWAIT` from another connection fails).
+     */
+    private function lockedElsewhere(Connection $probe, string $id): bool
+    {
+        $probe->beginTransaction();
+        try {
+            $probe->fetchOne('SELECT id FROM time_track_client_tokens WHERE id = ? FOR UPDATE NOWAIT', [$id]);
+
+            return false;
+        } catch (DbalException) {
+            return true;
+        } finally {
+            $probe->rollBack(); // @phpstan-ignore frankenphp.worker.noRollbackAfterNestedBegin (the test plays another request's transaction)
+        }
+    }
+
+    /**
+     * The plan of a statement (MySQL / MariaDB: the EXPLAIN rows; PostgreSQL: the plan lines, sequential scans off so the
+     * plan shows whether an index can serve it on a small table).
+     *
+     * @param list<string> $params
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function explain(Connection $connection, string $sql, array $params): array
+    {
+        if ($connection->getDatabasePlatform() instanceof PostgreSQLPlatform) {
+            $connection->executeStatement('SET enable_seqscan = off');
+            try {
+                return $connection->fetchAllAssociative('EXPLAIN ' . $sql, $params);
+            } finally {
+                $connection->executeStatement('SET enable_seqscan = on');
+            }
+        }
+
+        return $connection->fetchAllAssociative('EXPLAIN ' . $sql, $params);
     }
 
     private function otherConnection(): Connection

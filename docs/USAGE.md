@@ -179,7 +179,9 @@ user deletes the credential (immediate end of every session issued from it; audi
 session of the credential ends its whole device first — the tokens of every family the device holds (chat, tasks, …,
 minted with their own credentials) end too, audited `token_revoked` with the reason `device_revoked`, and their
 orphaned credentials are handed to `OrphanedCredentialRevokerInterface`. The count stays the credential's own tokens.
-A lock conflict of the cascade throws `TransientStorageFailure` with nothing deleted: retry.
+A lock conflict of the cascade throws `TransientStorageFailure` with nothing deleted: retry. Since 2.10.0 the cascade
+reads the device's sessions with a device-scoped locking read (audit ZHP-L1), so it may also run inside your own
+transaction after you have read (MySQL / MariaDB REPEATABLE READ): it still ends the tokens an exchange committed since.
 
 **`ClientTokenRevoker::revokeById(ClientSessionId|string $sessionId, UserInterface $actor): ClientSessionRevocation`** (1.34.0) —
 "sign out this device": ends one session (`ClientToken::getId()`, a UUID) at once; its Bearer token answers `401` on the
