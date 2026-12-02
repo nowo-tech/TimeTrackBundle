@@ -303,6 +303,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- An explicit `null` (`~`) for `timesheets.auto_lock_after_days`, `clients.login_rate_limit.max_attempts_per_ip` and
+  `clients.login_rate_limit.max_attempts_per_username` no longer fails the container compile with "Expected int, got
+  null". It now means what the documentation says (auto-lock off; 5 x `max_attempts`), the same as leaving the key out.
+  Valid values behave as before.
+
 ## [2.8.0] - 2026-12-01
 
 ### Added (2.8.0, unreleased)
