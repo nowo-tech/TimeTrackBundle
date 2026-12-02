@@ -14,6 +14,7 @@ use Nowo\TimeTrackBundle\Event\TimeTrackEvents;
 use Nowo\TimeTrackBundle\Port\TimeTrackUserRefs;
 use Nowo\TimeTrackBundle\Repository\ClientSessionRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\CredentialClientTokenRepositoryInterface;
+use Nowo\TimeTrackBundle\Repository\LockingCredentialClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\UserClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Support\UserIdResolver;
 use Nowo\TimeTrackBundle\ValueObject\ClientSessionId;
@@ -83,6 +84,12 @@ final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
      * `device_revoked`) — the tokens of every family the device holds (minted by the device flow or the exchange, with
      * their own credentials) end with it and are audited `token_revoked`; the count is still the credential's own tokens.
      *
+     * Since 2.10.1 (audit ZHS-1) the credential's sessions are found with a locking read
+     * ({@see LockingCredentialClientTokenRepositoryInterface::lockSessionsByCredentialId()}, in its own unit: a savepoint
+     * inside the caller's transaction), so a call inside a host transaction that has already read (MySQL / MariaDB
+     * REPEATABLE READ) also ends the device of a time session issued after that snapshot; a store without the capability
+     * keeps the plain read (call the revoker outside your own transaction with such a store).
+     *
      * @param string $credentialId Host credential id (as passed to ClientAuthResult::success() or returned by the issuer)
      * @param UserInterface|null $user Owner, for the audit event
      *
@@ -96,7 +103,15 @@ final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
 
         $count = 0;
         if ($this->deviceCascade instanceof DeviceSessionCascade) {
-            foreach ($this->deviceCascade->store()->findSessionsByCredentialId($credentialId) as $session) {
+            $store = $this->deviceCascade->store();
+            // Audit ZHS-1 (2.10.1): a locking read sees the latest committed rows whatever the caller's snapshot, so a time
+            // session issued after an older host snapshot is found too. Its locks are the credential's rows (its time rows
+            // first, as in endDevice()); inside a host transaction they are kept until the host ends it.
+            /** @var list<ClientSessionRecord> $sessions */
+            $sessions = $store instanceof LockingCredentialClientTokenRepositoryInterface
+                ? $store->inTransaction(static fn (): array => $store->lockSessionsByCredentialId($credentialId))
+                : $store->findSessionsByCredentialId($credentialId);
+            foreach ($sessions as $session) {
                 if ($session->scopeFamily === DeviceScopeFamily::TIME && $this->deviceCascade->endDevice($session->ownerId, $session->deviceKey ?? $session->id, $session->id, null, DeviceSessionCascade::REASON_REVOKED)) {
                     ++$count;
                 }

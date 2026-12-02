@@ -8,16 +8,21 @@ use Nowo\TimeTrackBundle\Entity\ClientToken;
 use Nowo\TimeTrackBundle\Repository\ClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\DeviceClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmClientTokenRepository;
+use Nowo\TimeTrackBundle\Repository\LockingCredentialClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\LockingDeviceClientTokenRepositoryInterface;
 
 /**
  * Since 2.10.0: a custom token store with the 2.9.0 device capability only (no
- * {@see LockingDeviceClientTokenRepositoryInterface}); it records how often the device's
+ * {@see LockingDeviceClientTokenRepositoryInterface}, and since 2.10.1 no
+ * {@see LockingCredentialClientTokenRepositoryInterface}); it records how often the device's and the credential's
  * sessions were read plainly and delegates everything to the Doctrine store.
  */
 final class PlainDeviceClientTokenStore implements ClientTokenRepositoryInterface, DeviceClientTokenRepositoryInterface
 {
     public int $plainReads = 0;
+
+    /** Since 2.10.1: plain reads of a credential's sessions. */
+    public int $plainCredentialReads = 0;
 
     public function __construct(private readonly DoctrineOrmClientTokenRepository $inner)
     {
@@ -60,6 +65,8 @@ final class PlainDeviceClientTokenStore implements ClientTokenRepositoryInterfac
 
     public function findSessionsByCredentialId(string $credentialId): array
     {
+        ++$this->plainCredentialReads;
+
         return $this->inner->findSessionsByCredentialId($credentialId);
     }
 

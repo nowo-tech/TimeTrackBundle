@@ -2,6 +2,7 @@
 
 ## Table of contents
 
+- [To 2.10.1](#to-2101)
 - [To 2.10.0](#to-2100)
   - [Schema (2.10.0)](#schema-2100)
   - [What changes (2.10.0)](#what-changes-2100)
@@ -145,6 +146,21 @@
   - [Twig Extra Bundle (REQ-TWIG-004)](#twig-extra-bundle-req-twig-004)
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
 
+## To 2.10.1
+
+From **2.10.0** (a patch: no schema change, no code change needed).
+
+- **`revokeByCredential()` inside your transaction (audit ZHS-1).** The credential's time sessions are now found with
+  a locking read (`SELECT … FOR UPDATE` on `credential_id`, through the existing `time_track_client_tokens_credential_idx`),
+  so a time session issued from the credential after your transaction's first read (MySQL / MariaDB REPEATABLE READ)
+  is found and its device's family tokens end too. The lookup runs in a unit of its own: outside your transaction its
+  locks are released at once; inside it they are held until you commit — keep that transaction short.
+- **Custom token stores.** Implement the new optional `Repository\LockingCredentialClientTokenRepositoryInterface::lockSessionsByCredentialId()`
+  (the sessions of one credential, `SELECT … FOR UPDATE`, that credential's rows only, in id order, never a token
+  hash) to get the same guarantee; a store without it keeps the plain `findSessionsByCredentialId()` read (call the
+  revoker outside your own transaction then). `LockingDeviceClientTokenRepositoryInterface` is unchanged, so a store
+  written for 2.10.0 needs no change.
+
 ## To 2.10.0
 
 From **2.9.x** (a minor: one additive index, no code change needed).
@@ -154,8 +170,9 @@ From **2.9.x** (a minor: one additive index, no code change needed).
 The device cascade (sign-out or revocation of a device's time session with the exchange on) now reads the device's
 sessions with a device-scoped locking read (audit ZHP-L1). It relies on one new index of the client tokens on
 `(device_key, user_id)`. **Create it before you deploy 2.10.0.** Without it the bundle stays correct (the same tokens
-end), but MySQL / MariaDB lock every token of the owner while a device ends, so two devices of one person ended at the
-same moment can deadlock (`TransientStorageFailure`, `409` + `CONFLICT_001`, nothing deleted, retry). PostgreSQL locks
+end), but more rows are locked while a device ends — on MySQL every token of the owner, on MariaDB the whole table (a
+full primary-key scan; audit ZHS-2) — so two devices of one person (MariaDB: of any two people) ended at the same
+moment can deadlock (`TransientStorageFailure`, `409` + `CONFLICT_001`, nothing deleted, retry). PostgreSQL locks
 only the returned rows either way. No column is added and no row is rewritten.
 
 Apply the reference scripts of `docs/sql/2.10.0` (default table prefix: with `table_prefix` replace
@@ -225,7 +242,9 @@ its schema from the mapping.
 - **Revocations inside your transaction.** `revokeById()` / `revokeSession()` / `revokeByCredential()` of a time session
   may now be called inside a transaction of yours that has already read: the cascade's locking read still sees the
   family tokens an exchange committed since (2.9.0 documented this as a residual: call the revoker outside your
-  transaction). The locks are held until your transaction ends: keep it short.
+  transaction). The locks are held until your transaction ends: keep it short. For `revokeByCredential()` this holds
+  in 2.10.0 only for the time sessions that existed in your snapshot; 2.10.1 extends it to a time session issued from
+  the credential since (audit ZHS-1, see [To 2.10.1](#to-2101)).
 - **Custom token stores.** Implement `Repository\LockingDeviceClientTokenRepositoryInterface::lockDeviceSessions()`
   (the sessions of one device, `SELECT … FOR UPDATE`, that device's rows only, never a token hash) to get the same
   guarantee; a store with only `DeviceClientTokenRepositoryInterface` keeps the 2.9.0 plain read.

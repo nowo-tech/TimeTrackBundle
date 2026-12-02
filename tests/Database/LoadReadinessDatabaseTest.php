@@ -92,6 +92,9 @@ use const STDERR;
  * - 2.10.0 (audit ZHP-L1): a revocation inside a host transaction with an older snapshot still ends the token another
  *   process's exchange committed since; two processes ending disjoint devices of one owner never deadlock; the device's
  *   locking read leaves the owner's other devices free (EXPLAIN printed, the device index asserted on MySQL / MariaDB).
+ * - 2.10.1 (audit ZHS-1): `revokeByCredential()` inside a host transaction with an older snapshot still finds a time
+ *   session issued since and ends the token its device's exchange committed; the credential's locking read takes the
+ *   credential's rows only (EXPLAIN printed, the credential index asserted on MySQL / MariaDB).
  */
 final class LoadReadinessDatabaseTest extends FunctionalTestCase
 {
@@ -674,6 +677,85 @@ final class LoadReadinessDatabaseTest extends FunctionalTestCase
 
         self::assertSame(0, (int) $observer->fetchOne('SELECT COUNT(*) FROM time_track_client_tokens'), 'the chat token the exchange committed ended with the device');
         $observer->close();
+    }
+
+    /**
+     * Audit ZHS-1 (2.10.1): the host opened a transaction and already read the client tokens (REPEATABLE READ on MySQL
+     * and MariaDB keeps that snapshot). Another process then signs in from the credential — a new `time` session — and
+     * exchanges it for a `chat` token. Deleting the credential inside the host's transaction (`revokeByCredential()`)
+     * still ends that chat token: the credential's sessions are found with a locking read, which sees the latest
+     * committed rows whatever the snapshot (2.10.0: a plain read from the host's snapshot missed the time session, so its
+     * device was never ended and the chat token stayed valid).
+     */
+    public function testACredentialRevocationInsideAnOlderHostSnapshotEndsADeviceSignedInSince(): void
+    {
+        $auth = self::getContainer()->get(ClientAuthService::class);
+        self::assertInstanceOf(ClientAuthService::class, $auth);
+        $revoker = self::getContainer()->get(ClientTokenRevoker::class);
+        self::assertInstanceOf(ClientTokenRevoker::class, $revoker);
+        $auth->issueToken($this->user, ClientType::Desktop, 'app-cred-kept');
+        $connection = $this->entityManager()->getConnection();
+        $observer   = $this->otherConnection();
+
+        $connection->beginTransaction();
+        try {
+            $connection->fetchAllAssociative('SELECT id, credential_id FROM time_track_client_tokens'); // The host's snapshot.
+            [$report] = $this->workers('issue-exchange', 1, 1);
+            self::assertSame([], $report['errors'], (string) json_encode($report));
+            self::assertSame(1, $report['ok'], 'the other process signed in and committed a chat token');
+            self::assertSame(1, (int) $observer->fetchOne("SELECT COUNT(*) FROM time_track_client_tokens WHERE scope_family = 'chat'"));
+            if ($connection->getDatabasePlatform() instanceof AbstractMySQLPlatform) {
+                self::assertSame(0, (int) $connection->fetchOne("SELECT COUNT(*) FROM time_track_client_tokens WHERE credential_id = 'app-cred-late'"), 'the host\'s snapshot does not see the new time session (the case of the audit)');
+            }
+
+            self::assertSame(1, $revoker->revokeByCredential('app-cred-late', $this->user), 'the credential\'s own time token');
+            $connection->commit();
+        } finally {
+            if ($connection->isTransactionActive()) {
+                $connection->rollBack(); // @phpstan-ignore frankenphp.worker.noRollbackAfterNestedBegin (the test plays the host's transaction)
+            }
+        }
+
+        self::assertSame(['app-cred-kept'], $observer->fetchFirstColumn('SELECT credential_id FROM time_track_client_tokens'), 'the chat token of the device signed in since ended with it; the other credential\'s token kept');
+        $observer->close();
+    }
+
+    /**
+     * Audit ZHS-1 (2.10.1): the credential's locking read locks that credential's rows and leaves another credential of the
+     * same owner free. The plan is printed (EXPLAIN) and the credential index is asserted on MySQL / MariaDB.
+     */
+    public function testTheCredentialLockLeavesOtherCredentialsFree(): void
+    {
+        $auth = self::getContainer()->get(ClientAuthService::class);
+        self::assertInstanceOf(ClientAuthService::class, $auth);
+        for ($i = 0; $i < 30; ++$i) {
+            $auth->issueToken($this->user, ClientType::Desktop, sprintf('app-cred-%02d', $i));
+        }
+        $connection = $this->entityManager()->getConnection();
+        $mysql      = $connection->getDatabasePlatform() instanceof AbstractMySQLPlatform;
+        if ($mysql) {
+            $connection->fetchAllAssociative('ANALYZE TABLE time_track_client_tokens');
+        } else {
+            $connection->executeStatement('ANALYZE time_track_client_tokens');
+        }
+        $mine  = (string) $connection->fetchOne("SELECT id FROM time_track_client_tokens WHERE credential_id = 'app-cred-03'");
+        $other = (string) $connection->fetchOne("SELECT id FROM time_track_client_tokens WHERE credential_id = 'app-cred-17'");
+        $store = self::getContainer()->get(DoctrineOrmClientTokenRepository::class);
+        self::assertInstanceOf(DoctrineOrmClientTokenRepository::class, $store);
+        $probe = $this->otherConnection();
+
+        $plan = $this->explain($connection, 'SELECT id FROM time_track_client_tokens WHERE credential_id = ? ORDER BY id ASC', ['app-cred-03']);
+        fwrite(STDERR, "\n[ZHS-1] EXPLAIN credential read (" . $connection->getDatabasePlatform()::class . '): ' . json_encode($plan) . "\n");
+        if ($mysql) {
+            self::assertSame('time_track_client_tokens_credential_idx', $plan[0]['key'] ?? null, (string) json_encode($plan));
+            self::assertSame('ref', $plan[0]['type'] ?? null, (string) json_encode($plan));
+        }
+
+        $locked = $store->inTransaction(fn (): array => [$store->lockSessionsByCredentialId('app-cred-03'), $this->lockedElsewhere($probe, $mine), $this->lockedElsewhere($probe, $other)]);
+        self::assertCount(1, $locked[0]);
+        self::assertTrue($locked[1], 'the credential\'s own row is locked');
+        self::assertFalse($locked[2], 'another credential of the owner is free');
+        $probe->close();
     }
 
     /**
