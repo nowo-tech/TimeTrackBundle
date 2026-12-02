@@ -207,7 +207,7 @@ POST /api/time-track/v1/device/exchange
 Authorization: Bearer <time token>
 Content-Type: application/json
 
-{"families": ["chat", {"family": "tasks", "scopes": ["tasks:board"]}]}
+{"families": ["chat", {"family": "tasks", "scopes": ["task-board:read", "task-board:write"]}]}
 ```
 
 - `families`: a list of 1 to 16 entries, each a family key or `{family, scopes?}`; a family at most once. Without
@@ -386,7 +386,7 @@ Every other field is unchanged; without a provider the response has no `notifica
 ```json
 {"userId": "42", "scopeFamily": "chat", "scopes": ["chat:read"], "context": "org:7f9c…",
  "modules": {"time": true, "chat": true, "tasks": true},
- "grantableScopes": {"time": ["time:read"], "chat": ["chat:read"], "tasks": ["tasks:read"]},
+ "grantableScopes": {"time": ["time:read"], "chat": ["chat:read"], "tasks": ["task-board:read"]},
  "notifications": {"chatPreviewMax": "sender", "tasksPreviewMax": "sender"}}
 ```
 
@@ -547,7 +547,7 @@ X-Beacon-Context: org:<uuid>            (optional; the host's context header)
 ```json
 {"userId": "42", "scopeFamily": "chat", "scopes": ["chat:read", "chat:write"], "context": "org:7f9c…",
  "modules": {"time": false, "chat": true, "tasks": true},
- "grantableScopes": {"chat": ["chat:read", "chat:write"], "tasks": ["tasks:read", "tasks:write"]}}
+ "grantableScopes": {"chat": ["chat:read", "chat:write"], "tasks": ["task-board:read", "task-board:write"]}}
 ```
 
 - **Any family's token** (time, chat, tasks, …) of the person; also the unversioned `/api/time-track/me/capabilities`.

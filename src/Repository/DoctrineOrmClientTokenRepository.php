@@ -12,6 +12,7 @@ use Doctrine\ORM\Query;
 use Doctrine\Persistence\ManagerRegistry;
 use Nowo\TimeTrackBundle\Doctrine\DoctrineUserReferenceResolver;
 use Nowo\TimeTrackBundle\Doctrine\OwnedRows;
+use Nowo\TimeTrackBundle\Doctrine\OwnerIdColumn;
 use Nowo\TimeTrackBundle\Doctrine\RecoveringFlusher;
 use Nowo\TimeTrackBundle\Doctrine\TimeTrackSavepoint;
 use Nowo\TimeTrackBundle\Dto\ClientSessionRecord;
@@ -238,29 +239,17 @@ final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepo
      */
     public function findDeviceSessions(string $ownerId, string $deviceKey): array
     {
-        if ($ownerId === '' || $deviceKey === '' || !DoctrineUserReferenceResolver::isExactId($ownerId)) {
-            return [];
-        }
-        /** @var list<array<string, mixed>> $rows */
-        $rows = $this->entityManager->createQueryBuilder()
-            ->select('t.id AS id', 'IDENTITY(t.user) AS ownerId', 't.credentialId AS credentialId', 't.clientType AS clientType', 't.scopeFamily AS scopeFamily', 't.deviceKey AS deviceKey')
-            ->from(ClientToken::class, 't')
-            ->where('t.deviceKey = :key OR t.id = :key')
-            ->setParameter('key', $deviceKey)
-            ->orderBy('t.id', 'ASC')
-            ->getQuery()
-            ->getArrayResult();
-        $sessions = [];
-        foreach ($rows as $row) {
-            $owner = $row['ownerId'] ?? null;
-            $id    = $row['id'] ?? null;
-            if (!is_string($id) || !is_string($owner) && !is_int($owner) || (string) $owner !== $ownerId || ($row['deviceKey'] !== $deviceKey && $id !== $deviceKey)) {
-                continue;
-            }
-            $sessions[] = $this->sessionRecord($id, $ownerId, $row);
-        }
+        return $this->deviceSessions($ownerId, $deviceKey, false);
+    }
 
-        return $sessions;
+    /**
+     * Since 2.9.0 (audit ZHP-L1): {@see self::findDeviceSessions()} as a locking read (`SELECT … FOR UPDATE`, in id
+     * order, narrowed by owner in SQL so only that owner's rows are locked), which sees the latest committed rows even
+     * inside a host transaction that already holds an older REPEATABLE READ snapshot.
+     */
+    public function lockDeviceSessions(string $ownerId, string $deviceKey): array
+    {
+        return $this->deviceSessions($ownerId, $deviceKey, true);
     }
 
     /**
@@ -340,6 +329,45 @@ final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepo
             ->setParameter('credential', $credentialId)
             ->getQuery()
             ->getSingleScalarResult();
+    }
+
+    /**
+     * The sessions of one device of one owner (expired ones included), read as scalars and never with a token hash; the
+     * owner is matched in SQL (a value the owner column cannot store matches nothing) and again byte for byte in PHP, as
+     * is the device key.
+     *
+     * @param bool $lock Lock the rows read (`FOR UPDATE`, in id order); needs a transaction
+     *
+     * @return list<ClientSessionRecord>
+     */
+    private function deviceSessions(string $ownerId, string $deviceKey, bool $lock): array
+    {
+        if ($ownerId === '' || $deviceKey === '' || !DoctrineUserReferenceResolver::isExactId($ownerId) || !OwnerIdColumn::accepts($this->entityManager, ClientToken::class, $ownerId)) {
+            return [];
+        }
+        $query = $this->entityManager->createQueryBuilder()
+            ->select('t.id AS id', 'IDENTITY(t.user) AS ownerId', 't.credentialId AS credentialId', 't.clientType AS clientType', 't.scopeFamily AS scopeFamily', 't.deviceKey AS deviceKey')
+            ->from(ClientToken::class, 't')
+            ->where('IDENTITY(t.user) = :owner')
+            ->andWhere('t.deviceKey = :key OR t.id = :key')
+            ->setParameter('owner', $ownerId)
+            ->setParameter('key', $deviceKey)
+            ->orderBy('t.id', 'ASC')
+            ->getQuery();
+        /** @var list<array<string, mixed>> $rows */
+        $rows     = ($lock ? $query->setLockMode(LockMode::PESSIMISTIC_WRITE) : $query)->getArrayResult();
+        $sessions = [];
+        foreach ($rows as $row) {
+            $owner = $row['ownerId'] ?? null;
+            $id    = $row['id'] ?? null;
+            // Only a case-folding collation (MySQL / MariaDB suites) returns a look-alike owner or device key here.
+            if (!is_string($id) || !is_string($owner) && !is_int($owner) || (string) $owner !== $ownerId || ($row['deviceKey'] !== $deviceKey && $id !== $deviceKey)) {
+                continue; // @codeCoverageIgnore
+            }
+            $sessions[] = $this->sessionRecord($id, $ownerId, $row);
+        }
+
+        return $sessions;
     }
 
     /**

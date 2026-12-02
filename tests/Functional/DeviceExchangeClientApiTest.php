@@ -450,6 +450,11 @@ final class DeviceExchangeClientApiTest extends FunctionalTestCase
         self::assertSame([], $store->findDeviceSessions('', 'device-1'));
         self::assertSame([], $store->findDeviceSessions(' ' . $this->user->getId(), 'device-1'), 'a look-alike id finds nothing');
         self::assertSame([], $store->findDeviceSessions((string) $this->user->getId(), ''));
+        self::assertSame([], $store->findDeviceSessions('nobody', 'device-1'), 'an id the owner column cannot store finds nothing');
+        // Audit ZHP-L1: the locking variant the device cascade reads with (inside a transaction).
+        $locked = $store->inTransaction(static fn (): array => $store->lockDeviceSessions((string) $other->getId(), 'device-1'));
+        self::assertSame(['theirs'], array_map(static fn (ClientSessionRecord $s): ?string => $s->credentialId, $locked));
+        self::assertSame([], $store->lockDeviceSessions('', 'device-1'));
         self::assertSame(1, $store->countByCredentialId('mine'));
     }
 

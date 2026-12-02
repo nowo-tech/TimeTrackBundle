@@ -83,7 +83,8 @@ use const PHP_BINARY;
  * - 2.9.0: two processes exchanging the same time token at once mint one family token (the other answers
  *   `exchange_in_progress`); an exchange behind the time token's row lock fails with nothing minted; two processes voiding
  *   the same imported entries in bulk void each exactly once (one revision each); audit ZHK-L1: a sign-out while another
- *   process's exchange holds the time token's lock waits for it and ends the tokens it committed.
+ *   process's exchange holds the time token's lock waits for it and ends the tokens it committed; audit ZHP-L1: a revocation
+ *   inside a host transaction with an older snapshot still ends the tokens an exchange committed since.
  */
 final class LoadReadinessDatabaseTest extends FunctionalTestCase
 {
@@ -625,6 +626,41 @@ final class LoadReadinessDatabaseTest extends FunctionalTestCase
         self::assertTrue($ended);
         self::assertGreaterThan(0.5, $waited, 'the cascade waited for the exchange\'s lock');
         self::assertSame(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM time_track_client_tokens'), 'the minted chat token ended with the device');
+    }
+
+    /**
+     * Audit ZHP-L1: the host revokes the time session inside its own transaction, which already made a consistent read
+     * (MySQL / MariaDB REPEATABLE READ keep that snapshot), after another process's exchange committed a chat token for
+     * the device. The cascade reads the device's sessions with a locking read, which sees the latest committed rows
+     * whatever the snapshot, so the chat token ends with the device (up to the fix, the plain read used the host's older
+     * snapshot and the chat token stayed valid).
+     */
+    public function testARevocationInsideAnOlderHostSnapshotEndsWhatAnExchangeCommittedSince(): void
+    {
+        $auth = self::getContainer()->get(ClientAuthService::class);
+        self::assertInstanceOf(ClientAuthService::class, $auth);
+        $auth->issueToken($this->user, ClientType::Desktop, 'app-cred-exchange');
+        $connection = $this->entityManager()->getConnection();
+        $timeId     = (string) $connection->fetchOne("SELECT id FROM time_track_client_tokens WHERE scope_family = 'time'");
+        $revoker    = self::getContainer()->get(ClientTokenRevoker::class);
+        self::assertInstanceOf(ClientTokenRevoker::class, $revoker);
+
+        $connection->beginTransaction();
+        try {
+            self::assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM time_track_client_tokens'), 'the host\'s snapshot');
+            $reports = $this->workers('exchange', 1, 1);
+            self::assertSame([], $reports[0]['errors'], (string) json_encode($reports));
+            self::assertSame(1, $reports[0]['ok'], 'the other process committed its chat token');
+
+            self::assertSame(ClientSessionRevocation::Revoked, $revoker->revokeById($timeId, $this->user));
+            $connection->commit();
+        } finally {
+            if ($connection->isTransactionActive()) {
+                $connection->rollBack(); // @phpstan-ignore frankenphp.worker.noRollbackAfterNestedBegin (the test plays the host's transaction)
+            }
+        }
+
+        self::assertSame(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM time_track_client_tokens'), 'the chat token committed since the snapshot ended with the device');
     }
 
     /**

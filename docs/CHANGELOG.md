@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Changed (2.9.0, unreleased)](#changed-290-unreleased)
   - [Security (2.9.0, unreleased)](#security-290-unreleased)
   - [Tests (2.9.0, unreleased)](#tests-290-unreleased)
+  - [Documentation (2.9.0, unreleased)](#documentation-290-unreleased)
 - [[2.8.1] - 2026-12-02](#281---2026-12-02)
   - [Fixed](#fixed)
 - [[2.8.0] - 2026-12-01](#280---2026-12-01)
@@ -328,7 +329,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   credential behind a device's time sessions end the device's other sessions and its time session in one unit that
   locks the time token first (audited `token_revoked`, reasons `device_logout` / `device_revoked`) and ask the host to
   revoke their credentials (`OrphanedCredentialRevokerInterface`, best effort).
-  `DeviceClientTokenRepositoryInterface::lockRowById()` / `findSessionsByCredentialId()`.
+  `DeviceClientTokenRepositoryInterface::lockRowById()` / `lockDeviceSessions()` / `findSessionsByCredentialId()`.
 - **Bulk void access check** (audit ZHK-L3): `Event\ImportedTimeEntriesVoidAccessCheckEvent`
   (`TimeTrackEvents::IMPORTED_TIME_ENTRIES_VOID_ACCESS_CHECK`, denied by default) and the optional tenant filter
   `ImportedTimeEntryCriteria::$scopeKey` (bound into the cursor).
@@ -376,6 +377,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **I1:** the exchange without `client_api.capabilities.provider` grants every registered family: the container build
     now logs it, and the docs recommend a provider. **I2:** a minted family token never expires after its time token.
     **I4:** the bulk void vs a timesheet submission is documented as a residual risk (CONCURRENCY.md).
+- Pre-tag audit ZHP (unreleased code, no advisory):
+  - **L1:** called inside a host transaction that had already made a consistent read (MySQL / MariaDB REPEATABLE
+    READ), `revokeById()`, `revokeSession()` or `revokeByCredential()` read the device's sessions from the host's older
+    snapshot and could leave the family tokens an exchange committed since valid. The cascade now reads them with a
+    locking read (`DeviceClientTokenRepositoryInterface::lockDeviceSessions()`, `FOR UPDATE` in id order, narrowed by
+    owner), which sees the latest committed rows; the locks are still taken time row first, then the family rows by id.
+  - **I2:** a host rollback after the cascade is documented (CONCURRENCY.md): the token rows come back, but their
+    credentials were already revoked, so they answer `401`.
+  - **I3:** CONFIGURATION.md says the missing-capabilities-provider warning goes only to the container compiler log.
 
 ### Tests (2.9.0, unreleased)
 
@@ -386,6 +396,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   leaves no token (L1); a host minter's `InvalidArgumentException` is not a `400` (L2); the bulk void is denied by default
   and narrows to one tenant scope (L3); the compiler log without a capabilities provider (I1); a minted token's expiry
   capped at its time token's (I2).
+- Audit ZHP-L1: in `LoadReadinessDatabaseTest`, a revocation inside a host transaction with an older snapshot ends the
+  chat token another process's exchange committed since (MySQL 8.4, MariaDB 11.4, PostgreSQL 16).
+
+### Documentation (2.9.0, unreleased)
+
+- CLIENT-API.md: the `tasks` family examples use the TaskBoard client scopes `task-board:read` / `task-board:write`
+  (what Beacon registers and Beacon Desktop sends) instead of the illustrative `tasks:board` / `tasks:read`.
 
 ## [2.8.1] - 2026-12-02
 
