@@ -2,6 +2,7 @@
 
 ## Table of contents
 
+- [To 2.11.0](#to-2110)
 - [To 2.10.2](#to-2102)
 - [To 2.10.1](#to-2101)
 - [To 2.10.0](#to-2100)
@@ -146,6 +147,26 @@
 - [To 1.3.0](#to-130)
   - [Twig Extra Bundle (REQ-TWIG-004)](#twig-extra-bundle-req-twig-004)
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
+
+## To 2.11.0
+
+From **2.10.x** (a minor: no schema change, no BC break).
+
+- **Provider mode only (`timesheets.scope_mode: provider` with a `scope_provider`).** A claim
+  (`ImportedTimeEntryClaim` in `upsert*()`, or `moveToUser()`) now takes a person's entry stored under the claim's own
+  `scopeKey` and re-scopes it to your provider's `scopeKeyForTask()` for the claimant (which must be among its
+  `scopesFor()`). Such claims were a `Mismatch` / `refusedScope` before. Keep passing in the claim exactly the scope you
+  stored the person's rows under at import (the board's tenant key): that equality is what lets the entry move. Entries
+  of other users, other scopes, no scope or deleted users stay as in 2.10.
+- **Audit:** `TimeEntryImportedEvent::getPreviousScopeKey()` gives the import scope of a re-scoped entry (its new scope
+  is the entry's); `TimeEntriesMovedEvent::getRescopedCount()` / `ImportedTimeEntryMoveResult::$rescoped` count the moved
+  rows that changed scope. Store them with the rest of the event if you keep an audit trail.
+- **Locks:** with re-scoping on, a batch with a claim runs under the claimants' owner locks also when timesheets are
+  off, and each re-scoped entry is locked (`FOR UPDATE`) in that unit. Call the writer outside your own long
+  transactions, as before.
+- **Custom stores:** implement `Repository\ImportedTimeEntryRescopingOwnerRepositoryInterface` to get the re-scope;
+  without it claims behave as in 2.10. `scope_mode: single`, no provider, or an `ImportedTimeEntryWriter` you build
+  yourself (new last argument `$rescopeClaimedPeople`, default false): no change.
 
 ## To 2.10.2
 

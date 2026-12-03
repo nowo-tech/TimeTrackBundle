@@ -50,7 +50,7 @@ use function substr;
 /**
  * Doctrine ORM store of the closed time entries (pages in the database, REQ-PERF-001).
  */
-final readonly class DoctrineOrmTimeEntryRepository implements FilteredImportedTimeEntryRepositoryInterface, LatestTimeEntryRepositoryInterface, ScopeBackfillRepositoryInterface, EntryOwnersRepositoryInterface, TaskEffortRepositoryInterface, LockingOverlappingTimeEntryRepositoryInterface, UserSerialisedTimeEntryRepositoryInterface, FormerPersonTimeEntryRepositoryInterface, ImportedTimeEntryOwnerRepositoryInterface, TaskTimeMoveRepositoryInterface, LockingFindableTimeEntryRepositoryInterface, OriginFilteredTimeEntryRepositoryInterface, TasklessScopedTimeEntryRepositoryInterface, ImportedTimeEntryVoidStoreInterface
+final readonly class DoctrineOrmTimeEntryRepository implements FilteredImportedTimeEntryRepositoryInterface, LatestTimeEntryRepositoryInterface, ScopeBackfillRepositoryInterface, EntryOwnersRepositoryInterface, TaskEffortRepositoryInterface, LockingOverlappingTimeEntryRepositoryInterface, UserSerialisedTimeEntryRepositoryInterface, FormerPersonTimeEntryRepositoryInterface, ImportedTimeEntryRescopingOwnerRepositoryInterface, TaskTimeMoveRepositoryInterface, LockingFindableTimeEntryRepositoryInterface, OriginFilteredTimeEntryRepositoryInterface, TasklessScopedTimeEntryRepositoryInterface, ImportedTimeEntryVoidStoreInterface
 {
     /** Since 1.12: task ids bound in one `IN (...)` of a task-scope removal (below every driver's parameter limit). */
     public const TASK_IDS_PER_QUERY = 1000;
@@ -841,6 +841,46 @@ final readonly class DoctrineOrmTimeEntryRepository implements FilteredImportedT
         } else {
             $update->set('e.user', 'NULL')->set('e.personRef', ':toRef')->set('e.personNameSnapshot', ':toName')->setParameter('toRef', $toPersonRef)->setParameter('toName', $toPersonName);
         }
+        $changed = (int) TimeTrackSavepoint::execute($update->getQuery(), $this->entityManager);
+        $this->detachRemoved($entryIds);
+
+        return $changed;
+    }
+
+    /**
+     * Since 2.11.0 (TT-CLAIM-RESCOPE): {@see ImportedTimeEntryRescopingOwnerRepositoryInterface::findForClaim()}. A query (not
+     * `refresh()`, which keeps a stale copy of a deleted row) with the write lock and the refresh hint.
+     */
+    public function findForClaim(string $id): ?TimeEntry
+    {
+        $entry = $this->entityManager->createQueryBuilder()
+            ->select('e')
+            ->from(TimeEntry::class, 'e')
+            ->where('e.id = :id')
+            ->setParameter('id', $id)
+            ->getQuery()
+            ->setLockMode(LockMode::PESSIMISTIC_WRITE)
+            ->setHint(Query::HINT_REFRESH, true)
+            ->getOneOrNullResult();
+        if (!$entry instanceof TimeEntry) {
+            $this->detachRemoved([$id]);
+
+            return null;
+        }
+
+        return $entry;
+    }
+
+    /**
+     * Since 2.11.0 (TT-CLAIM-RESCOPE): {@see ImportedTimeEntryRescopingOwnerRepositoryInterface::applyOwnerClaimRescoped()}.
+     */
+    public function applyOwnerClaimRescoped(array $entryIds, string $fromPersonRef, object $toUser, string $fromScopeKey, string $toScopeKey): int
+    {
+        $update = $this->entityManager->createQueryBuilder()->update(TimeEntry::class, 'e')
+            ->set('e.user', ':toUser')->set('e.personRef', 'NULL')->set('e.personNameSnapshot', 'NULL')->set('e.scopeKey', ':toScope')
+            ->where('e.id IN (:ids)')->andWhere('e.user IS NULL')->andWhere('e.personRef = :fromRef')->andWhere('e.scopeKey = :fromScope')
+            ->setParameter('ids', $entryIds)->setParameter('toUser', $toUser)->setParameter('toScope', ScopeKeys::assertUsable($toScopeKey))
+            ->setParameter('fromRef', $fromPersonRef)->setParameter('fromScope', $fromScopeKey);
         $changed = (int) TimeTrackSavepoint::execute($update->getQuery(), $this->entityManager);
         $this->detachRemoved($entryIds);
 

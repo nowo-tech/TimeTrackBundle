@@ -400,6 +400,7 @@ $rows = $people->export($personId);
 | a claim, with the entry's reference and exactly its scope (with a scope provider, also among `scopesFor()` of the user) | a former person | claim: the user owns it, the snapshot goes |
 | a claim, with the entry's reference and exactly its scope | a deleted user | the same id: back to them; another: mismatch |
 | a claim with another reference or scope, or with a scope on an entry that has none | an ownerless entry | mismatch |
+| since 2.11.0, provider mode: a claim with the entry's reference whose `scopeKey` is exactly the entry's scope, the provider giving another key for the claimant (among its `scopesFor()`) | a former person (not a deleted user) | claim, and the entry moves to the provider's key (`getPreviousScopeKey()` on the event) |
 | a person | a user | mismatch: use `moveToPerson()` |
 | a person, same reference and scope | that person | update, name included |
 | a person, another reference or scope | a former person | mismatch |
@@ -464,10 +465,11 @@ $result = $writer->moveToPerson($source, $user, $person, ['clickup-1', 'clickup-
 // $result->moved, keptLocked, refusedScope, secondsMoved
 ```
 
-- **Never deletes.** Only the owner columns change: seconds, times, task, description, external id and scope stay. One transaction, nested into yours when there is one. Bulk statements, no flush; loaded rows of a move are detached, so read them again, and a change you had pending on one is not written. The rows being moved are locked by primary key until the commit, so a concurrent move or sync of those same rows waits, and nothing else does.
+- **Never deletes.** Only the owner columns change: seconds, times, task, description, external id and scope stay (except the 2.11.0 re-scope on claim, below). One transaction, nested into yours when there is one. Bulk statements, no flush; loaded rows of a move are detached, so read them again, and a change you had pending on one is not written. The rows being moved are locked by primary key until the commit, so a concurrent move or sync of those same rows waits, and nothing else does.
 - Only `source = import` rows of exactly that source that the `from` owner holds now, and never an anonymised one.
 - **Period lock:** a row in a locked or submitted period, of its current owner or of the new user, stays and counts in `keptLocked`. There is no exception. With timesheets off it is always 0.
 - **Scope, the claim's rule:** the row's scope must be exactly the target's, a null one included (the scope provider's for that task when it gives one, else the one you pass), and **with a scope provider it must be among `scopesFor()` of the new user**. Otherwise the row stays and counts in `refusedScope`. With no provider you vouch for the scope you pass, and a row with no scope moves when you pass none. A deleted user's reference (`user:<id>`) only goes back to that same id.
+- **Re-scope on claim (2.11.0, `timesheets.scope_mode: provider` with a `scope_provider`):** `moveToUser()` also takes a person's row whose scope is exactly the claim's `scopeKey` (the scope you stored the person under at import) and writes the provider's key for the new user (it must be among `scopesFor()`), with the period lock read for the new user in that key. It counts in `moved` and `rescoped` (`TimeEntriesMovedEvent::getRescopedCount()`). The same rule applies to a claim in `upsert*()`. `moveBetweenUsers()` and `moveToPerson()` never re-scope: their rows have an owner, so a scope that differs stays refused.
 - **Source and ids are compared exactly**, also on a case-insensitive collation. `$externalIds` must be strings of the id pattern: anything else throws `InvalidImportedTimeEntryException` (`externalIds`, `pattern`).
 - **A move to a person writes the name only on the rows it moves,** so one reference can hold two names.
 - **A row that stayed mismatches the next sync's row for the new owner:** use `upsertMany($rows, skipMismatches: true)`, and read `$result->mismatched`: skipped rows leave only that count and a warning in the log.

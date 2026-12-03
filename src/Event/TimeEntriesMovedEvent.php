@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\TimeTrackBundle\Event;
 
+use Nowo\TimeTrackBundle\Import\ImportedTimeEntryClaim;
 use Nowo\TimeTrackBundle\Import\ImportedTimeEntryMoveResult;
 use Symfony\Contracts\EventDispatcher\Event;
 
@@ -90,6 +91,15 @@ final class TimeEntriesMovedEvent extends Event
     public function getRefusedCount(): int
     {
         return $this->result->refusedScope;
+    }
+
+    /**
+     * Since 2.11.0 (TT-CLAIM-RESCOPE): of the moved entries, those a claim moved from its own scope (the host's import scope,
+     * {@see ImportedTimeEntryClaim::$scopeKey}) to the scope provider's key for the new user.
+     */
+    public function getRescopedCount(): int
+    {
+        return $this->result->rescoped;
     }
 
     /**

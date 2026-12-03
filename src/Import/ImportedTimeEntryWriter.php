@@ -24,6 +24,7 @@ use Nowo\TimeTrackBundle\Port\Internal\UserReferenceResolverInterface;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmTimeEntryRepository;
 use Nowo\TimeTrackBundle\Repository\FilteredImportedTimeEntryStoreInterface;
 use Nowo\TimeTrackBundle\Repository\ImportedTimeEntryOwnerRepositoryInterface;
+use Nowo\TimeTrackBundle\Repository\ImportedTimeEntryRescopingOwnerRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\ImportedTimeEntryStoreInterface;
 use Nowo\TimeTrackBundle\Repository\TimeEntryRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\UserSerialisedTimeEntryRepositoryInterface;
@@ -41,9 +42,11 @@ use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 use function array_chunk;
 use function array_map;
 use function array_reverse;
+use function array_values;
 use function count;
 use function in_array;
 use function is_string;
+use function ksort;
 use function mb_check_encoding;
 use function mb_substr;
 use function preg_match;
@@ -52,6 +55,9 @@ use function strcmp;
 use function strlen;
 use function strtolower;
 use function uksort;
+use function usort;
+
+use const SORT_STRING;
 
 /**
  * Since 1.11: writes imported time entries ({@see TimeEntrySource::Import}), idempotently by
@@ -72,6 +78,12 @@ use function uksort;
  * never as a side effect), and `removeForUser()` is for re-association only. Each respects the period lock as stated
  * on it and is recorded by {@see TimeEntriesRemovedEvent} (count, seconds, owners, people, actor) and a log line of counts;
  * the bundle keeps no audit table of its own, so the host stores the event.
+ *
+ * Since 2.11.0 (TT-CLAIM-RESCOPE, `timesheets.scope_mode: provider` with a `scope_provider`): a claim of a person's
+ * entry ({@see ImportedTimeEntryClaim} in an upsert, or {@see self::moveToUser()}) re-scopes it to the provider's key
+ * for the claimant when the entry has no owner, holds that exact person reference, is not a deleted user's, and its
+ * stored scope equals, byte for byte, the claim's `scopeKey`: the scope the host gave the person at import and vouches
+ * for again in the claim. Every other entry keeps the rule of {@see self::transition()} (Mismatch / refused).
  */
 final readonly class ImportedTimeEntryWriter
 {
@@ -106,6 +118,9 @@ final readonly class ImportedTimeEntryWriter
     private const TRANSITION_FROZEN   = 'frozen';
     private const TRANSITION_MISMATCH = 'mismatch';
 
+    /** Since 2.11.0 (TT-CLAIM-RESCOPE): a claim that also moves the entry from the host's import scope to the provider's. */
+    private const TRANSITION_RESCOPE = 'rescope';
+
     /** Since 1.16: rows one read of a move handles. */
     private const MOVE_BATCH = 500;
 
@@ -116,6 +131,10 @@ final readonly class ImportedTimeEntryWriter
      *
      * @param bool $keepVoided Since 2.9.0 (TT-VOID-IMPORTED): `imports.voidable` — the `remove*()` methods keep voided
      *                         entries (a provider entry removed upstream stays voided; nothing voided is ever deleted)
+     * @param bool $rescopeClaimedPeople Since 2.11.0 (TT-CLAIM-RESCOPE): set by the bundle with `timesheets.scope_mode:
+     *                                   provider` and a `scope_provider` (never with `single`, nor without a provider): a
+     *                                   claim re-scopes a person's entry stored under the claim's own scope to the provider's
+     *                                   key for the claimant (see the class description). Off: the rule of 2.10
      */
     public function __construct(
         TimeEntryRepositoryInterface $repository,
@@ -127,6 +146,7 @@ final readonly class ImportedTimeEntryWriter
         private ?TimesheetScopeProviderInterface $scopeProvider = null,
         ?UserReferenceResolverInterface $userReferences = null,
         private bool $keepVoided = false,
+        private bool $rescopeClaimedPeople = false,
     ) {
         if (!$repository instanceof ImportedTimeEntryStoreInterface) {
             throw new LogicException('Imported time entries require a repository implementing ImportedTimeEntryStoreInterface.');
@@ -253,6 +273,9 @@ final readonly class ImportedTimeEntryWriter
      * ({@see UserSerialisedTimeEntryRepositoryInterface}); as it is otherwise. Rows of a person with no account have no
      * user row to lock: the guard's ownerless rule reads them without a lock (HIGH-LOAD "Known issues").
      *
+     * Since 2.11.0 (TT-CLAIM-RESCOPE) a batch with a claim also runs under these locks with the period locks off when a
+     * claim may re-scope ({@see self::canRescope()}): the re-scoped entries are then locked in this same unit.
+     *
      * @template T
      *
      * @param list<array{0: ImportedTimeEntryClaim|ImportedTimeEntryPerson|UserInterface, 1: ImportedTimeEntryData}> $rows
@@ -263,7 +286,7 @@ final readonly class ImportedTimeEntryWriter
     private function underOwnerLocks(array $rows, callable $unit): mixed
     {
         $store = $this->repository;
-        if (!$store instanceof UserSerialisedTimeEntryRepositoryInterface || $this->periodLockGuard?->isEnabled() !== true) {
+        if (!$store instanceof UserSerialisedTimeEntryRepositoryInterface || ($this->periodLockGuard?->isEnabled() !== true && !$this->hasRescopableClaim($rows))) {
             return $unit();
         }
         $users = [];
@@ -283,6 +306,37 @@ final readonly class ImportedTimeEntryWriter
         }
 
         return $run();
+    }
+
+    /**
+     * Since 2.11.0: whether a row of the batch is a claim this writer may re-scope.
+     *
+     * @param list<array{0: ImportedTimeEntryClaim|ImportedTimeEntryPerson|UserInterface, 1: ImportedTimeEntryData}> $rows
+     */
+    private function hasRescopableClaim(array $rows): bool
+    {
+        if (!$this->canRescope()) {
+            return false;
+        }
+        foreach ($rows as [$owner]) {
+            if ($owner instanceof ImportedTimeEntryClaim) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Since 2.11.0 (TT-CLAIM-RESCOPE): re-scoping is on (bundle wiring with a scope provider) and the store can take the
+     * owner's lock and lock an entry by id in that unit; otherwise a claim keeps the rule of 2.10.
+     */
+    private function canRescope(): bool
+    {
+        return $this->rescopeClaimedPeople
+            && $this->scopeProvider instanceof TimesheetScopeProviderInterface
+            && $this->repository instanceof UserSerialisedTimeEntryRepositoryInterface
+            && $this->repository instanceof ImportedTimeEntryRescopingOwnerRepositoryInterface;
     }
 
     /**
@@ -314,6 +368,7 @@ final readonly class ImportedTimeEntryWriter
             }
             $plan[] = [$owner, $user, $scopeKey, $data, $existing, $transition];
         }
+        $plan = $this->lockRescopes($plan, $skipMismatches);
 
         $results = [];
         $write   = [];
@@ -340,14 +395,16 @@ final readonly class ImportedTimeEntryWriter
             }
             $previousSeconds = $existing->getDurationSeconds();
             $previousTask    = $existing->getTaskId();
-            $claimed         = $transition === self::TRANSITION_CLAIM;
+            $previousScope   = $existing->getScopeKey();
+            $claimed         = $transition === self::TRANSITION_CLAIM || $transition === self::TRANSITION_RESCOPE;
             $renamed         = $owner instanceof ImportedTimeEntryPerson && $transition === self::TRANSITION_KEEP && $existing->getPersonName() !== $owner->name;
             if ($transition === self::TRANSITION_FROZEN || (!$existing->differsFromImport($data) && !$claimed && !$renamed)) {
                 $results[] = new ImportedTimeEntryResult($existing, ImportedTimeEntryOutcome::Unchanged);
                 ++$counts['unchanged'];
                 continue;
             }
-            // The stored entry may not leave a locked period, and the new data may not enter one.
+            // The stored entry may not leave a locked period, and the new data may not enter one. Since 2.11.0 a re-scoped
+            // claim reads the stored entry in its stored scope and the claimant in the target scope (`$scopeKey`).
             if ($this->isEntryLocked($existing, $data) || ($user instanceof UserInterface && $this->isLocked($user, $scopeKey, $data->startedAt))) {
                 $results[] = new ImportedTimeEntryResult($existing, ImportedTimeEntryOutcome::Locked);
                 ++$counts['locked'];
@@ -364,7 +421,7 @@ final readonly class ImportedTimeEntryWriter
             }
             $write[]   = $existing;
             $results[] = new ImportedTimeEntryResult($existing, ImportedTimeEntryOutcome::Updated);
-            $events[]  = new TimeEntryImportedEvent($existing, ImportedTimeEntryOutcome::Updated, $previousSeconds, $previousTask !== $existing->getTaskId() ? $previousTask : null);
+            $events[]  = new TimeEntryImportedEvent($existing, ImportedTimeEntryOutcome::Updated, $previousSeconds, $previousTask !== $existing->getTaskId() ? $previousTask : null, $transition === self::TRANSITION_RESCOPE ? $previousScope : null);
             ++$counts['updated'];
         }
 
@@ -374,6 +431,49 @@ final readonly class ImportedTimeEntryWriter
         }
 
         return [$results, $events, $counts, $write];
+    }
+
+    /**
+     * Since 2.11.0 (TT-CLAIM-RESCOPE): the entries a claim would re-scope, locked (`SELECT … FOR UPDATE`) in id order inside
+     * the owners' unit (owner rows first, then these entries: the documented order) and judged again on what the lock read.
+     * A concurrent claim, move or removal committed between the plan's read and the lock is seen: the entry then follows
+     * {@see self::transition()} as it is now (Mismatch for another owner, a plain claim, frozen), or, gone, is created.
+     *
+     * @param list<array{0: ImportedTimeEntryClaim|ImportedTimeEntryPerson|UserInterface, 1: UserInterface|null, 2: string|null, 3: ImportedTimeEntryData, 4: TimeEntry|null, 5: string|null}> $plan
+     *
+     * @return list<array{0: ImportedTimeEntryClaim|ImportedTimeEntryPerson|UserInterface, 1: UserInterface|null, 2: string|null, 3: ImportedTimeEntryData, 4: TimeEntry|null, 5: string|null}>
+     */
+    private function lockRescopes(array $plan, bool $skipMismatches): array
+    {
+        $rescopes = [];
+        foreach ($plan as $index => $step) {
+            if ($step[5] === self::TRANSITION_RESCOPE && $step[4] instanceof TimeEntry) {
+                $rescopes[] = [$index, $step[4]->getId()];
+            }
+        }
+        if ($rescopes === []) {
+            return $plan;
+        }
+        // Compared as strings, as the owner locks: every importer locks these entries in the same order.
+        usort($rescopes, static fn (array $a, array $b): int => strcmp($a[1], $b[1]));
+        $store = $this->repository;
+        foreach ($rescopes as [$index, $id]) {
+            [$owner, $user, $scopeKey, $data] = $plan[$index];
+            // canRescope() held when transition() answered RESCOPE: the store locks entries.
+            // @igor-ignore - I/O delegate (repository call); no worker state.
+            $locked = $store instanceof ImportedTimeEntryRescopingOwnerRepositoryInterface ? $store->findForClaim($id) : null;
+            try {
+                $transition = $locked instanceof TimeEntry ? $this->transition($locked, $owner, $user, $scopeKey, $data->externalId) : null;
+            } catch (ImportedEntryOwnerMismatchException $exception) {
+                if (!$skipMismatches) {
+                    throw $exception;
+                }
+                $transition = self::TRANSITION_MISMATCH;
+            }
+            $plan[$index] = [$owner, $user, $scopeKey, $data, $locked, $transition];
+        }
+
+        return array_values($plan);
     }
 
     /**
@@ -498,6 +598,9 @@ final readonly class ImportedTimeEntryWriter
      * the claim's), or with a provider is not among `scopesFor()` of the new owner, is refused and stays, and a deleted user's reference only goes back to that same id. A row in a locked or
      * submitted period, of the deleted user or of the new owner, stays.
      *
+     * Since 2.11.0 (TT-CLAIM-RESCOPE, provider mode) a person's row in exactly the claim's scope moves to the provider's key
+     * for the new user ({@see self::isRescopable()}; the period lock read in that key; {@see ImportedTimeEntryMoveResult::$rescoped}).
+     *
      * @param list<string>|null $externalIds only these entries, when given
      *
      * @throws InvalidImportedTimeEntryException when the source breaks a rule (nothing written)
@@ -618,11 +721,12 @@ final readonly class ImportedTimeEntryWriter
                 $after = '';
                 // Until a read finds nothing: a locking read that waited can return fewer rows than its limit.
                 do {
-                    $rows    = $store->findForOwnerMove($externalSource, $fromUserId, $fromRef, $chunk, $after, self::MOVE_BATCH);
-                    $move    = [];
-                    $seconds = 0;
-                    $kept    = 0;
-                    $refused = 0;
+                    $rows     = $store->findForOwnerMove($externalSource, $fromUserId, $fromRef, $chunk, $after, self::MOVE_BATCH);
+                    $move     = [];
+                    $rescoped = [];
+                    $seconds  = 0;
+                    $kept     = 0;
+                    $refused  = 0;
                     foreach ($rows as $row) {
                         $after = $row['id'];
                         // A MySQL collation may fold case, and a cast may match more: everything named is compared here too.
@@ -632,19 +736,38 @@ final readonly class ImportedTimeEntryWriter
                             // @codeCoverageIgnoreEnd
                         }
                         $scope = $toPerson instanceof ImportedTimeEntryPerson ? $toScope : ($toUser instanceof UserInterface ? $this->scopeProvider?->scopeKeyForTask($toUser, $row['taskId'], $row['boardId']) : null) ?? $toScope;
-                        if ($refuseAll || $row['scopeKey'] !== $scope || ($tenants !== null && !in_array($row['scopeKey'], $tenants, true))) {
+                        // Since 2.11.0 (TT-CLAIM-RESCOPE): a person's row (no owner: $fromUserId null, the claim's
+                        // $fromRef) in exactly the claim's scope goes to the provider's key for the new user.
+                        $rescope = $row['scopeKey'] !== $scope && $toUser instanceof UserInterface && $fromUserId === null
+                            && $this->isRescopable(TimeEntry::formerUserIdOf($fromRef), $row['scopeKey'], $toScope, $scope);
+                        $target = $rescope ? $scope : $row['scopeKey'];
+                        if ($refuseAll || $target !== $scope || ($tenants !== null && !in_array($target, $tenants, true))) {
                             ++$refused;
                             continue;
                         }
-                        if ($this->isMoveLocked($fromUserId, $fromRef, $toUserId, $row['scopeKey'], $row['startedAt'])) {
+                        if ($this->isMoveLocked($fromUserId, $fromRef, $toUserId, $row['scopeKey'], $target, $row['startedAt'])) {
                             ++$kept;
                             continue;
                         }
-                        $move[] = $row['id'];
+                        if ($rescope) {
+                            // Keyed with a prefix: a numeric scope key would otherwise become an int array key.
+                            $rescoped['s' . $target]['scope'] = (string) $target;
+                            $rescoped['s' . $target]['ids'][] = $row['id'];
+                        } else {
+                            $move[] = $row['id'];
+                        }
                         $seconds += (int) $row['seconds'];
                     }
                     $moved = $move === [] ? 0 : $store->applyOwnerMove($move, $fromUserId, $fromRef, $toUser, $toPerson?->ref, $toPerson?->name);
-                    $total = $total->merge(new ImportedTimeEntryMoveResult($moved, $kept, $refused, $seconds));
+                    $count = 0;
+                    ksort($rescoped, SORT_STRING);
+                    foreach ($rescoped as $group) {
+                        // Only reached through $rescope: a person's row ($fromRef), a user target, a store that re-scopes.
+                        if ($store instanceof ImportedTimeEntryRescopingOwnerRepositoryInterface && $fromRef !== null && $toUser instanceof UserInterface) {
+                            $count += $store->applyOwnerClaimRescoped($group['ids'], $fromRef, $toUser, (string) $toScope, $group['scope']);
+                        }
+                    }
+                    $total = $total->merge(new ImportedTimeEntryMoveResult($moved + $count, $kept, $refused, $seconds, $count));
                 } while ($rows !== []);
             }
 
@@ -653,7 +776,7 @@ final readonly class ImportedTimeEntryWriter
 
         if ($result->moved > 0 || $result->keptLocked > 0 || $result->refusedScope > 0) {
             $this->eventDispatcher?->dispatch(new TimeEntriesMovedEvent($externalSource, $fromUserId, $fromRef, $toUserId, $toPerson?->ref, $result, $actorId), TimeTrackEvents::TIME_ENTRIES_MOVED);
-            $this->logger->info('TimeTrack imported entries moved.', ['bundle' => 'nowo_time_track', 'moved' => $result->moved, 'kept' => $result->keptLocked, 'refused' => $result->refusedScope, 'has_actor' => $actorId !== null]);
+            $this->logger->info('TimeTrack imported entries moved.', ['bundle' => 'nowo_time_track', 'moved' => $result->moved, 'rescoped' => $result->rescoped, 'kept' => $result->keptLocked, 'refused' => $result->refusedScope, 'has_actor' => $actorId !== null]);
         }
 
         return $result;
@@ -672,8 +795,11 @@ final readonly class ImportedTimeEntryWriter
             : null;
     }
 
-    /** Since 1.16: whether the period lock keeps a row where it is, for its current owner or for the new user. */
-    private function isMoveLocked(?string $fromUserId, ?string $fromRef, ?string $toUserId, ?string $scopeKey, DateTimeImmutable $startedAt): bool
+    /**
+     * Since 1.16: whether the period lock keeps a row where it is, for its current owner in its stored scope or for the new
+     * user in the scope it lands in (since 2.11.0 the provider's key when the row is re-scoped, else the same scope).
+     */
+    private function isMoveLocked(?string $fromUserId, ?string $fromRef, ?string $toUserId, ?string $scopeKey, ?string $targetScope, DateTimeImmutable $startedAt): bool
     {
         $guard = $this->periodLockGuard;
         if (!$guard instanceof PeriodLockGuard || !$guard->isEnabled()) {
@@ -681,7 +807,7 @@ final readonly class ImportedTimeEntryWriter
         }
 
         return $guard->isMoveBlocked($fromUserId, $fromRef, $scopeKey, $startedAt)
-            || ($toUserId !== null && $guard->isMoveBlocked($toUserId, null, $scopeKey, $startedAt));
+            || ($toUserId !== null && $guard->isMoveBlocked($toUserId, null, $targetScope, $startedAt));
     }
 
     private function removeScope(ImportedTimeEntryScope $scope, ?string $actorId): int
@@ -715,7 +841,8 @@ final readonly class ImportedTimeEntryWriter
      * What an upsert may do to a stored entry, compared case-sensitively in PHP (a MySQL collation may not be). An entry
      * with a user only takes that user. An ownerless entry takes its own person, or a claim naming its reference in exactly its
      * scope (no scope on the row means no scope on the claim, so a claim cannot cross tenants). An entry of a deleted user, or with no identity, or anonymised, is frozen for a sync: `Unchanged`, so one row
-     * does not stop a batch and nobody can rewrite those hours.
+     * does not stop a batch and nobody can rewrite those hours. Since 2.11.0 a claim whose scope differs only because the
+     * provider keys the claimant elsewhere is a re-scope ({@see self::isRescopable()}).
      *
      * @throws ImportedEntryOwnerMismatchException
      */
@@ -749,18 +876,46 @@ final readonly class ImportedTimeEntryWriter
             return self::TRANSITION_KEEP;
         }
         if (!$owner instanceof ImportedTimeEntryClaim || $owner->personRef !== $personRef
-            || ($formerUser !== null && $formerUser !== UserIdResolver::getId($owner->user))
-            || $storedScope !== $scopeKey) {
+            || ($formerUser !== null && $formerUser !== UserIdResolver::getId($owner->user))) {
+            throw new ImportedEntryOwnerMismatchException($externalId);
+        }
+        $rescope = $storedScope !== $scopeKey;
+        if ($rescope && !$this->isRescopable($formerUser, $storedScope, $owner->scopeKey, $scopeKey)) {
             throw new ImportedEntryOwnerMismatchException($externalId);
         }
 
-        // Audit HM-M1: the provider's task answer says where the task is, not whether this user is there.
+        // Audit HM-M1: the provider's task answer says where the task is, not whether this user is there. Since 2.11.0 a
+        // re-scoped entry lands in the provider's key ($scopeKey), so that key must be one of the claimant's tenants.
         $tenants = $this->tenantsOf($owner->user);
-        if ($tenants !== null && !in_array($storedScope, $tenants, true)) {
+        if ($tenants !== null && !in_array($rescope ? $scopeKey : $storedScope, $tenants, true)) {
             throw new ImportedEntryOwnerMismatchException($externalId);
         }
 
-        return self::TRANSITION_CLAIM;
+        return $rescope ? self::TRANSITION_RESCOPE : self::TRANSITION_CLAIM;
+    }
+
+    /**
+     * Since 2.11.0 (TT-CLAIM-RESCOPE): whether a claim may move an ownerless person's entry from its stored scope to
+     * `$targetScope`. Every comparison is PHP `===` (byte for byte, never a collation):
+     *
+     * - re-scoping is on ({@see self::canRescope()}: bundle wiring with a scope provider, a store that locks);
+     * - the entry is a person's, not a deleted user's (`$formerUser` null);
+     * - the stored scope is not null and equals `$vouchedScope`, the scope the host itself gives in the claim
+     *   ({@see ImportedTimeEntryClaim::$scopeKey}) — the scope it stored the person's rows under at import, for the same
+     *   board's tenant. An entry with no scope, or another tenant's, never qualifies;
+     * - `$targetScope` is not null, usable, and differs from the stored one. With the provider on it is the provider's
+     *   answer for the claimant and the task (the claim's scope is used only when the provider has none, and then it equals
+     *   the stored scope, so this method is never reached). The caller checks it is one of the claimant's tenants.
+     */
+    private function isRescopable(?string $formerUser, ?string $storedScope, ?string $vouchedScope, ?string $targetScope): bool
+    {
+        return $this->canRescope()
+            && $formerUser === null
+            && $storedScope !== null
+            && $storedScope === $vouchedScope
+            && $targetScope !== null
+            && $targetScope !== $storedScope
+            && ScopeKeys::isUsable($targetScope);
     }
 
     /**
