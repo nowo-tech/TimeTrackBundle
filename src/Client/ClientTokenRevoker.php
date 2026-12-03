@@ -93,7 +93,9 @@ final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
      * @param string $credentialId Host credential id (as passed to ClientAuthResult::success() or returned by the issuer)
      * @param UserInterface|null $user Owner, for the audit event
      *
-     * @throws TransientStorageFailure When the device cascade failed transiently (deadlock, lock wait timeout): retry
+     * @throws TransientStorageFailure When the credential lookup or the device cascade failed transiently (deadlock, lock
+     *                                 wait timeout, MariaDB error 1020 with `innodb_snapshot_isolation=ON`): retry. Devices
+     *                                 already ended stay ended; the retry finds the rest
      */
     public function revokeByCredential(string $credentialId, ?UserInterface $user = null): int
     {
@@ -104,8 +106,11 @@ final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
         $count = 0;
         if ($this->deviceCascade instanceof DeviceSessionCascade) {
             $store = $this->deviceCascade->store();
-            // Audit ZHS-1 (2.10.1): a locking read sees the latest committed rows whatever the caller's snapshot, so a time
-            // session issued after an older host snapshot is found too. Its locks are the credential's rows (its time rows
+            // Audit ZHS-1 (2.10.1): on InnoDB REPEATABLE READ (MariaDB innodb_snapshot_isolation=OFF) and PostgreSQL READ
+            // COMMITTED a locking read sees the latest committed rows whatever the caller's snapshot, so a time session
+            // issued after an older host snapshot is found too (not on PostgreSQL REPEATABLE READ / SERIALIZABLE, ZHT-1;
+            // MariaDB snapshot isolation ON fails with 1020 -> TransientStorageFailure). Not one unit with the removal
+            // below (ZHT-2): a sign-in + exchange committing in between can leave family tokens. Its locks are the credential's rows (its time rows
             // first, as in endDevice()); inside a host transaction they are kept until the host ends it.
             /** @var list<ClientSessionRecord> $sessions */
             $sessions = $store instanceof LockingCredentialClientTokenRepositoryInterface

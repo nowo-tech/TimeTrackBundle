@@ -2,6 +2,7 @@
 
 ## Table of contents
 
+- [To 2.10.2](#to-2102)
 - [To 2.10.1](#to-2101)
 - [To 2.10.0](#to-2100)
   - [Schema (2.10.0)](#schema-2100)
@@ -145,6 +146,10 @@
 - [To 1.3.0](#to-130)
   - [Twig Extra Bundle (REQ-TWIG-004)](#twig-extra-bundle-req-twig-004)
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
+
+## To 2.10.2
+
+From **2.10.1** (a documentation-only patch: no schema change, no code change, no action needed).
 
 ## To 2.10.1
 
