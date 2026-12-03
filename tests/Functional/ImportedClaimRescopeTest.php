@@ -36,9 +36,13 @@ use Nowo\TimeTrackBundle\Tests\Support\FixedScopeProvider;
 use Nowo\TimeTrackBundle\Tests\Support\FunctionalKernel;
 use Nowo\TimeTrackBundle\Timesheet\Period;
 use Nowo\TimeTrackBundle\Timesheet\PeriodLockGuard;
+use Nowo\TimeTrackBundle\Timesheet\TimesheetScope;
+use Nowo\TimeTrackBundle\Timesheet\TimesheetScopeLookupInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Security\Core\User\UserInterface;
+
+use function in_array;
 
 /**
  * Since 2.11.0 (TT-CLAIM-RESCOPE, Beacon v1.201): with `timesheets.scope_mode: provider` a claim of a person's entry stored
@@ -60,6 +64,9 @@ final class ImportedClaimRescopeTest extends FunctionalTestCase
 
     /** @var list<TimeEntriesMovedEvent> */
     private array $moved = [];
+
+    /** @var list<string> scope keys the provider's lookup knows (real tenants); the import key is not one of them */
+    private array $known = ['org-a', 'org-b', 'org-c'];
 
     protected static function timeTrackConfig(): array
     {
@@ -223,7 +230,7 @@ final class ImportedClaimRescopeTest extends FunctionalTestCase
         self::assertNull($this->reload('e-1')->getPersonName());
     }
 
-    public function testMovesOfUsersRowsNeverRescope(): void
+    public function testMoveBetweenUsersNeverRescopesAndAReleaseNeedsTheFormerUsersProviderKey(): void
     {
         $other  = $this->createUser('other@example.com');
         $writer = $this->writer();
@@ -234,10 +241,241 @@ final class ImportedClaimRescopeTest extends FunctionalTestCase
 
         $between = $writer->moveBetweenUsers(self::SOURCE, $this->managedUser(), $this->managedOther($other), 'org-a');
         self::assertSame([0, 1, 0], [$between->moved, $between->refusedScope, $between->rescoped]);
+        // The provider now keys the task elsewhere for the user: the row's scope is not the bundle's key, so it stays.
         $toPerson = $writer->moveToPerson(self::SOURCE, $this->managedUser(), $this->person());
         self::assertSame([0, 1, 0], [$toPerson->moved, $toPerson->refusedScope, $toPerson->rescoped]);
         $this->clearEntityManagers();
         self::assertSame('org-a', $this->reload('e-1')->getScopeKey());
+    }
+
+    public function testARoundTripClaimReleaseClaimFollowsTheScopes(): void
+    {
+        $writer = $this->writer();
+        $writer->upsertForPerson($this->person(), $this->data('e-1'));
+        $writer->upsertForPerson($this->person(), $this->data('e-2', task: 'task-2', board: 'board-2'));
+        $this->scopes()->memberships = [(string) $this->user->getId() => ['org-a', 'org-b']];
+        self::assertSame(2, $writer->moveToUser(self::SOURCE, $this->claim())->rescoped);
+
+        // Unmapped: back under the person, in the scope the host passes (who may list it), not the user's keys.
+        $released = $writer->moveToPerson(self::SOURCE, $this->managedUser(), $this->person());
+        self::assertSame([2, 0, 0, 2], [$released->moved, $released->keptLocked, $released->refusedScope, $released->rescoped]);
+        self::assertSame([['from' => 'org-a', 'to' => self::TENANT, 'count' => 1], ['from' => 'org-b', 'to' => self::TENANT, 'count' => 1]], $released->rescopedScopes);
+        $event = $this->moved[1];
+        self::assertSame([2, $released->rescopedScopes], [$event->getRescopedCount(), $event->getRescopedScopes()]);
+        $this->clearEntityManagers();
+        foreach (['e-1', 'e-2'] as $id) {
+            $entry = $this->reload($id);
+            self::assertNull($entry->getUser());
+            self::assertSame(['p-1', 'Ana', self::TENANT], [$entry->getPersonRef(), $entry->getPersonName(), $entry->getScopeKey()]);
+        }
+
+        // Mapped again: the claim re-scopes once more.
+        self::assertSame(ImportedTimeEntryOutcome::Updated, $writer->upsert($this->claim(), $this->data('e-1'))->outcome);
+        $this->clearEntityManagers();
+        self::assertSame('org-a', $this->reload('e-1')->getScopeKey());
+        self::assertSame($this->user->getId(), $this->ownerId($this->reload('e-1')));
+    }
+
+    /**
+     * @return iterable<string, array{0: string|null, 1: string|null, 2: string|null}>
+     */
+    public static function providerReleasesThatStayRefused(): iterable
+    {
+        // [stored scope, provider key for the former user, person scope passed]
+        yield 'stored scope is not the provider\'s key' => ['org-a', 'org-b', self::TENANT];
+        yield 'case variant of the provider\'s key' => ['Org-a', 'org-a', self::TENANT];
+        yield 'no scope on the row' => [null, 'org-a', self::TENANT];
+        yield 'no scope for the person' => ['org-a', 'org-a', null];
+        yield 'unusable stored key' => ["org-a\u{200B}", "org-a\u{200B}", self::TENANT];
+    }
+
+    #[DataProvider('providerReleasesThatStayRefused')]
+    public function testEveryOtherReleaseStaysRefused(?string $stored, ?string $providerKey, ?string $personScope): void
+    {
+        $writer = $this->writer();
+        $writer->upsert($this->managedUser(), $this->data('e-1'));
+        $this->entityManager()->getConnection()->executeStatement('UPDATE time_track_entries SET scope_key = ?', [$stored]);
+        $this->clearEntityManagers();
+        $this->scopes()->taskScopes = ['task-1' => (string) $providerKey];
+
+        $result = $writer->moveToPerson(self::SOURCE, $this->managedUser(), new ImportedTimeEntryPerson('p-1', 'Ana', $personScope));
+        self::assertSame([0, 1, 0], [$result->moved, $result->refusedScope, $result->rescoped]);
+        $this->clearEntityManagers();
+        self::assertSame($this->user->getId(), $this->ownerId($this->reload('e-1')));
+        self::assertSame($stored, $this->reload('e-1')->getScopeKey());
+    }
+
+    public function testAReleaseNeverTakesAnotherUsersRowsAndNeedsTheWiring(): void
+    {
+        $other = $this->createUser('other@example.com');
+        $this->writer()->upsert($this->managedOther($other), $this->data('e-1'));
+        $this->writer()->upsert($this->managedUser(), $this->data('e-2'));
+
+        $plain = new ImportedTimeEntryWriter($this->repository(), periodLockGuard: $this->guard(), scopeProvider: $this->scopes());
+        $off   = $plain->moveToPerson(self::SOURCE, $this->managedUser(), $this->person());
+        self::assertSame([0, 1, 0], [$off->moved, $off->refusedScope, $off->rescoped], 'without the wiring: the 2.10 rule');
+
+        $result = $this->writer()->moveToPerson(self::SOURCE, $this->managedUser(), $this->person());
+        self::assertSame([1, 1], [$result->moved, $result->rescoped], 'only the former user\'s row');
+        $this->clearEntityManagers();
+        self::assertSame($other->getId(), $this->ownerId($this->reload('e-1')));
+        self::assertSame('org-a', $this->reload('e-1')->getScopeKey());
+    }
+
+    public function testAReleaseIsKeptByTheFormerUsersLockAndTheTargetFollowsThePersonRowRule(): void
+    {
+        $writer = $this->writer();
+        $writer->upsert($this->managedUser(), $this->data('e-1'));
+        $writer->upsert($this->managedUser(), $this->data('e-2'));
+        $this->lockWeek('org-a');
+        $this->clearEntityManagers();
+        $source = $writer->moveToPerson(self::SOURCE, $this->managedUser(), $this->person());
+        self::assertSame([0, 2, 0], [$source->moved, $source->keptLocked, $source->rescoped], 'the stored scope: the former user\'s period');
+
+        // The target is a person's row: a person has no timesheet, so a lock of the former user there does not keep it.
+        $this->entityManager()->getConnection()->executeStatement('DELETE FROM time_track_timesheets');
+        $this->lockWeek(self::TENANT);
+        $this->clearEntityManagers();
+        $target = $writer->moveToPerson(self::SOURCE, $this->managedUser(), $this->person(), ['e-1']);
+        self::assertSame([1, 0, 1], [$target->moved, $target->keptLocked, $target->rescoped]);
+        $this->clearEntityManagers();
+        self::assertSame([self::TENANT, 'org-a'], [$this->reload('e-1')->getScopeKey(), $this->reload('e-2')->getScopeKey()]);
+    }
+
+    /**
+     * @return iterable<string, array{0: list<string>|null, 1: list<string>}>
+     */
+    public static function providerAllowedTargetsThatStayAMismatch(): iterable
+    {
+        // [allowed targets in the claim, the claimant's scopesFor()]
+        yield 'no list' => [null, ['org-a']];
+        yield 'empty list' => [[], ['org-a']];
+        yield 'target not in the list' => [['org-b'], ['org-a', 'org-b']];
+        yield 'case variant in the list' => [['Org-a'], ['org-a']];
+        yield 'in the list, not among scopesFor()' => [['org-a'], ['org-b']];
+    }
+
+    /**
+     * @param list<string>|null $allowed
+     * @param list<string> $memberships
+     */
+    #[DataProvider('providerAllowedTargetsThatStayAMismatch')]
+    public function testAClaimRescopesOnlyIntoAnAllowedTargetOfTheClaimant(?array $allowed, array $memberships): void
+    {
+        $this->scopes()->memberships = [(string) $this->user->getId() => $memberships];
+        $writer                      = $this->writer();
+        $writer->upsertForPerson($this->person(), $this->data('e-1'));
+        $claim = new ImportedTimeEntryClaim($this->managedUser(), 'p-1', self::TENANT, $allowed);
+
+        $this->assertMismatch(fn (): mixed => $writer->upsert($claim, $this->data('e-1')));
+        $result = $writer->moveToUser(self::SOURCE, $claim);
+        self::assertSame([0, 1, 0], [$result->moved, $result->refusedScope, $result->rescoped]);
+        $this->clearEntityManagers();
+        self::assertSame(self::TENANT, $this->reload('e-1')->getScopeKey());
+    }
+
+    public function testMoveToUserTakesTheAllowedTargetsAsAParameterFirst(): void
+    {
+        $writer = $this->writer();
+        $writer->upsertForPerson($this->person(), $this->data('e-1'));
+        $writer->upsertForPerson($this->person(), $this->data('e-2'));
+        $bare = new ImportedTimeEntryClaim($this->managedUser(), 'p-1', self::TENANT);
+
+        self::assertSame(0, $writer->moveToUser(self::SOURCE, $bare)->rescoped);
+        self::assertSame(0, $writer->moveToUser(self::SOURCE, $this->claim(), allowedTargetScopes: [])->rescoped, 'an empty parameter wins: no re-scope');
+        self::assertSame(1, $writer->moveToUser(self::SOURCE, $bare, ['e-1'], allowedTargetScopes: ['org-a'])->rescoped);
+    }
+
+    public function testANonMemberLandsOnlyInAPersonalKeyTheHostAllowsAndGoesBackToTheBoardTenant(): void
+    {
+        $personal                    = 'user-' . $this->user->getId();
+        $this->scopes()->memberships = [(string) $this->user->getId() => [$personal]];
+        $this->scopes()->taskScopes  = ['task-1' => $personal];
+        $this->known[]               = $personal;
+        $writer                      = $this->writer();
+        $writer->upsertForPerson($this->person(), $this->data('e-1'));
+
+        // The provider keys a non-member to their personal fallback: without the host's leave, the hours stay in the tenant.
+        $this->assertMismatch(fn (): mixed => $writer->upsert($this->claim(), $this->data('e-1')));
+        self::assertSame(ImportedTimeEntryOutcome::Updated, $writer->upsert(new ImportedTimeEntryClaim($this->managedUser(), 'p-1', self::TENANT, [$personal]), $this->data('e-1'))->outcome);
+        $this->clearEntityManagers();
+        self::assertSame($personal, $this->reload('e-1')->getScopeKey());
+
+        $released = $writer->moveToPerson(self::SOURCE, $this->managedUser(), $this->person());
+        self::assertSame([['from' => $personal, 'to' => self::TENANT, 'count' => 1]], $released->rescopedScopes);
+        $this->clearEntityManagers();
+        self::assertSame(self::TENANT, $this->reload('e-1')->getScopeKey(), 'byte for byte the import scope');
+    }
+
+    public function testAKnownStoredScopeKeepsThe210RuleForTheClaimant(): void
+    {
+        $writer = $this->writer();
+        $writer->upsertForPerson(new ImportedTimeEntryPerson('p-1', 'Ana', 'org-c'), $this->data('e-1'));
+        $claim = new ImportedTimeEntryClaim($this->managedUser(), 'p-1', 'org-c', ['org-a']);
+
+        // org-c is a real tenant the claimant is not in: its hours do not leave it.
+        $this->assertMismatch(fn (): mixed => $writer->upsert($claim, $this->data('e-1')));
+        $this->scopes()->memberships = [(string) $this->user->getId() => ['org-a', 'org-c']];
+        self::assertSame(ImportedTimeEntryOutcome::Updated, $writer->upsert($claim, $this->data('e-1'))->outcome);
+        $this->clearEntityManagers();
+        self::assertSame('org-a', $this->reload('e-1')->getScopeKey());
+    }
+
+    public function testAReleaseNeverGoesIntoAKnownScopeNorFromAScopeOutsideTheFormerUsersTenants(): void
+    {
+        $writer = $this->writer();
+        $writer->upsert($this->managedUser(), $this->data('e-1'));
+
+        $known = $writer->moveToPerson(self::SOURCE, $this->managedUser(), new ImportedTimeEntryPerson('p-1', 'Ana', 'org-c'));
+        self::assertSame([0, 1, 0], [$known->moved, $known->refusedScope, $known->rescoped], 'a real tenant is never a release target');
+
+        $this->scopes()->memberships = [(string) $this->user->getId() => ['org-b']];
+        $outside                     = $writer->moveToPerson(self::SOURCE, $this->managedUser(), $this->person());
+        self::assertSame([0, 1, 0], [$outside->moved, $outside->refusedScope, $outside->rescoped], 'the stored key is not one of the user\'s tenants');
+
+        $plain                       = new ImportedTimeEntryWriter($this->repository(), periodLockGuard: $this->guard(), scopeProvider: $this->scopes(), rescopeClaimedPeople: true);
+        $this->scopes()->memberships = [(string) $this->user->getId() => ['org-a']];
+        self::assertSame(0, $plain->moveToPerson(self::SOURCE, $this->managedUser(), $this->person())->rescoped, 'no lookup: no release re-scope');
+        $this->clearEntityManagers();
+        self::assertSame('org-a', $this->reload('e-1')->getScopeKey());
+    }
+
+    public function testAReleaseHoldsTheRowSoAConcurrentClaimOrMoveWaits(): void
+    {
+        $this->writer()->upsert($this->managedUser(), $this->data('e-1'));
+        $id    = $this->reload('e-1')->getId();
+        $probe = $this->otherConnection();
+        $held  = [];
+
+        $writer = $this->hookedWriter(static function (): void {
+        }, function () use ($probe, $id, &$held): void {
+            $held[] = $this->lockedElsewhere($probe, $id);
+        });
+        try {
+            $result = $writer->moveToPerson(self::SOURCE, $this->managedUser(), $this->person());
+        } finally {
+            $this->close($probe);
+        }
+        self::assertSame([1, 1], [$result->moved, $result->rescoped]);
+        self::assertSame($this->isSqlite() ? [false] : [true], $held, 'the row is locked (FOR UPDATE) while the release decides');
+    }
+
+    public function testAClaimCommittedBeforeAReleaseLeavesItNothingAndViceVersa(): void
+    {
+        $writer = $this->writer();
+        $writer->upsertForPerson($this->person(), $this->data('e-1'));
+        $writer->upsert($this->claim(), $this->data('e-1'));
+        // Another user's claim took it meanwhile (raw, as another process): the release of the first user finds nothing.
+        $other = $this->createUser('other@example.com');
+        $this->entityManager()->getConnection()->executeStatement('UPDATE time_track_entries SET user_id = ?', [$other->getId()]);
+        $this->clearEntityManagers();
+        self::assertSame(0, $writer->moveToPerson(self::SOURCE, $this->managedUser(), $this->person())->moved);
+
+        // Released first: a claim of the former user finds the person's row and re-scopes it again.
+        $this->entityManager()->getConnection()->executeStatement('UPDATE time_track_entries SET user_id = ?', [$this->user->getId()]);
+        $this->clearEntityManagers();
+        self::assertSame(1, $writer->moveToPerson(self::SOURCE, $this->managedUser(), $this->person())->rescoped);
+        self::assertSame(1, $writer->moveToUser(self::SOURCE, $this->claim())->rescoped);
     }
 
     public function testWithoutTheBundleWiringAClaimKeepsTheRuleOf210(): void
@@ -441,23 +679,38 @@ final class ImportedClaimRescopeTest extends FunctionalTestCase
         self::assertSame('org-a', $entry->getScopeKey());
     }
 
-    private function hookedWriter(Closure $onScopesFor): ImportedTimeEntryWriter
+    private function hookedWriter(Closure $onScopesFor, ?Closure $onTask = null): ImportedTimeEntryWriter
     {
-        $fixed  = $this->scopes();
-        $hooked = new class($fixed, $onScopesFor) implements TimesheetScopeProviderInterface {
-            public function __construct(private readonly FixedScopeProvider $fixed, private readonly Closure $hook)
+        return new ImportedTimeEntryWriter($this->repository(), periodLockGuard: $this->guard(), scopeProvider: $this->provider($onScopesFor, $onTask), rescopeClaimedPeople: true);
+    }
+
+    /**
+     * The fixed provider with the policy's lookup ({@see self::$known} are real scopes) and optional hooks.
+     */
+    private function provider(?Closure $onScopesFor = null, ?Closure $onTask = null): TimesheetScopeProviderInterface
+    {
+        $known = fn (): array => $this->known;
+
+        return new class($this->scopes(), $known, $onScopesFor, $onTask) implements TimesheetScopeProviderInterface, TimesheetScopeLookupInterface {
+            public function __construct(private readonly FixedScopeProvider $fixed, private readonly Closure $known, private readonly ?Closure $hook, private readonly ?Closure $onTask)
             {
             }
 
             public function scopesFor(UserInterface $user): array
             {
-                ($this->hook)();
+                if ($this->hook instanceof Closure) {
+                    ($this->hook)();
+                }
 
                 return $this->fixed->scopesFor($user);
             }
 
             public function scopeKeyForTask(UserInterface $user, string $taskId, ?string $boardId): string
             {
+                if ($this->onTask instanceof Closure) {
+                    ($this->onTask)();
+                }
+
                 return $this->fixed->scopeKeyForTask($user, $taskId, $boardId);
             }
 
@@ -465,9 +718,12 @@ final class ImportedClaimRescopeTest extends FunctionalTestCase
             {
                 return $this->fixed->scopeKeysForEntries($entries);
             }
-        };
 
-        return new ImportedTimeEntryWriter($this->repository(), periodLockGuard: $this->guard(), scopeProvider: $hooked, rescopeClaimedPeople: true);
+            public function scope(string $scopeKey): ?TimesheetScope
+            {
+                return in_array($scopeKey, ($this->known)(), true) ? new TimesheetScope($scopeKey, $scopeKey) : null;
+            }
+        };
     }
 
     private function isSqlite(): bool
@@ -546,7 +802,7 @@ final class ImportedClaimRescopeTest extends FunctionalTestCase
             $this->moved[] = $event;
         });
 
-        return new ImportedTimeEntryWriter($this->repository(), $dispatcher, periodLockGuard: $this->guard(), scopeProvider: $this->scopes(), rescopeClaimedPeople: true);
+        return new ImportedTimeEntryWriter($this->repository(), $dispatcher, periodLockGuard: $this->guard(), scopeProvider: $this->provider(), rescopeClaimedPeople: true);
     }
 
     private function repository(): DoctrineOrmTimeEntryRepository
@@ -588,7 +844,7 @@ final class ImportedClaimRescopeTest extends FunctionalTestCase
 
     private function claim(): ImportedTimeEntryClaim
     {
-        return new ImportedTimeEntryClaim($this->managedUser(), 'p-1', self::TENANT);
+        return new ImportedTimeEntryClaim($this->managedUser(), 'p-1', self::TENANT, ['org-a', 'org-b']);
     }
 
     private function managedUser(): AppUser

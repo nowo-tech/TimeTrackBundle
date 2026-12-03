@@ -29,4 +29,14 @@ interface ImportedTimeEntryRescopingOwnerRepositoryInterface extends ImportedTim
      * @param list<string> $entryIds
      */
     public function applyOwnerClaimRescoped(array $entryIds, string $fromPersonRef, object $toUser, string $fromScopeKey, string $toScopeKey): int;
+
+    /**
+     * The reverse of {@see self::applyOwnerClaimRescoped()}: gives these entries of the user to a person with no account and
+     * moves them from `$fromScopeKey` (the scope provider's key for that user) to `$toScopeKey` (the person's scope, which the
+     * caller vouches for); returns the entries changed. The caller holds them from {@see self::findForOwnerMove()}; the
+     * statement also requires that owner, no person reference and the old scope. Loaded entries are detached.
+     *
+     * @param list<string> $entryIds
+     */
+    public function applyOwnerReleaseRescoped(array $entryIds, string $fromUserId, string $toPersonRef, ?string $toPersonName, string $fromScopeKey, string $toScopeKey): int;
 }

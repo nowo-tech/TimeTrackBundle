@@ -28,6 +28,8 @@ final class ClaimRescopeWiringTest extends TestCase
         yield 'timesheets with a provider' => [['timesheets' => ['enabled' => true, 'scope_provider' => 'app.scopes', 'approver_provider' => 'app.approvers']], true];
         yield 'working time with a provider' => [['timesheets' => ['scope_provider' => 'app.scopes'], 'working_time' => ['enabled' => true, 'calendar_provider' => 'app.calendar']], true];
         yield 'working time with no provider' => [['working_time' => ['enabled' => true, 'calendar_provider' => 'app.calendar']], false];
+        yield 'provider, switched off' => [['timesheets' => ['enabled' => true, 'scope_provider' => 'app.scopes', 'approver_provider' => 'app.approvers'], 'imports' => ['claim_rescope' => false]], false];
+        yield 'single, switch on' => [['timesheets' => ['enabled' => true, 'scope_mode' => 'single', 'approver_provider' => 'app.approvers'], 'imports' => ['claim_rescope' => true]], false];
     }
 
     /**

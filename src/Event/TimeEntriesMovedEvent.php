@@ -94,12 +94,23 @@ final class TimeEntriesMovedEvent extends Event
     }
 
     /**
-     * Since 2.11.0 (TT-CLAIM-RESCOPE): of the moved entries, those a claim moved from its own scope (the host's import scope,
-     * {@see ImportedTimeEntryClaim::$scopeKey}) to the scope provider's key for the new user.
+     * Since 2.11.0 (TT-CLAIM-RESCOPE): of the moved entries, those whose scope changed: a claim's from its own scope (the
+     * host's import scope, {@see ImportedTimeEntryClaim::$scopeKey}) to the provider's key for the new user, or a release's
+     * from the provider's key for the former user to the person's scope.
      */
     public function getRescopedCount(): int
     {
         return $this->result->rescoped;
+    }
+
+    /**
+     * Since 2.11.0: the scope changes of the re-scoped entries, previous scope first ({@see ImportedTimeEntryMoveResult::$rescopedScopes}).
+     *
+     * @return list<array{from: string, to: string, count: int}>
+     */
+    public function getRescopedScopes(): array
+    {
+        return $this->result->rescopedScopes;
     }
 
     /**

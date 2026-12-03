@@ -329,52 +329,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (2.11.0, unreleased)
 
-- **TT-CLAIM-RESCOPE (Beacon v1.201): a claim re-scopes a person's imported entries to the scope provider's key.** With
-  `timesheets.scope_mode: provider` and a `scope_provider`, an `ImportedTimeEntryClaim` (in `upsert*()` or
-  `moveToUser()`) takes an entry with no owner whose person reference is the claim's, that is not a deleted user's
-  (`user:<id>`), and whose stored scope equals the claim's `scopeKey` byte for byte (the scope the host gave the person
-  at import and vouches for again in the claim), and moves it to the provider's `scopeKeyForTask()` for the claimant —
-  which must be one of the claimant's `scopesFor()` and a usable key. Before, the provider's key differed from the
-  host's import scope, so such a claim was a `Mismatch` and mapping a person no longer handed over their hours. Every
-  other entry keeps the 2.10 rule: another user's entry, a stored scope other than the claim's (case variants
-  included), no scope on the entry or the claim, another reference, a deleted user's entry, a target outside the
-  claimant's tenants. `moveBetweenUsers()` and `moveToPerson()` never re-scope (the rows have an owner).
-- The re-scoped entry is locked (`SELECT … FOR UPDATE`, in id order) inside the claimant's owner lock (owner rows
-  first, then entries: the documented order) and judged again on what the lock read; the period lock is read for the
-  stored entry in its stored scope and for the claimant in the target scope (locked or submitted: `Locked` /
-  `keptLocked`, nothing changed). A batch with a claim takes the owner locks also with timesheets off when re-scoping
-  is on. `TimeEntryImportedEvent::getPreviousScopeKey()` (the import scope, when a claim re-scoped the entry),
-  `ImportedTimeEntryMoveResult::$rescoped` and `TimeEntriesMovedEvent::getRescopedCount()`; the move log line counts
-  `rescoped`.
+- **TT-CLAIM-RESCOPE (Beacon v1.201): a claim may re-scope a person's imported entries.** With
+  `timesheets.scope_mode: provider`, a `scope_provider` and `imports.claim_rescope: true` (the default), an
+  `ImportedTimeEntryClaim` (in `upsert*()` or `moveToUser()`) takes an entry with no owner whose person reference is the
+  claim's, that is not a deleted user's (`user:<id>`), and whose stored scope equals the claim's `scopeKey` byte for
+  byte, and moves it to the provider's `scopeKeyForTask()` for the claimant — only when that key is usable, among the
+  claimant's `scopesFor()`, and in the claim's new **`allowedTargetScopes`** (byte for byte; null or empty = never,
+  fail closed; audit ZHZ-M1, Beacon D4). When the provider's lookup (`TimesheetScopeLookupInterface`) knows the stored
+  scope as a real scope, the 2.10 rule also holds (stored scope among the claimant's `scopesFor()`). Before, the
+  provider's key differed from the host's import scope, so such a claim was a `Mismatch` and mapping a person no longer
+  handed over their hours. Every other entry keeps the 2.10 rule. `moveToUser()` takes the allowed targets as a new last
+  parameter too (null = the claim's).
+- **The reverse, on unmapping (Beacon D1):** in the same mode `moveToPerson($from, $person)` moves a row owned by exactly
+  `$from` whose stored scope is usable, equals the provider's `scopeKeyForTask($from, $task, $board)` byte for byte and
+  is among `scopesFor($from)`, to the person's `scopeKey` the host passes — not null, usable, different, and **unknown
+  to the provider's lookup** (a release only returns to a bare import key, never into another real tenant; without the
+  lookup no release re-scope). An ownerless row's scope is who may list it, so the former user's key must not stay.
+  Period lock: the former user in the stored scope, the guard's person-row rule in the target scope.
+  `moveBetweenUsers()` never re-scopes. These two guarded transitions are the only ones that rewrite a scope.
+- Locks: an upsert's re-scoped entry is locked (`SELECT … FOR UPDATE`, in id order) inside the claimant's owner lock
+  (owner rows first, then entries) and judged again on what the lock read; a move keeps its transaction and primary-key
+  row locks (owner checked again). With re-scoping on, a batch with a claim takes the owner locks also with timesheets
+  off. Period lock for a claim: the stored entry in its stored scope and the claimant in the target scope.
+- Audit: `TimeEntryImportedEvent::getPreviousScopeKey()`; `ImportedTimeEntryMoveResult::$rescoped` and
+  `$rescopedScopes` (list of previous scope, new scope, count, both directions), `TimeEntriesMovedEvent::getRescopedCount()`
+  and `getRescopedScopes()`; the move log line counts `rescoped`.
+- `imports.claim_rescope` (bool, default true): false = the 2.10 rule (audit ZHZ-L1). No effect without a provider.
 - `Repository\ImportedTimeEntryRescopingOwnerRepositoryInterface` (extends `ImportedTimeEntryOwnerRepositoryInterface`;
-  the Doctrine store implements it): `findForClaim()` (the entry read again with a write lock, null when gone) and
-  `applyOwnerClaimRescoped()`. A separate interface, so a custom store written for 2.10 needs no change; without it a
-  claim keeps the 2.10 rule. `ImportedTimeEntryWriter` takes `$rescopeClaimedPeople` (last constructor argument,
-  default false), set by the bundle only in provider mode: `scope_mode: single`, no provider, or a writer you build
-  yourself behave as in 2.10.
+  the Doctrine store implements it): `findForClaim()`, `applyOwnerClaimRescoped()`, `applyOwnerReleaseRescoped()` (bulk
+  updates guarded by the old owner, the person reference and the old scope). Without it claims keep the 2.10 rule.
+  `ImportedTimeEntryWriter` takes `$rescopeClaimedPeople` (last constructor argument, default false), set by the bundle
+  only in provider mode with the switch on; `ImportedTimeEntryClaim` takes `$allowedTargetScopes` (last, default null).
 
 ### Security (2.11.0, unreleased)
 
-- No cross-tenant path: the source scope must be the claim's own scope compared in PHP (`===`, never a collation), the
-  target comes from the provider for the claimant and the task and must be among the claimant's tenants (audit HM-M1
-  rule, now on the target), and the bulk statement also requires no owner, the reference and the old scope. A claim
-  racing another claim, a move or a removal sees the winner under the entry's lock (another owner: `Mismatch`; gone:
-  created for the claimant), so an entry never ends with one claimant's owner and another's scope. Worker-safe: no
-  state kept between calls (REQ-RUNTIME-003).
+- **What the bundle checks, and what the host must.** The source scope is compared in PHP (`===`, never a collation) with
+  the claim's `scopeKey`, which therefore carries authorization meaning in provider mode: it says "the entries stored
+  under this scope may move". The target is wherever the provider puts the claimant for that task — a real tenant, or
+  a personal fallback key for a claimant outside the board's tenant — limited to the claimant's `scopesFor()` and to
+  the host's `allowedTargetScopes`. **The host must claim or map only for users entitled to that board's tenant and
+  pass only the targets they are entitled to** (Beacon: `org-<uuid>` for active members with project access, a
+  personal project's `user-<id>` for project members only, otherwise none). A release target is a key the host vouches
+  is that board's import key; the bundle refuses one its lookup knows as a scope. Bulk statements also require the old
+  owner, the reference and the old scope. A claim racing another claim, a move or a removal sees the winner under the
+  entry's lock (another owner: `Mismatch`; gone: created for the claimant). Worker-safe: no state kept between calls
+  (REQ-RUNTIME-003).
 
 ### Tests (2.11.0, unreleased)
 
-- `ImportedClaimRescopeTest` (every database of the functional jobs): the re-scope by upsert and `moveToUser()` (per
-  task, event and counts), every row that stays a mismatch (other scope, case and space variants, no scope, another
-  person or user, a deleted user's, a target outside the tenants, an unusable provider key), the target period lock,
-  moves of users' rows never re-scoping, the 2.10 rule without the wiring, timesheets off; races played
-  deterministically between the plan's read and the lock (another connection on servers): claim vs claim, claim vs
-  move, claim vs removal, claim vs period lock (on servers the lock waits on the owner's row), and the entry's row lock
-  probed while the claim is judged again. `ClaimRescopeWiringTest`: the writer re-scopes only in provider mode.
+- `ImportedClaimRescopeTest` (every database of the functional jobs): re-scope by upsert and `moveToUser()` (per task,
+  events, counts), every claim that stays a mismatch (other scope, case and space variants, no scope, another person or
+  user, a deleted user's, a target outside the tenants, an unusable key; allowed targets null, empty, not listed, a
+  case variant, listed but not among `scopesFor()`), a known stored scope outside the claimant's tenants, a non-member
+  landing only in a personal key the host allows and going back byte for byte to the board's tenant; the reverse
+  (round trip claim → release → claim, every release that stays refused, a known target refused, no lookup, another
+  user's row, the period lock on both sides); races played deterministically between the plan's read and the lock
+  (another connection on servers): claim vs claim, claim vs move, claim vs removal, claim vs period lock, the row lock
+  probed while a claim is judged again and while a release decides. `ClaimRescopeWiringTest`: provider mode and
+  `imports.claim_rescope` only.
 
 ### Documentation (2.11.0, unreleased)
 
-- USAGE (claims and moves), UPGRADING "To 2.11.0", SECURITY, CONCURRENCY; Spec Kit `specs/015-claim-rescope`.
+- USAGE (claims and moves), UPGRADING "To 2.11.0", SECURITY, CONCURRENCY (known deadlock pair), CONFIGURATION; Spec Kit
+  `specs/015-claim-rescope`.
 
 ## [2.10.2] - 2026-12-03
 

@@ -21,6 +21,7 @@ use Nowo\TimeTrackBundle\Integration\PassThroughUserReferenceResolver;
 use Nowo\TimeTrackBundle\Port\Internal\ImportedTimeEntryRepositoryInterface;
 use Nowo\TimeTrackBundle\Port\Internal\TimesheetScopeProviderInterface;
 use Nowo\TimeTrackBundle\Port\Internal\UserReferenceResolverInterface;
+use Nowo\TimeTrackBundle\Port\Ports;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmTimeEntryRepository;
 use Nowo\TimeTrackBundle\Repository\FilteredImportedTimeEntryStoreInterface;
 use Nowo\TimeTrackBundle\Repository\ImportedTimeEntryOwnerRepositoryInterface;
@@ -33,6 +34,7 @@ use Nowo\TimeTrackBundle\Support\UserIdResolver;
 use Nowo\TimeTrackBundle\Timesheet\PeriodLockGuard;
 use Nowo\TimeTrackBundle\Timesheet\ScopeKeys;
 use Nowo\TimeTrackBundle\Timesheet\TimesheetScope;
+use Nowo\TimeTrackBundle\Timesheet\TimesheetScopeLookupInterface;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -83,7 +85,10 @@ use const SORT_STRING;
  * entry ({@see ImportedTimeEntryClaim} in an upsert, or {@see self::moveToUser()}) re-scopes it to the provider's key
  * for the claimant when the entry has no owner, holds that exact person reference, is not a deleted user's, and its
  * stored scope equals, byte for byte, the claim's `scopeKey`: the scope the host gave the person at import and vouches
- * for again in the claim. Every other entry keeps the rule of {@see self::transition()} (Mismatch / refused).
+ * for again in the claim, and the target is in the claim's `allowedTargetScopes` (fail closed; audit ZHZ-M1). Every other
+ * entry keeps the rule of {@see self::transition()} (Mismatch / refused).
+ * The reverse (Beacon D1): {@see self::moveToPerson()} moves a row of exactly `$from` whose stored scope is the provider's key
+ * for that user and task to the person's scope the host passes. The scope is rewritten only by these two guarded transitions.
  */
 final readonly class ImportedTimeEntryWriter
 {
@@ -231,7 +236,7 @@ final readonly class ImportedTimeEntryWriter
                 $retry[] = [match (true) {
                     !$store instanceof ImportedTimeEntryRepositoryInterface => $owner,
                     $owner instanceof UserInterface                         => $store->attachUser($owner),
-                    $owner instanceof ImportedTimeEntryClaim                => new ImportedTimeEntryClaim($store->attachUser($owner->user), $owner->personRef, $owner->scopeKey),
+                    $owner instanceof ImportedTimeEntryClaim                => new ImportedTimeEntryClaim($store->attachUser($owner->user), $owner->personRef, $owner->scopeKey, $owner->allowedTargetScopes),
                     default                                                 => $owner,
                 }, $data];
             }
@@ -580,7 +585,7 @@ final readonly class ImportedTimeEntryWriter
      * statements, no flush, and loaded rows of the move are detached. The host authorises the call.
      *
      * A row in a locked or submitted period of the user stays ({@see ImportedTimeEntryMoveResult::$keptLocked}). A row whose scope
-     * is not exactly the person's stays ({@see ImportedTimeEntryMoveResult::$refusedScope}): the scope is never rewritten. A row
+     * is not exactly the person's stays ({@see ImportedTimeEntryMoveResult::$refusedScope}): the scope is not rewritten, except (since 2.11.0, provider mode) a row in exactly the scope provider's key for `$from` and the task, which moves to the person's scope ({@see self::isReleaseRescopable()}). A row
      * that stays will mismatch a later person row: use `upsertMany($rows, skipMismatches: true)`.
      *
      * @param list<string>|null $externalIds only these entries, when given
@@ -602,12 +607,14 @@ final readonly class ImportedTimeEntryWriter
      * for the new user ({@see self::isRescopable()}; the period lock read in that key; {@see ImportedTimeEntryMoveResult::$rescoped}).
      *
      * @param list<string>|null $externalIds only these entries, when given
+     * @param list<string>|null $allowedTargetScopes since 2.11.0 (Beacon D4): the scopes a re-scope may move a row into (byte for byte);
+     *                                               null = the claim's {@see ImportedTimeEntryClaim::$allowedTargetScopes}; null or empty there too = no re-scope
      *
      * @throws InvalidImportedTimeEntryException when the source breaks a rule (nothing written)
      */
-    public function moveToUser(string $externalSource, ImportedTimeEntryClaim $to, ?array $externalIds = null, ?string $actorId = null): ImportedTimeEntryMoveResult
+    public function moveToUser(string $externalSource, ImportedTimeEntryClaim $to, ?array $externalIds = null, ?string $actorId = null, ?array $allowedTargetScopes = null): ImportedTimeEntryMoveResult
     {
-        return $this->move($externalSource, null, $to->personRef, $to->user, null, $to->scopeKey, $externalIds, $actorId);
+        return $this->move($externalSource, null, $to->personRef, $to->user, null, $to->scopeKey, $externalIds, $actorId, $allowedTargetScopes ?? $to->allowedTargetScopes);
     }
 
     /**
@@ -687,8 +694,9 @@ final readonly class ImportedTimeEntryWriter
 
     /**
      * @param list<string>|null $externalIds
+     * @param list<string>|null $allowedTargetScopes since 2.11.0: where a claim may re-scope a person's row (null or empty: nowhere)
      */
-    private function move(string $externalSource, ?UserInterface $fromUser, ?string $fromRef, ?UserInterface $toUser, ?ImportedTimeEntryPerson $toPerson, ?string $toScope, ?array $externalIds, ?string $actorId): ImportedTimeEntryMoveResult
+    private function move(string $externalSource, ?UserInterface $fromUser, ?string $fromRef, ?UserInterface $toUser, ?ImportedTimeEntryPerson $toPerson, ?string $toScope, ?array $externalIds, ?string $actorId, ?array $allowedTargetScopes = null): ImportedTimeEntryMoveResult
     {
         $this->checkSource($externalSource);
         foreach ($externalIds ?? [] as $externalId) {
@@ -715,7 +723,7 @@ final readonly class ImportedTimeEntryWriter
         $tenants    = $toUser instanceof UserInterface ? $this->tenantsOf($toUser) : null;
 
         // @igor-ignore - I/O delegate (repository / writer call); no worker state.
-        $result = $store->inOwnerMoveTransaction(function () use ($store, $externalSource, $fromUserId, $fromRef, $toUser, $toUserId, $toPerson, $toScope, $chunks, $refuseAll, $tenants): ImportedTimeEntryMoveResult {
+        $result = $store->inOwnerMoveTransaction(function () use ($store, $externalSource, $fromUser, $fromUserId, $fromRef, $toUser, $toUserId, $toPerson, $toScope, $chunks, $refuseAll, $tenants, $allowedTargetScopes): ImportedTimeEntryMoveResult {
             $total = new ImportedTimeEntryMoveResult();
             foreach ($chunks as $chunk) {
                 $after = '';
@@ -739,35 +747,55 @@ final readonly class ImportedTimeEntryWriter
                         // Since 2.11.0 (TT-CLAIM-RESCOPE): a person's row (no owner: $fromUserId null, the claim's
                         // $fromRef) in exactly the claim's scope goes to the provider's key for the new user.
                         $rescope = $row['scopeKey'] !== $scope && $toUser instanceof UserInterface && $fromUserId === null
-                            && $this->isRescopable(TimeEntry::formerUserIdOf($fromRef), $row['scopeKey'], $toScope, $scope);
-                        $target = $rescope ? $scope : $row['scopeKey'];
+                            && $this->isRescopable($toUser, TimeEntry::formerUserIdOf($fromRef), $row['scopeKey'], $toScope, $scope, $allowedTargetScopes);
+                        // Since 2.11.0 (TT-CLAIM-RESCOPE, Beacon D1): the reverse. A row of exactly $fromUser (the store's
+                        // locked read, owner compared again) in the provider's key for that user and task goes to the
+                        // person's scope the host passes (and vouches for).
+                        $release = !$rescope && $row['scopeKey'] !== $scope && $toPerson instanceof ImportedTimeEntryPerson && $fromUser instanceof UserInterface
+                            && $this->isReleaseRescopable($fromUser, $row['taskId'], $row['boardId'], $row['scopeKey'], $scope);
+                        $target = $rescope || $release ? $scope : $row['scopeKey'];
                         if ($refuseAll || $target !== $scope || ($tenants !== null && !in_array($target, $tenants, true))) {
                             ++$refused;
                             continue;
                         }
-                        if ($this->isMoveLocked($fromUserId, $fromRef, $toUserId, $row['scopeKey'], $target, $row['startedAt'])) {
+                        if ($this->isMoveLocked($fromUserId, $fromRef, $toUserId, $row['scopeKey'], $target, $row['startedAt'])
+                            // A released row: also the guard's rule for the person's row it becomes, in the target scope.
+                            || ($release && $this->isPersonRowLocked($toPerson, $target, $row['startedAt']))) {
                             ++$kept;
                             continue;
                         }
-                        if ($rescope) {
-                            // Keyed with a prefix: a numeric scope key would otherwise become an int array key.
-                            $rescoped['s' . $target]['scope'] = (string) $target;
-                            $rescoped['s' . $target]['ids'][] = $row['id'];
+                        if ($rescope || $release) {
+                            // Grouped by old and new scope; a string key (a numeric scope key would become an int key).
+                            $key                     = "\0" . $row['scopeKey'] . "\0" . $target;
+                            $rescoped[$key]['from']  = (string) $row['scopeKey'];
+                            $rescoped[$key]['to']    = (string) $target;
+                            $rescoped[$key]['ids'][] = $row['id'];
                         } else {
                             $move[] = $row['id'];
                         }
                         $seconds += (int) $row['seconds'];
                     }
-                    $moved = $move === [] ? 0 : $store->applyOwnerMove($move, $fromUserId, $fromRef, $toUser, $toPerson?->ref, $toPerson?->name);
-                    $count = 0;
+                    $moved  = $move === [] ? 0 : $store->applyOwnerMove($move, $fromUserId, $fromRef, $toUser, $toPerson?->ref, $toPerson?->name);
+                    $count  = 0;
+                    $scopes = [];
                     ksort($rescoped, SORT_STRING);
                     foreach ($rescoped as $group) {
-                        // Only reached through $rescope: a person's row ($fromRef), a user target, a store that re-scopes.
-                        if ($store instanceof ImportedTimeEntryRescopingOwnerRepositoryInterface && $fromRef !== null && $toUser instanceof UserInterface) {
-                            $count += $store->applyOwnerClaimRescoped($group['ids'], $fromRef, $toUser, (string) $toScope, $group['scope']);
+                        // Only reached through $rescope (a person's row to a user) or $release (a user's row to a person),
+                        // with a store that re-scopes (canRescope()).
+                        if (!$store instanceof ImportedTimeEntryRescopingOwnerRepositoryInterface) {
+                            continue; // @codeCoverageIgnore
+                        }
+                        if ($fromRef !== null && $toUser instanceof UserInterface) {
+                            $changed = $store->applyOwnerClaimRescoped($group['ids'], $fromRef, $toUser, $group['from'], $group['to']);
+                            $count += $changed;
+                            $scopes[] = ['from' => $group['from'], 'to' => $group['to'], 'count' => $changed];
+                        } elseif ($fromUserId !== null && $toPerson instanceof ImportedTimeEntryPerson) {
+                            $changed = $store->applyOwnerReleaseRescoped($group['ids'], $fromUserId, $toPerson->ref, $toPerson->name, $group['from'], $group['to']);
+                            $count += $changed;
+                            $scopes[] = ['from' => $group['from'], 'to' => $group['to'], 'count' => $changed];
                         }
                     }
-                    $total = $total->merge(new ImportedTimeEntryMoveResult($moved + $count, $kept, $refused, $seconds, $count));
+                    $total = $total->merge(new ImportedTimeEntryMoveResult($moved + $count, $kept, $refused, $seconds, $count, $scopes));
                 } while ($rows !== []);
             }
 
@@ -780,6 +808,45 @@ final readonly class ImportedTimeEntryWriter
         }
 
         return $result;
+    }
+
+    /**
+     * Since 2.11.0 (TT-CLAIM-RESCOPE, Beacon D1): whether `moveToPerson()` may move a row of `$fromUser` from its stored
+     * scope to `$targetScope`, the person's scope the host passes. Every comparison is PHP `===` (byte for byte):
+     *
+     * - re-scoping is on ({@see self::canRescope()}, the same wiring and store capability as a claim);
+     * - the stored scope is not null, usable, and equals the provider's `scopeKeyForTask()` for that user and the row's task
+     *   (the key the bundle itself gives that user's entry, e.g. after a claim re-scoped it);
+     *   and is one of that user's `scopesFor()` (audit ZHZ);
+     * - `$targetScope` is not null, usable and differs from the stored one, and the provider's lookup
+     *   ({@see TimesheetScopeLookupInterface}, required: without it no release re-scope) does not know it as a scope: a release
+     *   only goes back to a bare import key (the board's tenant key the host imported the person under), never into another
+     *   real tenant. The host vouches that the key is that board's import key, as for the scope of any person row it imports.
+     */
+    private function isReleaseRescopable(UserInterface $fromUser, string $taskId, ?string $boardId, ?string $storedScope, ?string $targetScope): bool
+    {
+        $lookup = Ports::scopeLookup($this->scopeProvider);
+        if (!$this->canRescope() || !$lookup instanceof TimesheetScopeLookupInterface || $storedScope === null || $targetScope === null
+            || $targetScope === $storedScope || !ScopeKeys::isUsable($storedScope) || !ScopeKeys::isUsable($targetScope)) {
+            return false;
+        }
+
+        return $this->scopeProvider?->scopeKeyForTask($fromUser, $taskId, $boardId) === $storedScope
+            && in_array($storedScope, $this->tenantsOf($fromUser) ?? [], true)
+            && !$lookup->scope($targetScope) instanceof TimesheetScope;
+    }
+
+    /**
+     * Since 2.11.0: the guard's period-lock rule for the person's row a release creates, in `$scopeKey` (a person has no
+     * timesheet of their own, so only a deleted user's reference — never a person target — or an unidentified row is
+     * blocked by it).
+     */
+    private function isPersonRowLocked(?ImportedTimeEntryPerson $person, ?string $scopeKey, DateTimeImmutable $startedAt): bool
+    {
+        $guard = $this->periodLockGuard;
+
+        return $person instanceof ImportedTimeEntryPerson && $guard instanceof PeriodLockGuard && $guard->isEnabled()
+            && $guard->isRowBlocked(null, $person->ref, $scopeKey, $startedAt);
     }
 
     /**
@@ -880,7 +947,7 @@ final readonly class ImportedTimeEntryWriter
             throw new ImportedEntryOwnerMismatchException($externalId);
         }
         $rescope = $storedScope !== $scopeKey;
-        if ($rescope && !$this->isRescopable($formerUser, $storedScope, $owner->scopeKey, $scopeKey)) {
+        if ($rescope && !$this->isRescopable($owner->user, $formerUser, $storedScope, $owner->scopeKey, $scopeKey, $owner->allowedTargetScopes)) {
             throw new ImportedEntryOwnerMismatchException($externalId);
         }
 
@@ -905,17 +972,25 @@ final readonly class ImportedTimeEntryWriter
      *   board's tenant. An entry with no scope, or another tenant's, never qualifies;
      * - `$targetScope` is not null, usable, and differs from the stored one. With the provider on it is the provider's
      *   answer for the claimant and the task (the claim's scope is used only when the provider has none, and then it equals
-     *   the stored scope, so this method is never reached). The caller checks it is one of the claimant's tenants.
+     *   the stored scope, so this method is never reached). The caller checks it is one of the claimant's tenants;
+     * - (audit ZHZ-M1, Beacon D4, fail closed) `$targetScope` is in `$allowedTargetScopes`, the scopes the host allows for this
+     *   claimant (null or empty: never). The provider may key a claimant outside the board's tenant elsewhere (a personal
+     *   fallback): only the host knows which targets that board's hours may go to;
+     * - (audit ZHZ-M1) when the provider's lookup knows the stored scope as a real scope, the 2.10 rule also holds: it is one
+     *   of the claimant's `scopesFor()`. A bare import key (unknown to the lookup) relies on the claim's vouching.
+     *
+     * @param list<string>|null $allowedTargetScopes
      */
-    private function isRescopable(?string $formerUser, ?string $storedScope, ?string $vouchedScope, ?string $targetScope): bool
+    private function isRescopable(UserInterface $claimant, ?string $formerUser, ?string $storedScope, ?string $vouchedScope, ?string $targetScope, ?array $allowedTargetScopes): bool
     {
-        return $this->canRescope()
-            && $formerUser === null
-            && $storedScope !== null
-            && $storedScope === $vouchedScope
-            && $targetScope !== null
-            && $targetScope !== $storedScope
-            && ScopeKeys::isUsable($targetScope);
+        if (!$this->canRescope() || $formerUser !== null || $storedScope === null || $storedScope !== $vouchedScope
+            || $targetScope === null || $targetScope === $storedScope || !ScopeKeys::isUsable($targetScope)
+            || $allowedTargetScopes === null || !in_array($targetScope, $allowedTargetScopes, true)) {
+            return false;
+        }
+
+        return !Ports::scopeLookup($this->scopeProvider)?->scope($storedScope) instanceof TimesheetScope
+            || in_array($storedScope, $this->tenantsOf($claimant) ?? [], true);
     }
 
     /**

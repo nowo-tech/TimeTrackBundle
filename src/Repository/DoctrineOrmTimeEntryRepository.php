@@ -888,6 +888,23 @@ final readonly class DoctrineOrmTimeEntryRepository implements FilteredImportedT
     }
 
     /**
+     * Since 2.11.0 (TT-CLAIM-RESCOPE): {@see ImportedTimeEntryRescopingOwnerRepositoryInterface::applyOwnerReleaseRescoped()}.
+     */
+    public function applyOwnerReleaseRescoped(array $entryIds, string $fromUserId, string $toPersonRef, ?string $toPersonName, string $fromScopeKey, string $toScopeKey): int
+    {
+        $update = $this->entityManager->createQueryBuilder()->update(TimeEntry::class, 'e')
+            ->set('e.user', 'NULL')->set('e.personRef', ':toRef')->set('e.personNameSnapshot', ':toName')->set('e.scopeKey', ':toScope')
+            ->where('e.id IN (:ids)')->andWhere('e.personRef IS NULL')->andWhere('e.scopeKey = :fromScope')
+            ->setParameter('ids', $entryIds)->setParameter('toRef', $toPersonRef)->setParameter('toName', $toPersonName)
+            ->setParameter('toScope', ScopeKeys::assertUsable($toScopeKey))->setParameter('fromScope', $fromScopeKey);
+        $this->whereOwner($update, $fromUserId, null);
+        $changed = (int) TimeTrackSavepoint::execute($update->getQuery(), $this->entityManager);
+        $this->detachRemoved($entryIds);
+
+        return $changed;
+    }
+
+    /**
      * Since 1.17: {@see self::inOwnerMoveTransaction()} for a batch of a task move.
      */
     public function inTaskMoveTransaction(callable $operation): mixed

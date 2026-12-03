@@ -429,6 +429,7 @@ nowo_time_track:
   imports:
     max_entry_seconds: 2678400   # longest single imported entry (31 days); 3600–31622400
     voidable: false              # since 2.9.0: true = managers may void / restore imported entries (USAGE "Voiding imported time")
+    claim_rescope: true          # since 2.11.0: provider mode only; false = claims never re-scope (the 2.10 rule). USAGE "Re-scope on claim and on release"
   retention:
     include_imported: false      # imported entries stay out of retention purges
     anonymise_on_user_delete: false   # since 1.15: true = a user removed through the entity manager leaves the hours, not the person
