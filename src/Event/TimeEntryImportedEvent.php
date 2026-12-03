@@ -25,6 +25,7 @@ final class TimeEntryImportedEvent extends Event
         private readonly ImportedTimeEntryOutcome $outcome,
         private readonly int $previousDurationSeconds = 0,
         private readonly ?string $previousTaskId = null,
+        private readonly ?string $previousScopeKey = null,
     ) {
     }
 
@@ -54,6 +55,15 @@ final class TimeEntryImportedEvent extends Event
     public function getPreviousTaskId(): ?string
     {
         return $this->previousTaskId;
+    }
+
+    /**
+     * Since 2.11.0 (TT-CLAIM-RESCOPE): the scope the entry had before a claim re-scoped it (the host's import scope; the
+     * new one is the entry's); null when the scope did not change that way.
+     */
+    public function getPreviousScopeKey(): ?string
+    {
+        return $this->previousScopeKey;
     }
 
     /** Since 1.18: id of the entry owner, not of the acting user (null for an ownerless entry). */

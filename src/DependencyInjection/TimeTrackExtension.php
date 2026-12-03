@@ -1025,6 +1025,11 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
                 $container->setAlias(TimesheetScopeProviderInterface::class, SingleScopeProvider::class);
             } else {
                 $container->setAlias(TimesheetScopeProviderInterface::class, $providerId);
+                // Since 2.11.0 (TT-CLAIM-RESCOPE): a claim re-scopes a person's entry from the claim's (host import)
+                // scope to the provider's key for the claimant. Never in scope_mode single nor without a provider.
+                /** @var array{claim_rescope: bool} $imports */
+                $imports = $config['imports'];
+                $container->getDefinition(ImportedTimeEntryWriter::class)->setArgument('$rescopeClaimedPeople', $imports['claim_rescope']);
             }
         }
         $scopeRef = new Reference(TimesheetScopeProviderInterface::class, ContainerInterface::NULL_ON_INVALID_REFERENCE);

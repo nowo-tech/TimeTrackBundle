@@ -2,6 +2,7 @@
 
 ## Table of contents
 
+- [To 2.11.0](#to-2110)
 - [To 2.10.2](#to-2102)
 - [To 2.10.1](#to-2101)
 - [To 2.10.0](#to-2100)
@@ -146,6 +147,36 @@
 - [To 1.3.0](#to-130)
   - [Twig Extra Bundle (REQ-TWIG-004)](#twig-extra-bundle-req-twig-004)
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
+
+## To 2.11.0
+
+From **2.10.x** (a minor: no schema change, no BC break). Nothing changes until you pass allowed targets in your claims.
+
+- **Provider mode only (`timesheets.scope_mode: provider` with a `scope_provider`, `imports.claim_rescope: true` by
+  default).** A claim (`ImportedTimeEntryClaim` in `upsert*()`, or `moveToUser()`) may now take a person's entry
+  stored under the claim's own `scopeKey` and re-scope it to your provider's `scopeKeyForTask()` for the claimant, when
+  that key is among its `scopesFor()` **and** in the claim's new `allowedTargetScopes` (null or empty = never: the 2.10
+  `Mismatch`). Such claims were a `Mismatch` / `refusedScope` before.
+- **The claim's `scopeKey` now carries authorization meaning (audit ZHZ-L1).** It says "the entries stored under this
+  scope may move to this user": pass exactly the scope you stored the person's rows under at import (the board's tenant
+  key), and only for a user entitled to that board's tenant. Pass in `allowedTargetScopes` only the scopes that user is
+  entitled to for that board (Beacon: `org-<uuid>` for active members with project access; a personal project's
+  `user-<claimant>` for project members only; otherwise none). A claimant outside the tenant may be keyed by your
+  provider to a personal fallback: leave it out of the list and the hours stay in the tenant.
+- **Unmapping (same mode):** `moveToPerson($from, new ImportedTimeEntryPerson($ref, $name, $tenantKey))` also takes the
+  rows of `$from` in your provider's key for that user and task (among its `scopesFor()`) and writes `$tenantKey` back.
+  You vouch that `$tenantKey` is that board's import key; a key your provider's `TimesheetScopeLookupInterface` knows
+  as a scope is refused, and without that lookup no release re-scopes. `moveBetweenUsers()` is unchanged.
+- **Erased people:** stop sending rows for a person you erased; a row removed between the import's read and its lock
+  is created again for the claimant (audit ZHZ-I1).
+- **Audit:** `TimeEntryImportedEvent::getPreviousScopeKey()`; `TimeEntriesMovedEvent::getRescopedCount()` /
+  `getRescopedScopes()` (previous scope, new scope, count). Store them with the rest of the event.
+- **Locks:** with re-scoping on, a batch with a claim runs under the claimants' owner locks also with timesheets off,
+  and each re-scoped entry is locked (`FOR UPDATE`) in that unit (CONCURRENCY: a rare deadlock with a concurrent
+  `moveToUser()`, rolled back and retryable).
+- **Off switch:** `imports.claim_rescope: false` keeps the 2.10 rule. **Custom stores:** implement
+  `Repository\ImportedTimeEntryRescopingOwnerRepositoryInterface` to get the re-scope. `scope_mode: single`, no
+  provider, or an `ImportedTimeEntryWriter` you build yourself (`$rescopeClaimedPeople`, default false): no change.
 
 ## To 2.10.2
 

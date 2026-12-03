@@ -21,12 +21,16 @@ final readonly class ImportedTimeEntryClaim
     /**
      * @param UserInterface $user the new owner
      * @param string $personRef the reference the entry must hold ({@see ImportedTimeEntryPerson::$ref}, or {@see FormerPersonTimeEntries::personRefOf()})
-     * @param string|null $scopeKey the claimer's tenant scope, used when `timesheets.scope_provider` gives none. It must equal the entry's: a claim with a scope is refused on an entry with none
+     * @param string|null $scopeKey the claimer's tenant scope, used when `timesheets.scope_provider` gives none. It must equal the entry's: a claim with a scope is refused on an entry with none.
+     *                              Since 2.11.0 with re-scoping on (`imports.claim_rescope`, provider mode) it also authorises: the entries stored under exactly this scope may be re-scoped
+     * @param list<string>|null $allowedTargetScopes Since 2.11.0 (TT-CLAIM-RESCOPE, audit ZHZ-M1, Beacon D4): the scopes the host allows this claim to re-scope an entry into,
+     *                                               compared byte for byte. Null or empty = no re-scope (the 2.10 rule). Pass only scopes of that board's tenant the user is entitled to
      */
     public function __construct(
         public UserInterface $user,
         public string $personRef,
         public ?string $scopeKey = null,
+        public ?array $allowedTargetScopes = null,
     ) {
     }
 
@@ -36,9 +40,12 @@ final readonly class ImportedTimeEntryClaim
      *
      * @throws LogicException When the reference carries no security user object
      */
-    public static function ofRef(TimeTrackUserRef $user, string $personRef, ?string $scopeKey = null): self
+    /**
+     * @param list<string>|null $allowedTargetScopes since 2.11.0, see the constructor
+     */
+    public static function ofRef(TimeTrackUserRef $user, string $personRef, ?string $scopeKey = null, ?array $allowedTargetScopes = null): self
     {
-        return new self(TimeTrackUserRefs::securityUser($user, self::class . '::ofRef()'), $personRef, $scopeKey);
+        return new self(TimeTrackUserRefs::securityUser($user, self::class . '::ofRef()'), $personRef, $scopeKey, $allowedTargetScopes);
     }
 
     /**
