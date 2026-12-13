@@ -61,6 +61,8 @@ final readonly class DefaultClientAuthenticator implements ClientAuthenticatorIn
 
     private function verifyDummyPassword(string $password): void
     {
-        password_verify($password, self::DUMMY_PASSWORD_HASH);
+        // Only the elapsed time matters (user-enumeration timing equaliser); the verdict is discarded on purpose.
+        $discarded = password_verify($password, self::DUMMY_PASSWORD_HASH);
+        unset($discarded);
     }
 }

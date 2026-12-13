@@ -301,7 +301,7 @@ final class TimeEntryOperationsTest extends TestCase
                 return $this->rows[$id] ?? null;
             }
         };
-        $entry = new TimeEntry($this->ana, 'task-1', 'Task', null, new DateTimeImmutable('2026-11-10 09:00 UTC'), new DateTimeImmutable('2026-11-10 10:00 UTC'), 3600, TimeEntrySource::Web);
+        $entry = new TimeEntry($this->ana, 'task-1', 'Task', null, new DateTimeImmutable('yesterday 09:00 UTC'), new DateTimeImmutable('yesterday 10:00 UTC'), 3600, TimeEntrySource::Web);
         $store->save($entry);
 
         $ops = new TimeEntryOperations($store, $this->timers, $this->manual($store), $this->createStub(EntityManagerInterface::class), TestUser::class);
