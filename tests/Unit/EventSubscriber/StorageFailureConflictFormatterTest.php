@@ -7,6 +7,8 @@ namespace Nowo\TimeTrackBundle\Tests\Unit\EventSubscriber;
 use Doctrine\DBAL\Driver\AbstractException;
 use Doctrine\DBAL\Exception\DeadlockException;
 use Nowo\TimeTrackBundle\Client\ClientResponseFactory;
+use Nowo\TimeTrackBundle\Controller\TimeTrackClientApiController;
+use Nowo\TimeTrackBundle\Controller\TimeTrackManageController;
 use Nowo\TimeTrackBundle\EventSubscriber\StorageFailureConflictFormatter;
 use Nowo\TransactionDoctrine\Symfony\Conflict\ConflictResponseContext;
 use PHPUnit\Framework\TestCase;
@@ -24,7 +26,7 @@ final class StorageFailureConflictFormatterTest extends TestCase
         $formatter = new StorageFailureConflictFormatter(new ClientResponseFactory(['chrome-extension://functional']));
 
         $request = Request::create('/x', 'POST', [], [], [], ['HTTP_ORIGIN' => 'chrome-extension://functional']);
-        $request->attributes->set('_controller', 'Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientApiController::timerStart');
+        $request->attributes->set('_controller', TimeTrackClientApiController::class . '::timerStart');
 
         $response = $formatter->format($request, $this->context(false));
         self::assertNotNull($response);
@@ -54,7 +56,7 @@ final class StorageFailureConflictFormatterTest extends TestCase
         self::assertNull($formatter->format($own, $this->context(false)));
 
         $page = Request::create('/x');
-        $page->attributes->set('_controller', 'Nowo\\TimeTrackBundle\\Controller\\TimeTrackManageController::index');
+        $page->attributes->set('_controller', TimeTrackManageController::class . '::index');
         self::assertNull($formatter->format($page, $this->context(false)));
     }
 

@@ -153,7 +153,7 @@ final readonly class DeviceFamilyExchangeService
             if ($reason === null && $request instanceof DeviceScopeRequest) {
                 $granted[$family] = $request;
             } else {
-                $refused[$family] = (string) $reason;
+                $refused[$family] = $reason;
             }
         }
 

@@ -10,6 +10,8 @@ use Doctrine\DBAL\Exception\DriverException;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use LogicException;
 use Nowo\TimeTrackBundle\Client\ClientResponseFactory;
+use Nowo\TimeTrackBundle\Controller\TimeTrackClientApiController;
+use Nowo\TimeTrackBundle\Controller\TimeTrackManageController;
 use Nowo\TimeTrackBundle\EventSubscriber\StorageFailureSubscriber;
 use Nowo\TransactionContract\TransientStorageFailure;
 use Nowo\TransactionDoctrine\Symfony\Conflict\ConflictResponsePolicy;
@@ -35,8 +37,8 @@ use function json_decode;
  */
 final class StorageFailureSubscriberTest extends TestCase
 {
-    private const API  = 'Nowo\\TimeTrackBundle\\Controller\\TimeTrackClientApiController::timerStart';
-    private const PAGE = 'Nowo\\TimeTrackBundle\\Controller\\TimeTrackManageController::index';
+    private const API  = TimeTrackClientApiController::class . '::timerStart';
+    private const PAGE = TimeTrackManageController::class . '::index';
 
     public function testItListensAfterTheApplicationsListeners(): void
     {
