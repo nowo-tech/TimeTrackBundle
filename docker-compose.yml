@@ -10,5 +10,31 @@ services:
     stdin_open: true
     tty: true
 
+  # REQ-TEST-005: real database servers for `make test-with-db` / `make test-coverage-with-db` (the `database` and
+  # `collation` suites, same servers as the CI job "Load readiness"); started on demand with `--profile db`.
+  mysql:
+    profiles: ["db"]
+    image: mysql:8.4
+    environment:
+      - MYSQL_ALLOW_EMPTY_PASSWORD=yes
+      - MYSQL_DATABASE=tt
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "--silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  postgres:
+    profiles: ["db"]
+    image: postgres:16-alpine
+    environment:
+      - POSTGRES_HOST_AUTH_METHOD=trust
+      - POSTGRES_DB=tt
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
 volumes:
   coverage-data:
