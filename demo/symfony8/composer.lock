@@ -2085,11 +2085,11 @@
         },
         {
             "name": "nowo-tech/time-track-bundle",
-            "version": "dev-chore/deps-symfony-sec-2026-12-16",
+            "version": "dev-chore/deps-sec-2026-12-17",
             "dist": {
                 "type": "path",
                 "url": "/var/time-track-bundle",
-                "reference": "9635af32cc235d2c621fd22ab5125ff6ec273694"
+                "reference": "cf1882045637c46b6b30de9015d2532c13530ab0"
             },
             "require": {
                 "doctrine/dbal": "^3.8.2 || ^4",
@@ -2246,20 +2246,20 @@
         },
         {
             "name": "nowo-tech/tiptap-editor-bundle",
-            "version": "v1.7.0",
+            "version": "v1.10.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/nowo-tech/TiptapEditorBundle.git",
-                "reference": "75c4865cbcf74f9c3ab5436c3aa7d540ff2164f6"
+                "reference": "dcd4fe3485b76f8657ac4ff830c2c43462fccdf4"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/nowo-tech/TiptapEditorBundle/zipball/75c4865cbcf74f9c3ab5436c3aa7d540ff2164f6",
-                "reference": "75c4865cbcf74f9c3ab5436c3aa7d540ff2164f6",
+                "url": "https://api.github.com/repos/nowo-tech/TiptapEditorBundle/zipball/dcd4fe3485b76f8657ac4ff830c2c43462fccdf4",
+                "reference": "dcd4fe3485b76f8657ac4ff830c2c43462fccdf4",
                 "shasum": ""
             },
             "require": {
-                "php": ">=8.2 <8.6",
+                "php": ">=8.2 <8.7",
                 "symfony/asset": "^7.4 || ^8.0",
                 "symfony/config": "^7.4 || ^8.0",
                 "symfony/dependency-injection": "^7.4 || ^8.0",
@@ -2269,13 +2269,14 @@
                 "symfony/http-foundation": "^7.4 || ^8.0",
                 "symfony/http-kernel": "^7.4 || ^8.0",
                 "symfony/routing": "^7.4 || ^8.0",
+                "symfony/translation": "^7.4 || ^8.0",
                 "symfony/twig-bundle": "^7.4 || ^8.0",
                 "twig/extra-bundle": "^3.12",
                 "twig/string-extra": "^3.12"
             },
             "require-dev": {
                 "friendsofphp/php-cs-fixer": "^3.0",
-                "igor-php/igor-php": "^0.10.0",
+                "igor-php/igor-php": "^0.10.0 || ^0.11.0 || ^0.12.0",
                 "nowo-tech/phpstan-frankenphp": "^1.0",
                 "phpstan/extension-installer": "^1.0",
                 "phpstan/phpstan": "^2.0",
@@ -2328,8 +2329,8 @@
                 "issues": "https://github.com/nowo-tech/TiptapEditorBundle/issues",
                 "source": "https://github.com/nowo-tech/TiptapEditorBundle"
             },
-            "time": "2026-10-31T08:13:28+00:00",
-            "published-time": "2026-10-31T08:13:58+00:00"
+            "time": "2026-12-13T17:18:46+00:00",
+            "published-time": "2026-12-13T17:19:57+00:00"
         },
         {
             "name": "nowo-tech/transaction-contract",
