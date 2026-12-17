@@ -2,7 +2,7 @@
 
 **Baseline spec**: [`spec.md`](spec.md)  
 **Package**: `nowo-tech/time-track-bundle`  
-**Last audited**: 2026-11-29 (2.5.0: the files of corrected and voided entries and their history are in [`009-correct-void-history`](../009-correct-void-history/code-inventory.md)); 2026-11-27 (2.2.0: the union of this inventory and those of specs [`002`](../002-client-api/code-inventory.md), [`005`](../005-time-subject-activity/code-inventory.md) and [`006`](../006-scope-families/code-inventory.md) maps every one of the 566 files of `git ls-files src`, checked path by path; 2026-11-25 (2.1.0: new files in [`005-time-subject-activity`](../005-time-subject-activity/code-inventory.md)); 2026-11-24 (2.0.0: removed 1.x files dropped, the Port/Internal shapes and RemovedPortsPass mapped; 1.41.0 monitoring files mapped; 2026-11-23 1.40.0 writes by id mapped; 2026-11-22 v1.37.0 files mapped; 2026-11-20 v1.31.0; full `src/` recount; units added since 1.2 mapped to semantic requirement IDs; 1.29 and 1.30 units added)
+**Last audited**: 2026-12-17 (audit: the 14 files of 2.5–2.8 listed in "Files added after the last baseline review"; every `git ls-files src` file now has a row in one of the inventories); 2026-11-29 (2.5.0: the files of corrected and voided entries and their history are in [`009-correct-void-history`](../009-correct-void-history/code-inventory.md)); 2026-11-27 (2.2.0: the union of this inventory and those of specs [`002`](../002-client-api/code-inventory.md), [`005`](../005-time-subject-activity/code-inventory.md) and [`006`](../006-scope-families/code-inventory.md) maps every one of the 566 files of `git ls-files src`, checked path by path; 2026-11-25 (2.1.0: new files in [`005-time-subject-activity`](../005-time-subject-activity/code-inventory.md)); 2026-11-24 (2.0.0: removed 1.x files dropped, the Port/Internal shapes and RemovedPortsPass mapped; 1.41.0 monitoring files mapped; 2026-11-23 1.40.0 writes by id mapped; 2026-11-22 v1.37.0 files mapped; 2026-11-20 v1.31.0; full `src/` recount; units added since 1.2 mapped to semantic requirement IDs; 1.29 and 1.30 units added)
 
 ## PHP classes (`src/**/*.php`)
 
@@ -681,15 +681,36 @@
 | `Repository/LockingOverlappingTimeEntryRepositoryInterface.php` | Overlap query under a shared lock (1.40.1) | FR-OPS-001 |
 | `Repository/SharedLockGuardTimesheetRepositoryInterface.php` | Period-lock query under a shared lock (1.40.1) | FR-OPS-001 |
 
+## Files added after the last baseline review (audit 2026-12-17)
+
+The 2.5–2.8 files below were mapped in the feature specs ([`008`](../008-client-capabilities/spec.md)–[`012`](../012-timesheets-every-path/spec.md)) but not in this table. Requirement IDs are those of the neighbouring files of the same directory; the spec link gives the feature.
+
+| Source file | Spec section | Requirement IDs |
+| --- | --- | --- |
+| `Access/TimeEntryEditGrant.php` | Edit kinds and revision texts port (2.6, [`010`](../010-edit-kinds-texts-port/spec.md)): the answer of `TeamAccessGuard::editGrant()` | FR-EVT-003, FR-ENUM-002 |
+| `Enum/TimeEntryChangeKind.php` | Edit kinds (2.6, [`010`](../010-edit-kinds-texts-port/spec.md)): which change an `edit` access check guards | FR-EVT-003, FR-ENUM-002 |
+| `Retention/TimeEntryRevisionTextsEraserInterface.php` | Edit kinds and revision texts port (2.6, [`010`](../010-edit-kinds-texts-port/spec.md)): public erasure port | FR-RET-001 |
+| `Retention/DoctrineTimeEntryRevisionTextsEraser.php` | Edit kinds and revision texts port (2.6, [`010`](../010-edit-kinds-texts-port/spec.md)): Doctrine implementation | FR-RET-001 |
+| `Repository/SlidingClientTokenRepositoryInterface.php` | Client sessions (2.7, [`011`](../011-client-sessions/spec.md)): sliding expiry store capability | FR-REPO-004 |
+| `Repository/ExpiredDeviceAuthorizationRepositoryInterface.php` | Client sessions (2.7, [`011`](../011-client-sessions/spec.md)): expired approved requests, credentials revoked before the purge | FR-REPO-004, FR-DEV-001 |
+| `Resources/views/time_track/device_families.html.twig` | Client sessions (2.7, [`011`](../011-client-sessions/spec.md)): device approval, the families to grant | FR-DEV-002, FR-TPL-001 |
+| `Client/ClientNotificationCapabilitiesProviderInterface.php` | Client capabilities ([`008`](../008-client-capabilities/spec.md)): `notifications` fields of `GET me/capabilities` (2.5.1) | FR-CAP-001 |
+| `Client/ClientBalanceSourceInterface.php` | Timesheets on every path (2.8, [`012`](../012-timesheets-every-path/spec.md)): host port of the client API hours balance (`client_api.balance_provider`) | FR-REPO-004 |
+| `Event/TimesheetWithdrawnEvent.php` | Timesheets on every path (2.8, [`012`](../012-timesheets-every-path/spec.md)): withdrawal with the owner's reason | FR-EVT-004 |
+| `Timesheet/TimesheetContextScopeInterface.php` | Timesheets on every path (2.8, [`012`](../012-timesheets-every-path/spec.md)): scope of the request's client API context | FR-TS-003 |
+| `Timesheet/TimesheetScopeActivityInterface.php` | Timesheets on every path (2.8, [`012`](../012-timesheets-every-path/spec.md)): which scopes keep timesheets | FR-TS-003 |
+| `Timesheet/TimesheetScopeLookupInterface.php` | Timesheets on every path (2.8, [`012`](../012-timesheets-every-path/spec.md)): one scope by its key | FR-TS-003 |
+| `Repository/ScopeGuardTimesheetRepositoryInterface.php` | Timesheets on every path (2.8, [`012`](../012-timesheets-every-path/spec.md)): period lock of entries with no owner and no person reference | FR-REPO-004, FR-TS-003 |
+
 ## Coverage summary
 
 Every file tracked under `src/` (PHP classes, Twig views, XML mapping, YAML config, translations) has one row above.
 
 | Category | Files | Mapped |
 | --- | ---: | ---: |
-| PHP classes (`src/**/*.php`) | 480 | 480 |
-| Other production files (Twig, XML mapping, YAML, translations) | 32 | 32 |
-| **Total production sources** | **512** | **512** |
+| PHP classes (`src/**/*.php`) | 493 | 493 |
+| Other production files (Twig, XML mapping, YAML, translations) | 33 | 33 |
+| **Total production sources** | **526** | **526** |
 
 Coverage at 2.2.0 (2026-11-27): `git ls-files src | wc -l` → **566**, all mapped across the four inventories (this file lists 512 of them; the 2.1.0 files are in 005 and the 2.2.0 scope-family files in 006, a few files appear in more than one). Audit command, 2.0.0 figure: `git ls-files src | wc -l` → 512 at 2.0.0 (the removed 1.x files dropped, the internal port shapes mapped; 515 at 1.41.0, refreshed with the monitoring privacy decisions D4, D9,
 D11; the 1.38–1.39 files are mapped too).

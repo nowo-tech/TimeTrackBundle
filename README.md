@@ -104,8 +104,6 @@ With TaskBoard only, configure `nowo_time_track.task_provider: nowo_task_board.t
 - [Installation](docs/INSTALLATION.md)
 - [Configuration](docs/CONFIGURATION.md)
 - [Usage](docs/USAGE.md)
-- [High load](docs/HIGH-LOAD.md) (since 1.27: transaction runner, 409 + Retry-After, races, lock order)
-- [Templates (UiKit page contract)](docs/TEMPLATES.md)
 - [Contributing](docs/CONTRIBUTING.md)
 - [Code of Conduct](CODE_OF_CONDUCT.md)
 - [Changelog](docs/CHANGELOG.md)
@@ -115,9 +113,12 @@ With TaskBoard only, configure `nowo_time_track.task_provider: nowo_task_board.t
 - [Engram](docs/ENGRAM.md)
 - [Spec-driven development](docs/SPEC-DRIVEN-DEVELOPMENT.md)
 - [GitHub Spec Kit](docs/SPEC-KIT.md)
+- [Roadmap](docs/ROADMAP.md)
 
 ### Additional documentation
 
+- [High load](docs/HIGH-LOAD.md) (since 1.27: transaction runner, 409 + Retry-After, races, lock order)
+- [Templates (UiKit page contract)](docs/TEMPLATES.md)
 - [Demo with FrankenPHP](docs/DEMO-FRANKENPHP.md) (includes worker mode)
 - [GitHub Actions CI requirements](docs/GITHUB_CI.md)
 - [PSR evaluation (REQ-CS-007)](docs/PSR.md)
@@ -127,7 +128,6 @@ With TaskBoard only, configure `nowo_time_track.task_provider: nowo_task_board.t
 - [Browser extension](docs/BROWSER-EXTENSION.md) — [nowo-tech/time-track-extension](https://github.com/nowo-tech/time-track-extension)
 - [Desktop agent (Tauri)](docs/DESKTOP-AGENT.md) — [nowo-tech/time-track-desktop](https://github.com/nowo-tech/time-track-desktop)
 - [TaskBoard integration](docs/TASK-BOARD-INTEGRATION.md)
-- [Roadmap](docs/ROADMAP.md)
 
 ## Tests and coverage
 
