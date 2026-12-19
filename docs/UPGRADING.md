@@ -156,7 +156,7 @@ From **2.11.x** (a minor: no schema change, no BC break). Nothing changes until 
 
 - **What it is.** A per-device desktop update credential, returned once next to the session token of a desktop sign-in
   (`POST login` with `clientType: desktop`, `POST device/token` of a desktop's `time` token) as
-  `updateCredential: {token, expiresAt}`. It opens your desktop updater route only, so a signed-out desktop app keeps
+  top-level `update_credential` (an opaque string) and `update_credential_expires_at`. It opens your desktop updater route only, so a signed-out desktop app keeps
   updating. Stored as a SHA-256 in `time_track_client_tokens` (scope family `desktop_update`): no migration.
 - **Wire your updater route** with `ClientApiGuard::authenticateUpdater($request)` instead of
   `authenticateAnyFamily()`: it returns `Dto\ClientUpdaterAccess` (`via`: `session` or `update_credential`,
@@ -174,7 +174,7 @@ From **2.11.x** (a minor: no schema change, no BC break). Nothing changes until 
 - **Your credential state.** `ClientCredentialStateInterface::isActive()` is asked for the update credential too (its
   `getCredentialId()` is the session's): keep that credential active while the device stays on the account, or the
   signed-out app stops updating.
-- **New route** `update_credential_revoke` (`POST /api/time-track/v1/update-credential/revoke` and the unversioned
+- **New route** `update_credential_revoke` (`POST /api/time-track/v1/updates/desktop/credential/revoke` and the unversioned
   alias): the app revokes its own credential. A host with `client_api.routes.include` adds it to the list.
 - **Custom token stores** need `Repository\DeviceClientTokenRepositoryInterface` (the bundle's Doctrine store has it)
   to issue update credentials; without it a desktop sign-in with the feature on fails with a `LogicException`.

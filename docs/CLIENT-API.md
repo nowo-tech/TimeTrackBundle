@@ -13,7 +13,7 @@ defaults (`clients.routes.*`, `route_prefix`). Host wiring: [USAGE](USAGE.md#hos
 - [Changes in 2.12 (desktop update credential)](#changes-in-212-desktop-update-credential)
   - [Issuance and rotation](#issuance-and-rotation)
   - [Use: the updater route only](#use-the-updater-route-only)
-  - [POST update-credential/revoke](#post-update-credentialrevoke)
+  - [POST updates/desktop/credential/revoke](#post-updatesdesktopcredentialrevoke)
   - [Revocation and the device list](#revocation-and-the-device-list)
   - [Host wiring (2.12)](#host-wiring-212)
 - [Changes in 2.9 (device token exchange)](#changes-in-29-device-token-exchange)
@@ -156,7 +156,7 @@ the container build with a `LogicException` naming the missing key:
 | `device_code` | POST, OPTIONS | `/api/time-track/device/code` `nowo_time_track_api_device_code` | `/api/time-track/v1/device/code` `nowo_time_track_api_v1_device_code` |
 | `device_token` | POST, OPTIONS | `/api/time-track/device/token` `nowo_time_track_api_device_token` | `/api/time-track/v1/device/token` `nowo_time_track_api_v1_device_token` |
 | `device_exchange` (2.9) | POST, OPTIONS | `/api/time-track/device/exchange` `nowo_time_track_api_device_exchange` | `/api/time-track/v1/device/exchange` `nowo_time_track_api_v1_device_exchange` |
-| `update_credential_revoke` (2.12) | POST, OPTIONS | `/api/time-track/update-credential/revoke` `nowo_time_track_api_update_credential_revoke` | `/api/time-track/v1/update-credential/revoke` `nowo_time_track_api_v1_update_credential_revoke` |
+| `update_credential_revoke` (2.12) | POST, OPTIONS | `/api/time-track/updates/desktop/credential/revoke` `nowo_time_track_api_update_credential_revoke` | `/api/time-track/v1/updates/desktop/credential/revoke` `nowo_time_track_api_v1_update_credential_revoke` |
 
 `entries_create` has no `OPTIONS`: the `entries` route of the same path answers the preflight (both versions).
 
@@ -201,7 +201,7 @@ check. Options:
 ## Changes in 2.12 (desktop update credential)
 
 Additive. Off by default: a host turns it on with `client_api.update_credential.enabled: true`. Off, nothing is issued,
-`POST update-credential/revoke` answers `404 {error: "not_found"}`, and a `ttu_` value is `401` everywhere. A 2.11
+`POST updates/desktop/credential/revoke` answers `404 {error: "not_found"}`, and a `ttu_` value is `401` everywhere. A 2.11
 client changes nothing (it ignores the new key).
 
 A desktop app must keep updating itself while it is signed out. Instead of a public updater, each desktop device holds
@@ -214,13 +214,17 @@ an **update credential**: a secret that opens the host's desktop updater route a
 
 ```json
 {"token": "…", "expiresAt": "…", "scopes": ["…"], "scopeFamily": "time",
- "updateCredential": {"token": "ttu_<43 base64url characters>", "expiresAt": "2027-06-17T10:00:00+00:00"}}
+ "update_credential": "ttu_<43 base64url characters>", "update_credential_expires_at": "2027-06-17T10:00:00+00:00"}
 ```
+
+- An answer **without** `update_credential` (feature off, another client type, another family, a session revoked while
+  the sign-in ran) revoked nothing: keep the credential you hold. `POST device/exchange` answers never carry it: the
+  exchange is not a sign-in, and rotating there would race the credential the device just stored from its sign-in.
 
 - Format: `ttu_` followed by 43 base64url characters (32 random bytes), 47 characters in all; treat it as opaque. Only its
   SHA-256 is stored, like every client token. Lifetime: `client_api.update_credential.ttl` from issue (default 180 days);
   it does not slide.
-- **Every sign-in rotates it.** Send the credential you hold in the sign-in body (`"updateCredential": "ttu_…"` next to
+- **Every sign-in rotates it.** Send the credential you hold in the sign-in body (`"update_credential": "ttu_…"` next to
   `username` / `password`, or next to `deviceCode`): it is revoked when it is the same person's. The device's previous
   credential (same device key: a device-flow sign-in linked with `Authorization: Bearer` on `device/code`) is revoked too.
   Keep the new one, forget the old one.
@@ -229,8 +233,9 @@ an **update credential**: a secret that opens the host's desktop updater route a
 ### Use: the updater route only
 
 - Send it as `Authorization: Bearer ttu_…` on the host's desktop updater route (for example `GET
-  /api/time-track/updates/desktop/{target}/{arch}/{current_version}`). The host answers as it does for a signed-in app:
-  the update answer does not depend on who asks.
+  /api/time-track/updates/desktop/{target}/{arch}/{current_version}`, with the route's own query such as
+  `?bundle_type=`). The host answers as it does for a signed-in app (same `200` / `204` bodies): the update answer does
+  not depend on who asks, so a minimum-supported-version policy is the client's choice when signed out.
 - **Every other route answers `401 invalid_token`** to it (time API, family APIs, `me/capabilities`, `device/code`,
   `device/exchange`); `POST logout` answers `204` and revokes nothing. Never send it anywhere else.
 - A signed-in app may keep using its session token on the updater route (any family, as before).
@@ -238,15 +243,17 @@ an **update credential**: a secret that opens the host's desktop updater route a
   expired, revoked, a refused account or an inactive credential → **forget the credential** and wait for the next
   sign-in; `429 rate_limited` with `Retry-After` (seconds): more than `rate_limit.per_credential` checks of the credential
   (default 30) or `rate_limit.per_ip` checks with update credentials from the IP (IPv6: the /64; default 600) per
-  `rate_limit.window_seconds` (default 3600), or the client API's per-IP limit → retry after `Retry-After`, keep the
-  credential. No `403` for an update credential (no scope, context or module check).
+  `rate_limit.window_seconds` (default 3600), or the client API's per-IP limit → retry after `Retry-After` (always
+  delta-seconds, an integer; never an HTTP date), keep the credential. No `403` for an update credential (no scope, context or module check).
 
-### POST update-credential/revoke
+### POST updates/desktop/credential/revoke
 
 ```http
-POST /api/time-track/v1/update-credential/revoke
+POST /api/time-track/updates/desktop/credential/revoke
 Authorization: Bearer ttu_…
 ```
+
+No body. Also routed as `/api/time-track/v1/updates/desktop/credential/revoke`.
 
 The app revokes its own credential (the person removed the account from the app, or the app is uninstalled). Always
 `204` (also for an unknown, expired or already revoked value, a session token or no header: nothing is revealed); `404`
@@ -1377,12 +1384,12 @@ POST /api/time-track/login
 
 `200 {"token": "<43 chars>", "expiresAt": "2026-11-03T09:30:00+00:00", "scopes": ["timer:read", "timer:write", "tasks:read", "entries:read"]}`
 — `400`, `401 invalid_credentials`, `429`.
-Since 2.12, with `client_api.update_credential.enabled`, a `desktop` sign-in also gets `updateCredential` (see
-[Changes in 2.12](#changes-in-212-desktop-update-credential)); the body may carry the `updateCredential` the app holds.
+Since 2.12, with `client_api.update_credential.enabled`, a `desktop` sign-in also gets `update_credential` and `update_credential_expires_at` (see
+[Changes in 2.12](#changes-in-212-desktop-update-credential)); the body may carry the `update_credential` the app holds.
 
-### POST update-credential/revoke (2.12)
+### POST updates/desktop/credential/revoke (2.12)
 
-See [POST update-credential/revoke](#post-update-credentialrevoke).
+See [POST updates/desktop/credential/revoke](#post-updatesdesktopcredentialrevoke).
 
 ### POST logout
 

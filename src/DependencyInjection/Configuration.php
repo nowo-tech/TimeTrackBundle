@@ -779,7 +779,7 @@ final class Configuration implements ConfigurationInterface
                 ->arrayNode('update_credential_revoke')
                     ->addDefaultsIfNotSet()
                     ->children()
-                        ->scalarNode('path')->defaultValue('/api/time-track/update-credential/revoke')->end()
+                        ->scalarNode('path')->defaultValue('/api/time-track/updates/desktop/credential/revoke')->end()
                         ->scalarNode('name')->defaultValue('nowo_time_track_api_update_credential_revoke')->end()
                     ->end()
                 ->end()

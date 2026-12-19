@@ -338,18 +338,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Desktop update credential (opt-in, `client_api.update_credential.enabled`).** A desktop sign-in (`POST login` with
   `clientType: desktop`, `POST device/token` of a desktop's `time` token) also returns, once,
-  `updateCredential: {token, expiresAt}`: a per-device secret (`ttu_` + 43 base64url characters) that opens **only** the
+  top-level `update_credential` (an opaque string) and `update_credential_expires_at`: a per-device secret (`ttu_` + 43 base64url characters) that opens **only** the
   host's desktop updater route, so a signed-out desktop app still updates itself. Only its SHA-256 is stored, as a client
   token row of the reserved scope family `desktop_update` (same device key, credential id and client name as the session;
   no schema change). Lifetime `client_api.update_credential.ttl` (default 180 days). Every sign-in **rotates** it: the
-  device's previous credential and the one the client presents in the sign-in body (`updateCredential`) are deleted in
+  device's previous credential and the one the client presents in the sign-in body (`update_credential`) are deleted in
   the same unit (audited `token_revoked`, reason `update_credential_rotated`).
 - **`ClientApiGuard::authenticateUpdater(Request): ClientUpdaterAccess|Response`** for the host's updater route: a
   session token of any registered family (the checks of `authenticateAnyFamily()`) or an update credential (per-IP limit
   of the client API, then `rate_limit.per_ip` and `rate_limit.per_credential` of `client_api.update_credential`, default
   600 and 30 per 3600 s, account check, credential state). The answer (`Dto\ClientUpdaterAccess`) carries how the caller
   authenticated and its client type only.
-- **`POST update-credential/revoke`** (`clients.routes.update_credential_revoke`, v1 alias): the app revokes the update
+- **`POST updates/desktop/credential/revoke`** (`clients.routes.update_credential_revoke`, v1 alias): the app revokes the update
   credential it presents (e.g. the account was removed from the app); always `204`, `404` with the feature off.
 - **Revocation.** A sign-out keeps the update credential (with the device token exchange on too). It ends with the
   device's `time` session revoked through `ClientTokenRevoker` (`revokeById()` / `revokeSession()`, reason

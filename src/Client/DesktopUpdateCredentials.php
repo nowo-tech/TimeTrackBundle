@@ -40,7 +40,7 @@ use const DATE_ATOM;
  * is signed out. Opt-in (`client_api.update_credential.enabled`).
  *
  * - **Issued** next to the `time` session token of a desktop sign-in (`POST login`, `POST device/token`), returned once
- *   (`updateCredential: {token, expiresAt}`); only its SHA-256 is stored, as a client token row of the reserved scope
+ *   (top-level `update_credential`, a string, and `update_credential_expires_at`); only its SHA-256 is stored, as a client token row of the reserved scope
  *   family {@see self::FAMILY} (same device key, credential and client name as the session). Each sign-in **rotates**:
  *   the device's previous update credential, and the one the client presents in the sign-in body, are deleted in the
  *   same unit.
@@ -62,6 +62,9 @@ final readonly class DesktopUpdateCredentials
 {
     /** The reserved scope family of the update credential rows (no host may register it). */
     public const FAMILY = 'desktop_update';
+
+    /** The top-level field of the sign-in answer (and of the sign-in body: the credential the client holds); `<field>_expires_at` carries its expiry. */
+    public const FIELD = 'update_credential';
 
     /** The prefix of every plain update credential (`ttu_` + 43 base64url characters, 47 in all). */
     public const PREFIX = 'ttu_';
@@ -258,7 +261,7 @@ final readonly class DesktopUpdateCredentials
     }
 
     /**
-     * The client revokes the update credential it presents (`POST update-credential/revoke`, e.g. the person removed
+     * The client revokes the update credential it presents (`POST updates/desktop/credential/revoke`, e.g. the person removed
      * the account from the app). True when this call deleted it; false for anything else (unknown, expired, another
      * shape, feature off), with nothing written.
      */

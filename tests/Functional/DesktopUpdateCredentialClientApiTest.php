@@ -87,7 +87,7 @@ final class DesktopUpdateCredentialClientApiTest extends FunctionalTestCase
 
         self::assertStringStartsWith(DesktopUpdateCredentials::PREFIX, $update['token']);
         self::assertSame(47, strlen($update['token']));
-        self::assertSame(['token', 'expiresAt'], array_keys($update));
+        self::assertSame(['token', 'expiresAt', 'scopes', 'scopeFamily', 'update_credential', 'update_credential_expires_at'], array_keys($body));
         $expires = new DateTimeImmutable($update['expiresAt']);
         self::assertLessThan(120, abs($expires->getTimestamp() - (new DateTimeImmutable('+1 day'))->getTimestamp()), 'the configured ttl');
 
@@ -114,7 +114,7 @@ final class DesktopUpdateCredentialClientApiTest extends FunctionalTestCase
         $body = $this->api('POST', '/api/time-track/login', ['username' => 'person@example.com', 'password' => 'secret', 'clientType' => 'extension']);
         self::assertResponseIsSuccessful();
         self::assertIsArray($body);
-        self::assertArrayNotHasKey('updateCredential', $body);
+        self::assertArrayNotHasKey('update_credential', $body);
         self::assertSame(0, $this->rows(DesktopUpdateCredentials::FAMILY));
     }
 
@@ -189,7 +189,7 @@ final class DesktopUpdateCredentialClientApiTest extends FunctionalTestCase
     public function testEachSignInRotatesThePresentedCredential(): void
     {
         $first  = $this->updateCredential($this->signIn())['token'];
-        $second = $this->updateCredential($this->signIn(['updateCredential' => $first]))['token'];
+        $second = $this->updateCredential($this->signIn(['update_credential' => $first]))['token'];
 
         $this->assertUnauthorized($this->updater($first));
         self::assertInstanceOf(ClientUpdaterAccess::class, $this->updater($second));
@@ -198,8 +198,8 @@ final class DesktopUpdateCredentialClientApiTest extends FunctionalTestCase
 
         // Someone else's credential presented at a sign-in is left alone; a session token or junk is ignored.
         $this->createUser('other@example.com');
-        $this->signIn(['updateCredential' => $second], 'other@example.com');
-        $this->signIn(['updateCredential' => 'junk']);
+        $this->signIn(['update_credential' => $second], 'other@example.com');
+        $this->signIn(['update_credential' => 'junk']);
         self::assertInstanceOf(ClientUpdaterAccess::class, $this->updater($second));
         self::assertSame(3, $this->rows(DesktopUpdateCredentials::FAMILY));
     }
@@ -218,6 +218,13 @@ final class DesktopUpdateCredentialClientApiTest extends FunctionalTestCase
         $second = $this->deviceSignIn($this->string($first, 'token'));
         $this->assertUnauthorized($this->updater($firstUpdate));
         self::assertInstanceOf(ClientUpdaterAccess::class, $this->updater($this->updateCredential($second)['token']));
+        self::assertSame(1, $this->rows(DesktopUpdateCredentials::FAMILY));
+
+        // The family exchange of a signed-in device is no sign-in: no field, nothing rotated (the client keeps its own).
+        $exchange = $this->api('POST', '/api/time-track/v1/device/exchange', ['families' => ['chat']], $this->string($second, 'token'));
+        self::assertResponseIsSuccessful();
+        self::assertIsArray($exchange);
+        self::assertArrayNotHasKey(DesktopUpdateCredentials::FIELD, $exchange);
         self::assertSame(1, $this->rows(DesktopUpdateCredentials::FAMILY));
     }
 
@@ -336,19 +343,19 @@ final class DesktopUpdateCredentialClientApiTest extends FunctionalTestCase
         $body               = $this->signIn();
         [$session, $update] = [$this->string($body, 'token'), $this->updateCredential($body)['token']];
 
-        $this->api('OPTIONS', '/api/time-track/v1/update-credential/revoke');
+        $this->api('OPTIONS', '/api/time-track/v1/updates/desktop/credential/revoke');
         self::assertResponseStatusCodeSame(204);
-        $this->api('POST', '/api/time-track/v1/update-credential/revoke', null, $session);
+        $this->api('POST', '/api/time-track/v1/updates/desktop/credential/revoke', null, $session);
         self::assertResponseStatusCodeSame(204);
         $this->api('GET', '/api/time-track/v1/me', null, $session);
         self::assertResponseIsSuccessful('a session token is never revoked there');
-        $this->api('POST', '/api/time-track/v1/update-credential/revoke');
+        $this->api('POST', '/api/time-track/v1/updates/desktop/credential/revoke');
         self::assertResponseStatusCodeSame(204);
 
-        $this->api('POST', '/api/time-track/update-credential/revoke', null, $update);
+        $this->api('POST', '/api/time-track/updates/desktop/credential/revoke', null, $update);
         self::assertResponseStatusCodeSame(204);
         $this->assertUnauthorized($this->updater($update));
-        $this->api('POST', '/api/time-track/v1/update-credential/revoke', null, $update);
+        $this->api('POST', '/api/time-track/v1/updates/desktop/credential/revoke', null, $update);
         self::assertResponseStatusCodeSame(204, 'idempotent');
         self::assertSame([DesktopUpdateCredentials::REASON_SELF], array_map(static fn (ClientApiEvent $e): ?string => $e->reason, $this->audits(ClientApiAuditAction::TokenRevoked)));
     }
@@ -456,12 +463,12 @@ final class DesktopUpdateCredentialClientApiTest extends FunctionalTestCase
      */
     private function updateCredential(array $body): array
     {
-        $update = $body['updateCredential'] ?? null;
-        self::assertIsArray($update);
-        self::assertIsString($update['token'] ?? null);
-        self::assertIsString($update['expiresAt'] ?? null);
+        $token   = $body['update_credential'] ?? null;
+        $expires = $body['update_credential_expires_at'] ?? null;
+        self::assertIsString($token, 'a top-level opaque string');
+        self::assertIsString($expires);
 
-        return ['token' => $update['token'], 'expiresAt' => $update['expiresAt']];
+        return ['token' => $token, 'expiresAt' => $expires];
     }
 
     /**

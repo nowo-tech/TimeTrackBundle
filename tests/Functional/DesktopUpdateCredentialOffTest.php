@@ -22,10 +22,10 @@ final class DesktopUpdateCredentialOffTest extends FunctionalTestCase
         $body = $this->api('POST', '/api/time-track/v1/login', ['username' => 'person@example.com', 'password' => 'secret', 'clientType' => 'desktop']);
         self::assertResponseIsSuccessful();
         self::assertIsArray($body);
-        self::assertArrayNotHasKey('updateCredential', $body);
+        self::assertArrayNotHasKey('update_credential', $body);
         self::assertIsString($body['token'] ?? null);
 
-        $this->api('POST', '/api/time-track/v1/update-credential/revoke', null, DesktopUpdateCredentials::PREFIX . 'anything');
+        $this->api('POST', '/api/time-track/v1/updates/desktop/credential/revoke', null, DesktopUpdateCredentials::PREFIX . 'anything');
         self::assertResponseStatusCodeSame(404);
 
         $refused = $this->updater(DesktopUpdateCredentials::PREFIX . 'anything');

@@ -121,7 +121,7 @@ updater route, and nothing else.
 - **Lifetime.** `ttl` from issue (default 180 days, no sliding); every sign-in of the device rotates it (the device's
   previous one and the one presented in the body); revoked with the device (`revokeById()` / `revokeSession()` of its
   time session, `revokeByCredential()`), `revokeAllForUser()`, the account (user checker on every use, foreign key on
-  user deletion), from the device list, or by the app (`POST update-credential/revoke`). A sign-out keeps it by design:
+  user deletion), from the device list, or by the app (`POST updates/desktop/credential/revoke`). A sign-out keeps it by design:
   a stolen one opens the updater route only (a public-equivalent answer) until one of those happens or it expires.
 - **Abuse.** Per-credential and per-IP limits (`rate_limit.per_credential`, `rate_limit.per_ip`), on top of the client
   API's per-IP limit; the per-request `ClientCredentialStateInterface` is asked too.

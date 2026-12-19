@@ -52,12 +52,10 @@ final class DesktopUpdateCredentialWithoutExchangeTest extends FunctionalTestCas
         $body = $this->api('POST', '/api/time-track/v1/login', ['username' => 'person@example.com', 'password' => 'secret', 'clientType' => 'desktop']);
         self::assertResponseIsSuccessful();
         self::assertIsArray($body);
-        $update = $body['updateCredential'] ?? null;
-        self::assertIsArray($update);
         self::assertIsString($body['token'] ?? null);
-        self::assertIsString($update['token'] ?? null);
+        self::assertIsString($body['update_credential'] ?? null);
 
-        return [$body['token'], $update['token']];
+        return [$body['token'], $body['update_credential']];
     }
 
     private function updater(string $bearer): ClientUpdaterAccess|Response

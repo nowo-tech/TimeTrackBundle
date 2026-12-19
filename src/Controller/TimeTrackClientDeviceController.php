@@ -143,8 +143,8 @@ final readonly class TimeTrackClientDeviceController
      * POST device/token `{deviceCode, scopeFamily?}`: `authorization_pending`, `slow_down`, `expired_token`,
      * `access_denied` (400) or `{token, expiresAt, scopes, scopeFamily}` (200, once per family). Since 2.7.0
      * `scopeFamily` names the family whose token is fetched (default: the request's first family). Since 2.12.0, with
-     * `client_api.update_credential.enabled`, a desktop's `time` token comes with `updateCredential: {token, expiresAt}`
-     * (the body may carry `updateCredential`, the one the device holds: it is revoked).
+     * `client_api.update_credential.enabled`, a desktop's `time` token comes with the top-level string `update_credential`
+     * and `update_credential_expires_at` (the body may carry `update_credential`, the one the device holds: it is revoked).
      */
     #[Route('/api/time-track/device/token', name: 'nowo_time_track_api_device_token', methods: ['POST', 'OPTIONS'])]
     public function token(Request $request): Response
@@ -165,10 +165,11 @@ final readonly class TimeTrackClientDeviceController
             $body = $result->token;
             // Since 2.12.0: a desktop's time token comes with the device's update credential (rotated; shown once).
             if (($body['scopeFamily'] ?? DeviceScopeFamily::TIME) === DeviceScopeFamily::TIME) {
-                $held   = is_array($payload) && is_string($payload['updateCredential'] ?? null) ? $payload['updateCredential'] : null;
+                $held   = is_array($payload) && is_string($payload[DesktopUpdateCredentials::FIELD] ?? null) ? $payload[DesktopUpdateCredentials::FIELD] : null;
                 $update = $this->updateCredentials?->issueFor($body['token'], $held, $request->getClientIp());
                 if ($update !== null) {
-                    $body['updateCredential'] = $update;
+                    $body[DesktopUpdateCredentials::FIELD]                 = $update['token'];
+                    $body[DesktopUpdateCredentials::FIELD . '_expires_at'] = $update['expiresAt'];
                 }
             }
 
