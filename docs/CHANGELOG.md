@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+  - [Fixed (2.12.1, unreleased)](#fixed-2121-unreleased)
+  - [Tests (2.12.1, unreleased)](#tests-2121-unreleased)
+  - [Documentation (2.12.1, unreleased)](#documentation-2121-unreleased)
 - [[2.12.0] - 2026-12-19](#2120---2026-12-19)
   - [Added (2.12.0, unreleased)](#added-2120-unreleased)
   - [Security (2.12.0, unreleased)](#security-2120-unreleased)
@@ -334,6 +337,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Documentation](#documentation-12)
 
 ## [Unreleased]
+
+### Fixed (2.12.1, unreleased)
+
+- **`ClientTokenRevoker::revokeByCredential()` and a racing desktop update credential issue (audit ZNE-v2-I1).** Without
+  the device cascade (`client_api.device_flow.exchange` off), the credential's tokens were one
+  `DELETE … WHERE credential_id = ?`. An issue holding the session's row lock made it wait; on PostgreSQL READ
+  COMMITTED it then re-checked only the rows of its statement snapshot, so the update credential the issue committed
+  survived the revocation (up to its ttl); on MySQL / MariaDB it could deadlock. With a store that implements
+  `LockingCredentialClientTokenRepositoryInterface` (the Doctrine store) it is now one unit in the issue's lock order:
+  the credential's time session rows locked first, the credential's rows deleted, then read again with a locking read
+  and deleted by id. A failure commits nothing. Outside the caller's transaction a transient failure of that unit is
+  replayed (up to 3 attempts in all, `ClientTokenRevoker::CREDENTIAL_ATTEMPTS`): on MariaDB 11.6.2+ with
+  `innodb_snapshot_isolation=ON` (the 11.8 LTS default) the delete fails with error 1020 after waiting for an issue,
+  and the replay deletes both rows (audit ZNJ-L1); inside the caller's transaction it is rethrown. A store without the
+  capability keeps the single statement. No public API change.
+
+### Tests (2.12.1, unreleased)
+
+- Database suite (MySQL, MariaDB, PostgreSQL): `testACredentialRevocationWaitsForAnUpdateCredentialIssueAndEndsIt`
+  plays the issue holding the session's row lock while another process revokes the credential. On 2.12.0 it fails on
+  PostgreSQL (the credential is kept) and MySQL (deadlock); it passes there on MariaDB 11.8, where the first version of
+  this fix failed with error 1020 until the replay (audit ZNJ-I4). Functional: the lock sequence of the revocation
+  (time rows first, never the update row; the read again deletes a row committed after the delete) and the replay
+  outside the caller's transaction only.
+- CI: MariaDB 11.8 (`innodb_snapshot_isolation=ON` by default) in the load-readiness matrix. The three "older host
+  snapshot" database tests turn snapshot isolation off for their own connections (with it on, such a host transaction
+  fails closed: ZHT-1 (b)).
+
+### Documentation (2.12.1, unreleased)
+
+- CONCURRENCY: the credential revocation row and the ZHT-2 residual updated. SECURITY: the shared `update_ip` bucket
+  and the self-revoke timing (audit ZNE-I3). CLIENT-API: a presented credential of another of the person's devices is
+  rotated too (audit ZNE-I4); an `UpdateCredentialStateInterface` sample, and `revokeByCredential()` on sign-out ends
+  the update credential (audit ZNE-v-I1).
 
 ## [2.12.0] - 2026-12-19
 

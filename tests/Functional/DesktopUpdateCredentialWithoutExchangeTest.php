@@ -4,21 +4,27 @@ declare(strict_types=1);
 
 namespace Nowo\TimeTrackBundle\Tests\Functional;
 
+use DateTimeImmutable;
 use Nowo\TimeTrackBundle\Client\ClientApiGuard;
 use Nowo\TimeTrackBundle\Client\ClientTokenRevoker;
 use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentials;
 use Nowo\TimeTrackBundle\Dto\ClientSessionRecord;
 use Nowo\TimeTrackBundle\Dto\ClientUpdaterAccess;
+use Nowo\TimeTrackBundle\Entity\ClientToken;
 use Nowo\TimeTrackBundle\Enum\ClientSessionRevocation;
 use Nowo\TimeTrackBundle\Enum\ClientType;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmClientTokenRepository;
+use Nowo\TimeTrackBundle\Service\ClientAuthService;
 use Nowo\TimeTrackBundle\Tests\Support\InMemoryClientTokenRepository;
 use Nowo\TimeTrackBundle\Tests\Support\PlainDeviceClientTokenStore;
+use Nowo\TimeTrackBundle\Tests\Support\RecordingCredentialClientTokenStore;
 use Nowo\TimeTrackBundle\Tests\Support\ServiceCopy;
 use Nowo\TransactionContract\TransientStorageFailure;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
+use function array_filter;
+use function count;
 use function hash;
 
 /**
@@ -111,6 +117,110 @@ final class DesktopUpdateCredentialWithoutExchangeTest extends FunctionalTestCas
         $plain   = ServiceCopy::with($this->service(), ['tokens' => new InMemoryClientTokenRepository()]);
         self::assertNull($plain->endSession(new ClientSessionRecord('id', '1', null, ClientType::Desktop)));
         self::assertSame(ClientSessionRevocation::Revoked, ServiceCopy::with($this->revoker(), ['updateCredentials' => $plain])->revokeById($this->sessionId($other), $this->user));
+    }
+
+    /**
+     * Audit ZNE-v2-I1 (2.12.1): without the device cascade, `revokeByCredential()` is one unit in the issue's lock
+     * order: the credential's time session rows locked first (never its update credential row), then the credential's
+     * rows deleted, then read again with a locking read and what another unit committed meanwhile deleted by id.
+     */
+    public function testACredentialRevocationLocksTheSessionRowsFirstAndDeletesWhatCommittedMeanwhile(): void
+    {
+        $auth = self::getContainer()->get(ClientAuthService::class);
+        self::assertInstanceOf(ClientAuthService::class, $auth);
+        $credential = 'app-cred-revoked';
+        $session    = $auth->issueToken($this->user, ClientType::Desktop, $credential)['token'];
+        $update     = $this->service()->issueFor($session, null, null)['token'] ?? self::fail('an update credential is issued');
+        $sessionId  = $this->sessionId($session);
+        $connection = $this->entityManager()->getConnection();
+        self::assertSame(2, (int) $connection->fetchOne('SELECT COUNT(*) FROM time_track_client_tokens WHERE credential_id = ?', [$credential]), 'the session and its update credential share the credential id');
+        $doctrine = self::getContainer()->get(DoctrineOrmClientTokenRepository::class);
+        self::assertInstanceOf(DoctrineOrmClientTokenRepository::class, $doctrine);
+        $store              = new RecordingCredentialClientTokenStore($doctrine);
+        $store->afterDelete = function () use ($auth, $credential): void {
+            // Committed by another unit after the DELETE's snapshot (PostgreSQL READ COMMITTED).
+            $auth->issueToken($this->user, ClientType::Desktop, $credential);
+        };
+        $revoker = ServiceCopy::with($this->revoker(), ['tokens' => $store]);
+
+        self::assertSame(3, $revoker->revokeByCredential($credential, $this->user));
+        self::assertSame(['inTransaction', 'findSessionsByCredentialId', 'lockRowById:' . $sessionId, 'removeByCredentialId', 'lockSessionsByCredentialId', 'removeByIds:1'], $store->calls);
+        self::assertSame(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM time_track_client_tokens WHERE credential_id = ?', [$credential]));
+        $refused = $this->updater($update);
+        self::assertInstanceOf(Response::class, $refused);
+        self::assertSame(401, $refused->getStatusCode());
+
+        // Nothing left to read again: no second delete.
+        $store->calls       = [];
+        $store->afterDelete = null;
+        self::assertSame(0, $revoker->revokeByCredential($credential, $this->user));
+        self::assertSame(['inTransaction', 'findSessionsByCredentialId', 'removeByCredentialId', 'lockSessionsByCredentialId'], $store->calls);
+
+        // A store without the credential's locking read keeps the single statement.
+        $plain = new InMemoryClientTokenRepository();
+        $plain->save(new ClientToken(hash('sha256', 'plain'), new DateTimeImmutable('+1 day'), $this->user, ClientType::Desktop, null, $credential));
+        self::assertSame(1, ServiceCopy::with($this->revoker(), ['tokens' => $plain])->revokeByCredential($credential, $this->user));
+        self::assertNull($plain->findValidByTokenHash(hash('sha256', 'plain')));
+    }
+
+    /**
+     * Audit ZNJ-L1 (2.12.1): outside the caller's transaction a transient failure of the credential removal unit (MariaDB
+     * 11.6.2+ error 1020, a deadlock) is replayed up to three attempts in all; inside it, it is rethrown at once.
+     */
+    public function testACredentialRemovalFailureIsReplayedOutsideTheCallersTransactionOnly(): void
+    {
+        $auth = self::getContainer()->get(ClientAuthService::class);
+        self::assertInstanceOf(ClientAuthService::class, $auth);
+        $doctrine = self::getContainer()->get(DoctrineOrmClientTokenRepository::class);
+        self::assertInstanceOf(DoctrineOrmClientTokenRepository::class, $doctrine);
+        $store   = new RecordingCredentialClientTokenStore($doctrine);
+        $revoker = ServiceCopy::with($this->revoker(), ['tokens' => $store]);
+        $auth->issueToken($this->user, ClientType::Desktop, 'app-cred-retry');
+
+        // Fails once, then succeeds: the replay deletes the token.
+        $store->failUnits = 1;
+        self::assertSame(1, $revoker->revokeByCredential('app-cred-retry', $this->user));
+        self::assertSame(2, $this->made($store->calls, 'inTransaction'));
+
+        // Fails on every attempt: the last failure reaches the caller after three attempts.
+        $auth->issueToken($this->user, ClientType::Desktop, 'app-cred-retry');
+        $store->calls     = [];
+        $store->failUnits = 5;
+        $this->assertTransient(static fn (): int => $revoker->revokeByCredential('app-cred-retry'));
+        self::assertSame(ClientTokenRevoker::CREDENTIAL_ATTEMPTS, $this->made($store->calls, 'inTransaction'));
+
+        // Inside the caller's transaction: rethrown at once, nothing replayed.
+        $connection       = $this->bundleEntityManager()->getConnection();
+        $store->calls     = [];
+        $store->failUnits = 1;
+        $connection->beginTransaction();
+        try {
+            $this->assertTransient(static fn (): int => $revoker->revokeByCredential('app-cred-retry'));
+        } finally {
+            $connection->rollBack(); // @phpstan-ignore frankenphp.worker.noRollbackAfterNestedBegin (the test plays the host's transaction)
+        }
+        self::assertSame(1, $this->made($store->calls, 'inTransaction'));
+        self::assertSame(1, (int) $this->entityManager()->getConnection()->fetchOne("SELECT COUNT(*) FROM time_track_client_tokens WHERE credential_id = 'app-cred-retry'"), 'nothing committed');
+    }
+
+    /**
+     * @param callable(): int $call
+     */
+    private function assertTransient(callable $call): void
+    {
+        try {
+            $call();
+            self::fail('a transient failure');
+        } catch (TransientStorageFailure) {
+        }
+    }
+
+    /**
+     * @param list<string> $calls
+     */
+    private function made(array $calls, string $call): int
+    {
+        return count(array_filter($calls, static fn (string $made): bool => $made === $call));
     }
 
     private function sessionId(string $session): string

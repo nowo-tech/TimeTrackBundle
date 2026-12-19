@@ -396,6 +396,8 @@ jobs:
           # 1.31.0 (REQ-RUNTIME-003): MariaDB 11.x next to MySQL 8.4 and PostgreSQL 16.
           - { name: 'MariaDB 11.4', url: 'mysql://root@127.0.0.1:3307/tt?serverVersion=11.4.0-MariaDB&charset=utf8mb4', dbal: '' }
           - { name: 'MariaDB 11.4, DBAL 3', url: 'mysql://root@127.0.0.1:3307/tt?serverVersion=11.4.0-MariaDB&charset=utf8mb4', dbal: '^3.8.2' }
+          # 2.12.1 (audit ZNJ-L1): the current MariaDB LTS, `innodb_snapshot_isolation=ON` by default (11.6.2+).
+          - { name: 'MariaDB 11.8', url: 'mysql://root@127.0.0.1:3308/tt?serverVersion=11.8.0-MariaDB&charset=utf8mb4', dbal: '' }
     services:
       mysql:
         image: ${{ needs.changes.outputs.mode != 'light' && 'mysql:8.4' || '' }}
@@ -412,6 +414,15 @@ jobs:
           MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: '1'
           MARIADB_DATABASE: tt
         ports: ['3307:3306']
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+      mariadb118:
+        image: ${{ needs.changes.outputs.mode != 'light' && 'mariadb:11.8' || '' }}
+        env:
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: '1'
+          MARIADB_DATABASE: tt
+        ports: ['3308:3306']
         options: >-
           --health-cmd "healthcheck.sh --connect --innodb_initialized"
           --health-interval 5s --health-timeout 5s --health-retries 30

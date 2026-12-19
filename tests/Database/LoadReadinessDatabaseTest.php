@@ -11,7 +11,9 @@ use Doctrine\DBAL\Exception as DbalException;
 use Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
 use Doctrine\DBAL\Platforms\PostgreSQLPlatform;
 use Doctrine\DBAL\Tools\DsnParser;
+use Nowo\TimeTrackBundle\Client\ClientApiAuditor;
 use Nowo\TimeTrackBundle\Client\ClientTokenRevoker;
+use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentials;
 use Nowo\TimeTrackBundle\Client\DeviceSessionCascade;
 use Nowo\TimeTrackBundle\Entity\ClientToken;
 use Nowo\TimeTrackBundle\Entity\DeviceAuthorization;
@@ -69,7 +71,7 @@ use const PHP_BINARY;
 use const STDERR;
 
 /**
- * 1.27.0 (Beacon spec 239): lock waits and concurrent processes on a real server (MySQL 8.4, MariaDB 11.4, PostgreSQL 16; CI job
+ * 1.27.0 (Beacon spec 239): lock waits and concurrent processes on a real server (MySQL 8.4, MariaDB 11.4 and since 2.12.1 11.8, PostgreSQL 16; CI job
  * "Load readiness", run with `--fail-on-skipped`). Skipped on SQLite.
  *
  * - A lock wait answers 409 + Retry-After (1.26: the raw lock wait timeout, a 500).
@@ -95,6 +97,8 @@ use const STDERR;
  * - 2.10.1 (audit ZHS-1): `revokeByCredential()` inside a host transaction with an older snapshot still finds a time
  *   session issued since and ends the token its device's exchange committed; the credential's locking read takes the
  *   credential's rows only (EXPLAIN printed, the credential index asserted on MySQL / MariaDB).
+ * - 2.12.1 (audit ZNE-v2-I1): `revokeByCredential()` without the device cascade waits for a desktop update credential
+ *   issue that holds the session's row lock and deletes the credential it committed.
  */
 final class LoadReadinessDatabaseTest extends FunctionalTestCase
 {
@@ -439,6 +443,7 @@ final class LoadReadinessDatabaseTest extends FunctionalTestCase
      */
     public function testChecksInsideAnOlderHostSnapshotSeeWhatOthersCommittedSince(): void
     {
+        $this->withoutSnapshotIsolation();
         $start = (new DateTimeImmutable('today -2 days'))->setTime(9, 0);
         $entry = new TimeEntry($this->user, 'task-1', 'Task', null, $start, $start->modify('+1 hour'), 3600, TimeEntrySource::Web);
         $other = new TimeEntry($this->user, 'task-1', 'Task', null, $start->modify('+5 hours'), $start->modify('+6 hours'), 3600, TimeEntrySource::Web);
@@ -647,6 +652,7 @@ final class LoadReadinessDatabaseTest extends FunctionalTestCase
      */
     public function testARevocationInsideAnOlderHostSnapshotEndsWhatAnExchangeCommittedSince(): void
     {
+        $this->withoutSnapshotIsolation();
         $auth = self::getContainer()->get(ClientAuthService::class);
         self::assertInstanceOf(ClientAuthService::class, $auth);
         $revoker = self::getContainer()->get(ClientTokenRevoker::class);
@@ -689,6 +695,7 @@ final class LoadReadinessDatabaseTest extends FunctionalTestCase
      */
     public function testACredentialRevocationInsideAnOlderHostSnapshotEndsADeviceSignedInSince(): void
     {
+        $this->withoutSnapshotIsolation();
         $auth = self::getContainer()->get(ClientAuthService::class);
         self::assertInstanceOf(ClientAuthService::class, $auth);
         $revoker = self::getContainer()->get(ClientTokenRevoker::class);
@@ -717,6 +724,48 @@ final class LoadReadinessDatabaseTest extends FunctionalTestCase
         }
 
         self::assertSame(['app-cred-kept'], $observer->fetchFirstColumn('SELECT credential_id FROM time_track_client_tokens'), 'the chat token of the device signed in since ended with it; the other credential\'s token kept');
+        $observer->close();
+    }
+
+    /**
+     * Audit ZNE-v2-I1 (2.12.1): this process plays a desktop update credential issue inside its unit (it holds the
+     * session's row lock) while another process revokes the session's credential through a revoker without the device
+     * cascade. The revocation locks the credential's time rows first, so it waits for the issue's commit and then
+     * deletes the update credential it committed (up to 2.12.0 a single `DELETE … WHERE credential_id = ?` waited on
+     * the session row and, on PostgreSQL READ COMMITTED, re-checked only the rows of its statement snapshot: the update
+     * credential survived the revocation; on InnoDB it could deadlock).
+     */
+    public function testACredentialRevocationWaitsForAnUpdateCredentialIssueAndEndsIt(): void
+    {
+        $auth = self::getContainer()->get(ClientAuthService::class);
+        self::assertInstanceOf(ClientAuthService::class, $auth);
+        $store = self::getContainer()->get(DoctrineOrmClientTokenRepository::class);
+        self::assertInstanceOf(DoctrineOrmClientTokenRepository::class, $store);
+        $session = $auth->issueToken($this->user, ClientType::Desktop, 'app-cred-race')['token'];
+        $auth->issueToken($this->user, ClientType::Desktop, 'app-cred-kept');
+        $connection = $this->bundleEntityManager()->getConnection();
+        $sessionId  = (string) $connection->fetchOne("SELECT id FROM time_track_client_tokens WHERE credential_id = 'app-cred-race'");
+        $updates    = new DesktopUpdateCredentials($store, new ClientApiAuditor(), enabled: true);
+
+        $connection->beginTransaction();
+        try {
+            $connection->fetchOne('SELECT id FROM time_track_client_tokens WHERE id = ? FOR UPDATE', [$sessionId]); // The issue's first lock.
+            $running = $this->spawn('revoke-credential-plain', 1, 1);
+            usleep(1_000_000); // The revocation reached the session's row lock and waits.
+            $issued = $updates->issueFor($session, null, null);
+            $connection->commit();
+        } finally {
+            if ($connection->isTransactionActive()) {
+                $connection->rollBack(); // @phpstan-ignore frankenphp.worker.noRollbackAfterNestedBegin (the test plays the issue's transaction)
+            }
+        }
+        $reports = $this->collect($running);
+
+        self::assertNotNull($issued, 'the issue committed an update credential');
+        self::assertSame([], $reports[0]['errors'], (string) json_encode($reports));
+        self::assertSame(2, $reports[0]['ok'], 'the session and the update credential the issue committed');
+        $observer = $this->otherConnection();
+        self::assertSame(['app-cred-kept'], $observer->fetchFirstColumn('SELECT credential_id FROM time_track_client_tokens'), 'no token of the revoked credential survives; another credential kept');
         $observer->close();
     }
 
@@ -986,6 +1035,21 @@ final class LoadReadinessDatabaseTest extends FunctionalTestCase
         }
 
         return $connection->fetchAllAssociative('EXPLAIN ' . $sql, $params);
+    }
+
+    /**
+     * Since 2.12.1 (audit ZNJ-L1, MariaDB 11.8 in CI): the "older host snapshot" tests play a host transaction that keeps
+     * a read view across other requests' commits. On MariaDB 11.6.2+ with `innodb_snapshot_isolation=ON` (the 11.8
+     * default) such a transaction fails closed with error 1020 instead (`TransientStorageFailure`: retry the whole
+     * transaction; documented as ZHT-1 (b)), so these tests turn it off for the test's own connections.
+     */
+    private function withoutSnapshotIsolation(): void
+    {
+        foreach ([$this->entityManager()->getConnection(), $this->bundleEntityManager()->getConnection()] as $connection) {
+            if ($connection->getDatabasePlatform() instanceof AbstractMySQLPlatform && $connection->fetchAllAssociative("SHOW VARIABLES LIKE 'innodb_snapshot_isolation'") !== []) {
+                $connection->executeStatement('SET SESSION innodb_snapshot_isolation = OFF');
+            }
+        }
     }
 
     private function otherConnection(): Connection

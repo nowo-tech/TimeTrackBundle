@@ -227,7 +227,8 @@ an **update credential**: a secret that opens the host's desktop updater route a
   SHA-256 is stored, like every client token. Lifetime: `client_api.update_credential.ttl` from issue (default 180 days);
   it does not slide.
 - **Every sign-in rotates it.** Send the credential you hold in the sign-in body (`"update_credential": "ttu_…"` next to
-  `username` / `password`, or next to `deviceCode`): it is revoked when it is the same person's. The device's previous
+  `username` / `password`, or next to `deviceCode`): it is revoked when it is the same person's (whatever device of that
+  person it was issued to: a person may rotate another of their own devices' credentials this way). The device's previous
   credential (same device key: a device-flow sign-in linked with `Authorization: Bearer` on `device/code`) is revoked too.
   Keep the new one, forget the old one. **Always present the one you hold**: a person holds at most
   `client_api.update_credential.max_per_user` (default 5) and a sign-in beyond it evicts their oldest (which then answers
@@ -326,7 +327,30 @@ every updater request with an update credential, after the user checker (the row
 Typically "the user is active and the device was not removed". Stateless (worker mode); never log its argument.
 Default: allowed. A host that disables people or revokes access only through `ClientCredentialStateInterface` must
 implement it, or call `revokeByCredential()` / `revokeAllForUser()`, otherwise update credentials keep working up to
-their ttl.
+their ttl. A minimal implementation reuses the people check of your credential state (the class and the lookup are
+yours):
+
+```php
+use Nowo\TimeTrackBundle\Client\UpdateCredentialStateInterface;
+use Nowo\TimeTrackBundle\Query\ClientSessionView;
+
+final readonly class HostUpdateCredentialState implements UpdateCredentialStateInterface
+{
+    public function __construct(private HostPeople $people) // your own read of the person's state
+    {
+    }
+
+    public function isActive(ClientSessionView $credential): bool
+    {
+        // The same rule your ClientCredentialStateInterface applies to people (disabled, left the account, ...).
+        return $this->people->isActive($credential->ownerId);
+    }
+}
+```
+
+`revokeByCredential()` of the sign-in's credential always ends the update credential too (it shares that credential
+id). A host that drops a per-device credential when the device **signs out** should drop it in its own store, not
+through `revokeByCredential()`, or the update credential will not survive the sign-out.
 
 Options: [CONFIGURATION](CONFIGURATION.md#client-api-19) (`client_api.update_credential.*`). Threat model:
 [SECURITY](SECURITY.md#desktop-update-credential-212).
