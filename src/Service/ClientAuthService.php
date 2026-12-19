@@ -317,7 +317,12 @@ final readonly class ClientAuthService
 
     private function generatePlainToken(): string
     {
-        return rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+        // Audit ZNE-I2 (2.12.0): never the desktop update credential's prefix, which findToken() refuses.
+        do {
+            $plain = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+        } while (DesktopUpdateCredentials::isUpdateCredential($plain));
+
+        return $plain;
     }
 
     /**

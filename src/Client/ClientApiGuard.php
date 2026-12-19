@@ -41,12 +41,15 @@ final readonly class ClientApiGuard
 
     private ClientCapabilitiesResolver $capabilities;
 
+    private UpdateCredentialStateInterface $updateCredentialState;
+
     /**
      * Receives the collaborators of the checks.
      *
      * @param ClientContextResolver|null $contexts Since 2.2.0: the tenant context check (null = off)
      * @param ClientCapabilitiesResolver|null $capabilities Since 2.4.0: the module check (null = off, every family usable)
      * @param DesktopUpdateCredentials|null $updateCredentials Since 2.12.0: the desktop update credentials of {@see self::authenticateUpdater()} (null = refused)
+     * @param UpdateCredentialStateInterface|null $updateCredentialState Since 2.12.0: the host check of an update credential (null = {@see AllowAllUpdateCredentialState})
      */
     public function __construct(
         private ClientAuthService $authService,
@@ -59,9 +62,11 @@ final readonly class ClientApiGuard
         ?ClientContextResolver $contexts = null,
         ?ClientCapabilitiesResolver $capabilities = null,
         private ?DesktopUpdateCredentials $updateCredentials = null,
+        ?UpdateCredentialStateInterface $updateCredentialState = null,
     ) {
-        $this->contexts     = $contexts ?? new ClientContextResolver();
-        $this->capabilities = $capabilities ?? new ClientCapabilitiesResolver();
+        $this->contexts              = $contexts ?? new ClientContextResolver();
+        $this->capabilities          = $capabilities ?? new ClientCapabilitiesResolver();
+        $this->updateCredentialState = $updateCredentialState ?? new AllowAllUpdateCredentialState();
     }
 
     /**
@@ -124,8 +129,9 @@ final readonly class ClientApiGuard
      *
      * The update credential's checks, in this order: the per-IP limit of the client API, the per-IP limit of update
      * credentials (`client_api.update_credential.rate_limit.per_ip`), the credential (valid, not expired, its family the
-     * reserved one), the account (user checker, as for any token), the per-request credential state, the
-     * per-credential limit (`rate_limit.per_credential`). No scope, context or module check: an update answer is the same
+     * reserved one), the account (user checker, as for any token), the host's {@see UpdateCredentialStateInterface}
+     * (`client_api.update_credential.state`; never {@see ClientCredentialStateInterface}: the credential does not depend on
+     * the host credential of its sign-in), the per-credential limit (`rate_limit.per_credential`). No scope, context or module check: an update answer is the same
      * for everyone. With the feature off, an update credential is `401 invalid_token`.
      *
      * The answer carries no personal data ({@see ClientUpdaterAccess}); refusals are those of the other guard methods
@@ -176,7 +182,7 @@ final readonly class ClientApiGuard
 
             return ClientTokenCheck::refused('invalid_token');
         }
-        if (!$this->credentialState->isActive($token)) {
+        if (!$this->updateCredentialState->isActive(DesktopUpdateCredentials::viewOf($token))) {
             $this->auditor->denied('credential_inactive', $token, $clientIp);
 
             return ClientTokenCheck::refused('invalid_token');

@@ -28,6 +28,7 @@ use Nowo\TimeTrackBundle\Calendar\GoogleCalendarEventSource;
 use Nowo\TimeTrackBundle\Calendar\GoogleCalendarOAuthClient;
 use Nowo\TimeTrackBundle\Calendar\MicrosoftCalendarEventSource;
 use Nowo\TimeTrackBundle\Calendar\MicrosoftCalendarOAuthClient;
+use Nowo\TimeTrackBundle\Client\AllowAllUpdateCredentialState;
 use Nowo\TimeTrackBundle\Client\AlwaysActiveClientCredentialState;
 use Nowo\TimeTrackBundle\Client\ClientAccountChecker;
 use Nowo\TimeTrackBundle\Client\ClientApiAuditor;
@@ -60,6 +61,7 @@ use Nowo\TimeTrackBundle\Client\DeviceSessionCascade;
 use Nowo\TimeTrackBundle\Client\IdleCheckSettingsResolver;
 use Nowo\TimeTrackBundle\Client\NullClientUserProfileProvider;
 use Nowo\TimeTrackBundle\Client\OpaqueClientCredentialIssuer;
+use Nowo\TimeTrackBundle\Client\UpdateCredentialStateInterface;
 use Nowo\TimeTrackBundle\Command\BackfillEntryScopeCommand;
 use Nowo\TimeTrackBundle\Command\CalendarSyncCommand;
 use Nowo\TimeTrackBundle\Command\CheckAllocationCommand;
@@ -1578,7 +1580,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
      */
     private function registerClientApi(ContainerBuilder $container, array $config): void
     {
-        /** @var array{routes: array{include: list<string>}, allowed_origins: list<string>, allow_tauri_webview_origins: bool|null, allow_metadata: bool, settings_provider: string|null, credential_state: string|null, credential_issuer: string|null, task_access_checker: string|null, profile_provider: string|null, backdate: array{max_seconds: int, clock_skew_seconds: int}, idle: array{allow_reassign: bool}, idle_check: array{enabled: bool, threshold_minutes: int, answer_timeout_minutes: int, user_can_disable: bool, provider: string|null}, task_url: array{origin: string|null}, rate_limit: array{cache_pool: string, per_token: int, per_ip: int, device_per_ip: int, window_seconds: int}, audit: array{denial_interval_seconds: int}, device_flow: array{enabled: bool, default_page: bool, verification_uri: string|null, code_ttl: int, interval: int, lookup_limit: int, lookup_window_seconds: int, max_pending_per_prefix: int, max_pending: int, exchange: array{enabled: bool, client_types: list<string>, rate_limit: int, rate_limit_window_seconds: int, replay_window_seconds: int}, scope_families: array<string, array{label: string, scopes: array<string, string>}>}, prefix: string, user_checker: array{enabled: bool, service: string|null, firewall: string|null, revoke_tokens: bool, required: bool}, context: array{policy: string|null, header: string, required: bool}, capabilities: array{provider: string|null, notifications_provider: string|null}, corrections: array{enabled: bool}, update_credential: array{enabled: bool, ttl: int, rate_limit: array{per_credential: int, per_ip: int, window_seconds: int}}} $api */
+        /** @var array{routes: array{include: list<string>}, allowed_origins: list<string>, allow_tauri_webview_origins: bool|null, allow_metadata: bool, settings_provider: string|null, credential_state: string|null, credential_issuer: string|null, task_access_checker: string|null, profile_provider: string|null, backdate: array{max_seconds: int, clock_skew_seconds: int}, idle: array{allow_reassign: bool}, idle_check: array{enabled: bool, threshold_minutes: int, answer_timeout_minutes: int, user_can_disable: bool, provider: string|null}, task_url: array{origin: string|null}, rate_limit: array{cache_pool: string, per_token: int, per_ip: int, device_per_ip: int, window_seconds: int}, audit: array{denial_interval_seconds: int}, device_flow: array{enabled: bool, default_page: bool, verification_uri: string|null, code_ttl: int, interval: int, lookup_limit: int, lookup_window_seconds: int, max_pending_per_prefix: int, max_pending: int, exchange: array{enabled: bool, client_types: list<string>, rate_limit: int, rate_limit_window_seconds: int, replay_window_seconds: int}, scope_families: array<string, array{label: string, scopes: array<string, string>}>}, prefix: string, user_checker: array{enabled: bool, service: string|null, firewall: string|null, revoke_tokens: bool, required: bool}, context: array{policy: string|null, header: string, required: bool}, capabilities: array{provider: string|null, notifications_provider: string|null}, corrections: array{enabled: bool}, update_credential: array{enabled: bool, state: string|null, max_per_user: int, ttl: int, rate_limit: array{per_credential: int, per_ip: int, window_seconds: int}}} $api */
         $api = $config['client_api'];
         /** @var array{provider: string|null, extension: array<string, string|null>, desktop: array<string, string|null>, min_supported_version: array{provider: string|null, extension: string|null, desktop: string|null, web: string|null}} $distribution */
         $distribution = $config['client_distribution'];
@@ -1652,6 +1654,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
             ClientDistributionProviderInterface::class        => [$distribution['provider'], ConfigClientDistributionProvider::class],
             ClientMinSupportedVersionProviderInterface::class => [$minVersion['provider'], ConfigClientMinSupportedVersionProvider::class],
             ClientCredentialStateInterface::class             => [$api['credential_state'], AlwaysActiveClientCredentialState::class],
+            UpdateCredentialStateInterface::class             => [$api['update_credential']['state'], AllowAllUpdateCredentialState::class],
             ClientCredentialIssuerInterface::class            => [$api['credential_issuer'], OpaqueClientCredentialIssuer::class],
             TaskAccessCheckerInterface::class                 => [$api['task_access_checker'], TaskProviderTaskAccessChecker::class],
             ClientUserProfileProviderInterface::class         => [$api['profile_provider'], NullClientUserProfileProvider::class],
@@ -1685,9 +1688,12 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
                 '$windowSeconds'      => $update['rate_limit']['window_seconds'],
                 '$clock'              => $clockRef,
                 '$logger'             => $loggerRef,
+                '$maxPerUser'         => $update['max_per_user'],
             ])
             ->addTag('monolog.logger', ['channel' => 'time_track']));
-        $container->getDefinition(ClientApiGuard::class)->setArgument('$updateCredentials', new Reference(DesktopUpdateCredentials::class));
+        $container->getDefinition(ClientApiGuard::class)
+            ->setArgument('$updateCredentials', new Reference(DesktopUpdateCredentials::class))
+            ->setArgument('$updateCredentialState', new Reference(UpdateCredentialStateInterface::class));
         $container->getDefinition(ClientTokenRevoker::class)->setArgument('$updateCredentials', new Reference(DesktopUpdateCredentials::class));
         $container->getDefinition(TimeTrackClientApiController::class)->setArgument('$updateCredentials', new Reference(DesktopUpdateCredentials::class));
         $container->getDefinition(TimeTrackClientDeviceController::class)->setArgument('$updateCredentials', new Reference(DesktopUpdateCredentials::class));

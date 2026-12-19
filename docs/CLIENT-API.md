@@ -227,8 +227,11 @@ an **update credential**: a secret that opens the host's desktop updater route a
 - **Every sign-in rotates it.** Send the credential you hold in the sign-in body (`"update_credential": "ttu_…"` next to
   `username` / `password`, or next to `deviceCode`): it is revoked when it is the same person's. The device's previous
   credential (same device key: a device-flow sign-in linked with `Authorization: Bearer` on `device/code`) is revoked too.
-  Keep the new one, forget the old one.
-- No credential is issued for a session revoked while the sign-in ran (the sign-in still answers its token).
+  Keep the new one, forget the old one. **Always present the one you hold**: a person holds at most
+  `client_api.update_credential.max_per_user` (default 5) and a sign-in beyond it evicts their oldest (which then answers
+  `401`; forget it).
+- No credential is issued for a session revoked while the sign-in ran, nor when the issue hits a storage conflict (the
+  sign-in still answers its token, without the field: keep the one you hold).
 
 ### Use: the updater route only
 
@@ -240,7 +243,8 @@ an **update credential**: a secret that opens the host's desktop updater route a
   `device/exchange`); `POST logout` answers `204` and revokes nothing. Never send it anywhere else.
 - A signed-in app may keep using its session token on the updater route (any family, as before).
 - Errors on the updater route: `401 invalid_token` (`WWW-Authenticate: Bearer error="invalid_token"`): unknown,
-  expired, revoked, a refused account or an inactive credential → **forget the credential** and wait for the next
+  expired, revoked (also evicted beyond `max_per_user`), a refused account or refused by the host's
+  `UpdateCredentialStateInterface` → **forget the credential** and wait for the next
   sign-in; `429 rate_limited` with `Retry-After` (seconds): more than `rate_limit.per_credential` checks of the credential
   (default 30) or `rate_limit.per_ip` checks with update credentials from the IP (IPv6: the /64; default 600) per
   `rate_limit.window_seconds` (default 3600), or the client API's per-IP limit → retry after `Retry-After` (always
@@ -268,6 +272,9 @@ with the feature off; `429` with the per-IP limit of the client API.
   (`revokeAllForUser()`); with **the account** (a disabled, locked or expired account is refused on use and, with
   `client_api.user_checker.revoke_tokens`, deleted; a deleted user's rows are deleted by the foreign key); and **on its
   own**.
+- It does not follow the state of the sign-in's host credential: `ClientCredentialStateInterface` is never asked for it,
+  and it never counts as a token using that credential (the device cascade's orphan check runs as if it did not exist).
+  The host may refuse it on any request through `UpdateCredentialStateInterface` (see Host wiring).
 - The device list (`ConnectedClientDevicesQueryInterface::devicesOf()`) shows it as the `desktop_update` family of the
   device (its session: `createdAt`, `lastUsedAt`, `expiresAt`, never the secret); a signed-out device is listed by it
   alone. Revoking that session id (`revokeById()`) ends it.
@@ -287,6 +294,15 @@ public function __invoke(Request $request): Response
     return $this->updates->answer(/* target, arch, current version */);
 }
 ```
+
+Optional host check: `client_api.update_credential.state`, a service implementing
+`Nowo\TimeTrackBundle\Client\UpdateCredentialStateInterface::isActive(ClientSessionView $credential): bool`, asked on
+every updater request with an update credential, after the user checker (the row without its hash: `id`, `ownerId`,
+`credentialId`, `deviceKey`, `clientName`, `createdAt`, `lastUsedAt`, `expiresAt`). `false` → `401 invalid_token`.
+Typically "the user is active and the device was not removed". Stateless (worker mode); never log its argument.
+Default: allowed. A host that disables people or revokes access only through `ClientCredentialStateInterface` must
+implement it, or call `revokeByCredential()` / `revokeAllForUser()`, otherwise update credentials keep working up to
+their ttl.
 
 Options: [CONFIGURATION](CONFIGURATION.md#client-api-19) (`client_api.update_credential.*`). Threat model:
 [SECURITY](SECURITY.md#desktop-update-credential-212).

@@ -31,7 +31,9 @@ use function count;
  * for this device only). The time credential is left to the host as before (it may be an app password the person typed).
  *
  * Since 2.12.0 a sign-out (`REASON_LOGOUT`) keeps the device's desktop update credential ({@see DesktopUpdateCredentials});
- * a revocation (`REASON_REVOKED`) ends it with the device, and its credential (the time session's) is never released.
+ * a revocation (`REASON_REVOKED`) ends it with the device. It is invisible to the orphan check: its credential (the time
+ * session's) is never released for it, and it never counts as a token using a credential
+ * ({@see DeviceClientTokenRepositoryInterface::countByCredentialId()} skips it), so the check runs as if it did not exist.
  *
  * Wired only with `client_api.device_flow.exchange.enabled` (otherwise a sign-out ends the time session only, as up to
  * 2.8). Stateless (FrankenPHP worker mode, kernel reset false): every read goes to the store.

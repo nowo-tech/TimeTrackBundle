@@ -10,6 +10,7 @@ use Nowo\TimeTrackBundle\Repository\DeviceClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmClientTokenRepository;
 use Nowo\TimeTrackBundle\Repository\LockingCredentialClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\LockingDeviceClientTokenRepositoryInterface;
+use Nowo\TransactionContract\TransientStorageFailure;
 
 /**
  * Since 2.10.0: a custom token store with the 2.9.0 device capability only (no
@@ -26,6 +27,9 @@ final class PlainDeviceClientTokenStore implements ClientTokenRepositoryInterfac
 
     /** Since 2.12.0: the row lock finds nothing (the row was deleted between the read and the lock). */
     public bool $rowGone = false;
+
+    /** Since 2.12.0: every unit fails transiently (a deadlock). */
+    public bool $failUnit = false;
 
     public function __construct(private readonly DoctrineOrmClientTokenRepository $inner)
     {
@@ -53,6 +57,10 @@ final class PlainDeviceClientTokenStore implements ClientTokenRepositoryInterfac
 
     public function inTransaction(callable $unit): mixed
     {
+        if ($this->failUnit) {
+            throw new TransientStorageFailure(1);
+        }
+
         return $this->inner->inTransaction($unit);
     }
 

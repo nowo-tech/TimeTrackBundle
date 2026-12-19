@@ -124,7 +124,19 @@ updater route, and nothing else.
   user deletion), from the device list, or by the app (`POST updates/desktop/credential/revoke`). A sign-out keeps it by design:
   a stolen one opens the updater route only (a public-equivalent answer) until one of those happens or it expires.
 - **Abuse.** Per-credential and per-IP limits (`rate_limit.per_credential`, `rate_limit.per_ip`), on top of the client
-  API's per-IP limit; the per-request `ClientCredentialStateInterface` is asked too.
+  API's per-IP limit. A person holds at most `max_per_user` (default 5): an issue beyond it deletes their oldest, so a
+  client that signs in again without presenting its credential cannot pile up valid ones.
+- **Host state.** The account checker runs on every use; `ClientCredentialStateInterface` does **not** (the row never
+  counts as a token using the host credential, and the device cascade's orphan check runs as if it did not exist). The
+  host's optional `UpdateCredentialStateInterface` (`client_api.update_credential.state`) is asked on every use instead
+  (false → `401`), given the row without its hash; its default allows. Residual: hosts that disable people or revoke access **only** through `ClientCredentialStateInterface` must implement
+  `UpdateCredentialStateInterface`, or call `revokeByCredential()` / `revokeAllForUser()`, otherwise update credentials
+  keep working up to their ttl.
+- **Device removal is reliable.** Without the device cascade the update credentials go **before** the time session (a
+  failure in between leaves the session to revoke again; a retry never answers "not found" with a credential still
+  alive); with it they end in its unit. Device removal deletes them with the feature off too.
+- **Issue failures.** A storage conflict of the issue commits nothing and is logged by exception class only; the sign-in
+  is answered without the field (it already succeeded). Session tokens never start with `ttu_` (re-drawn).
 - **Concurrency (REQ-RUNTIME-003).** The issue is one unit: session row locked first (a session revoked meanwhile gets no
   credential), then the device's rows (the cascade's order), the previous credentials deleted, the new one inserted. A
   deadlock or lock wait timeout is a retry-safe `TransientStorageFailure` with nothing committed.

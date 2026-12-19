@@ -7,11 +7,13 @@ namespace Nowo\TimeTrackBundle\Tests\Functional;
 use DateTimeImmutable;
 use Doctrine\DBAL\Platforms\SQLitePlatform;
 use LogicException;
+use Nowo\TimeTrackBundle\Client\AllowAllUpdateCredentialState;
 use Nowo\TimeTrackBundle\Client\ClientApiGuard;
 use Nowo\TimeTrackBundle\Client\ClientCredentialStateInterface;
 use Nowo\TimeTrackBundle\Client\ClientTokenRevoker;
 use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentials;
 use Nowo\TimeTrackBundle\Client\DeviceSessionCascade;
+use Nowo\TimeTrackBundle\Client\UpdateCredentialStateInterface;
 use Nowo\TimeTrackBundle\Dto\ClientUpdaterAccess;
 use Nowo\TimeTrackBundle\Entity\ClientToken;
 use Nowo\TimeTrackBundle\Enum\ClientApiAuditAction;
@@ -19,6 +21,7 @@ use Nowo\TimeTrackBundle\Enum\ClientSessionRevocation;
 use Nowo\TimeTrackBundle\Enum\ClientType;
 use Nowo\TimeTrackBundle\Event\ClientApiEvent;
 use Nowo\TimeTrackBundle\Event\TimeTrackEvents;
+use Nowo\TimeTrackBundle\Query\ClientSessionView;
 use Nowo\TimeTrackBundle\Query\ConnectedClientDevicesQueryInterface;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmClientTokenRepository;
 use Nowo\TimeTrackBundle\Service\DeviceAuthorizationService;
@@ -43,7 +46,7 @@ use function strlen;
 
 /**
  * Since 2.12.0: the per-device desktop update credential. A desktop sign-in (`POST login`, `POST device/token`) returns
- * it once next to the session token; it opens the host's updater route ({@see ClientApiGuard::authenticateUpdater()})
+ * it once next to the session token (never tied to the sign-in's host credential); it opens the host's updater route ({@see ClientApiGuard::authenticateUpdater()})
  * and nothing else (every other endpoint 401); it survives sign-out; it ends with the device, the account, revoke-all,
  * the device list and its own revoke route; each sign-in rotates it; both rate limits apply. Device token exchange on
  * (the device cascade); {@see DesktopUpdateCredentialOffTest} covers the feature off and the revoker without it.
@@ -59,9 +62,9 @@ final class DesktopUpdateCredentialClientApiTest extends FunctionalTestCase
     {
         return [
             'client_api' => [
-                'device_flow'       => ['enabled' => true, 'exchange' => ['enabled' => true]],
+                'device_flow'       => ['enabled' => true, 'exchange' => ['enabled' => true], 'scope_families' => ['chat' => ['label' => 'Chat', 'scopes' => ['chat:read' => 'Read your conversations']]]],
                 'credential_issuer' => ExchangeCredentialMinter::class,
-                'update_credential' => ['enabled' => true, 'ttl' => 86_400, 'rate_limit' => ['per_credential' => 4, 'per_ip' => 8, 'window_seconds' => 3600]],
+                'update_credential' => ['enabled' => true, 'max_per_user' => 2, 'ttl' => 86_400, 'rate_limit' => ['per_credential' => 4, 'per_ip' => 8, 'window_seconds' => 3600]],
             ],
         ];
     }
@@ -242,6 +245,41 @@ final class DesktopUpdateCredentialClientApiTest extends FunctionalTestCase
         self::assertContains(DeviceSessionCascade::REASON_REVOKED, array_map(static fn (ClientApiEvent $e): ?string => $e->reason, $this->audits(ClientApiAuditAction::TokenRevoked)));
     }
 
+    public function testSignOutWithTheOrphanRevokerKeepsItAndRevokesTheHostCredentialAsIfItWereNotThere(): void
+    {
+        $device = $this->deviceSignIn();
+        $update = $this->updateCredential($device)['token'];
+        $this->api('POST', '/api/time-track/v1/device/exchange', ['families' => ['chat']], $this->string($device, 'token'));
+        self::assertResponseIsSuccessful();
+        $chat   = (string) $this->row('chat')->getCredentialId();
+        $tokens = self::getContainer()->get(DoctrineOrmClientTokenRepository::class);
+        self::assertInstanceOf(DoctrineOrmClientTokenRepository::class, $tokens);
+        self::assertSame(1, $tokens->countByCredentialId((string) $this->row('time')->getCredentialId()), 'the update row is no token using it');
+
+        $this->api('POST', '/api/time-track/v1/logout', null, $this->string($device, 'token'));
+        self::assertResponseStatusCodeSame(204);
+        $minter = self::getContainer()->get(ExchangeCredentialMinter::class);
+        self::assertInstanceOf(ExchangeCredentialMinter::class, $minter);
+        self::assertSame([[$chat, 'chat']], $minter->revoked, 'the orphaned host credential is revoked as before');
+        self::assertSame(0, $this->rows('time') + $this->rows('chat'));
+        self::assertInstanceOf(ClientUpdaterAccess::class, $this->updater($update), 'signed out, still updating');
+    }
+
+    public function testAHostCredentialDroppedOrInactiveKeepsIt(): void
+    {
+        $body   = $this->signIn();
+        $update = $this->updateCredential($body)['token'];
+        $guard  = ServiceCopy::with($this->guard(), ['credentialState' => new class implements ClientCredentialStateInterface {
+            public function isActive(ClientToken $token): bool
+            {
+                return false;
+            }
+        }]);
+
+        $this->assertUnauthorized($guard->authenticateUpdater($this->updaterRequest($this->string($body, 'token'))), 'the session token is refused');
+        self::assertInstanceOf(ClientUpdaterAccess::class, $guard->authenticateUpdater($this->updaterRequest($update)), 'the update credential is not');
+    }
+
     public function testRevokingTheDevicesCredentialEndsIt(): void
     {
         $update     = $this->updateCredential($this->deviceSignIn())['token'];
@@ -251,6 +289,51 @@ final class DesktopUpdateCredentialClientApiTest extends FunctionalTestCase
         $this->revoker()->revokeByCredential($credential);
         $this->assertUnauthorized($this->updater($update));
         self::assertSame(0, $this->rows(DesktopUpdateCredentials::FAMILY));
+    }
+
+    public function testAPersonHoldsAtMostMaxPerUserAndTheOldestIsEvicted(): void
+    {
+        $first = $this->updateCredential($this->signIn())['token'];
+        $this->issuedAt($first, '2026-01-01 00:00:00');
+        $second = $this->updateCredential($this->signIn())['token'];
+        $this->issuedAt($second, '2026-01-02 00:00:00');
+        $this->createUser('other@example.com');
+        $other = $this->updateCredential($this->signIn([], 'other@example.com'))['token'];
+        $this->issuedAt($other, '2025-01-01 00:00:00');
+        $third = $this->updateCredential($this->signIn())['token'];
+
+        $this->assertUnauthorized($this->updater($first), 'the oldest beyond max_per_user');
+        foreach ([$second, $third, $other] as $kept) {
+            $passed = $this->updater($kept);
+            self::assertInstanceOf(ClientUpdaterAccess::class, $passed);
+        }
+        self::assertSame(3, $this->rows(DesktopUpdateCredentials::FAMILY), 'per person');
+        self::assertContains(DesktopUpdateCredentials::REASON_EVICTED, array_map(static fn (ClientApiEvent $e): ?string => $e->reason, $this->audits(ClientApiAuditAction::TokenRevoked)));
+
+        $tokens = self::getContainer()->get(DoctrineOrmClientTokenRepository::class);
+        self::assertInstanceOf(DoctrineOrmClientTokenRepository::class, $tokens);
+        self::assertCount(2, $tokens->findUpdateCredentials((string) $this->user->getId()));
+        self::assertSame([], $tokens->findUpdateCredentials(''));
+        self::assertSame([], $tokens->findUpdateCredentials(' ' . $this->user->getId()), 'exact ids only');
+
+        // A client that presents its credential rotates it instead: nothing else is evicted.
+        $fourth = $this->updateCredential($this->signIn(['update_credential' => $third]))['token'];
+        $passed = $this->updater($second);
+        self::assertInstanceOf(ClientUpdaterAccess::class, $passed);
+        $passed = $this->updater($fourth);
+        self::assertInstanceOf(ClientUpdaterAccess::class, $passed);
+    }
+
+    public function testAFailedIssueAnswersTheSignInWithoutIt(): void
+    {
+        $body     = $this->signIn();
+        $doctrine = self::getContainer()->get(DoctrineOrmClientTokenRepository::class);
+        self::assertInstanceOf(DoctrineOrmClientTokenRepository::class, $doctrine);
+        $failing           = new PlainDeviceClientTokenStore($doctrine);
+        $failing->failUnit = true;
+
+        self::assertNull(ServiceCopy::with($this->service(), ['tokens' => $failing])->issueFor($this->string($body, 'token'), null, self::IP));
+        self::assertSame(1, $this->rows(DesktopUpdateCredentials::FAMILY), 'nothing changed');
     }
 
     public function testRevokeAllEndsIt(): void
@@ -287,20 +370,65 @@ final class DesktopUpdateCredentialClientApiTest extends FunctionalTestCase
         self::assertSame(0, $this->rows(DesktopUpdateCredentials::FAMILY));
     }
 
-    public function testAHostCredentialNoLongerActiveIsRefused(): void
+    public function testTheHostCredentialStateIsNeverAsked(): void
     {
-        $update = $this->updateCredential($this->signIn())['token'];
-        $guard  = self::getContainer()->get(ClientApiGuard::class);
-        self::assertInstanceOf(ClientApiGuard::class, $guard);
-        $inactive = ServiceCopy::with($guard, ['credentialState' => new class implements ClientCredentialStateInterface {
+        $update   = $this->updateCredential($this->signIn())['token'];
+        $inactive = ServiceCopy::with($this->guard(), ['credentialState' => new class implements ClientCredentialStateInterface {
             public function isActive(ClientToken $token): bool
             {
-                return false;
+                throw new LogicException('not for the update credential');
             }
         }]);
 
-        $this->assertUnauthorized($inactive->authenticateUpdater(Request::create('/updates', 'GET', [], [], [], ['HTTP_AUTHORIZATION' => 'Bearer ' . $update, 'REMOTE_ADDR' => self::IP])));
+        self::assertInstanceOf(ClientUpdaterAccess::class, $inactive->authenticateUpdater($this->updaterRequest($update)));
+    }
+
+    public function testTheDefaultUpdateCredentialStateAllows(): void
+    {
+        self::assertInstanceOf(AllowAllUpdateCredentialState::class, self::getContainer()->get(UpdateCredentialStateInterface::class));
+        self::assertInstanceOf(ClientUpdaterAccess::class, $this->updater($this->updateCredential($this->signIn())['token']));
+    }
+
+    public function testTheUpdateCredentialStateIsAskedOnEveryRequestAndCanRefuse(): void
+    {
+        $update = $this->updateCredential($this->signIn())['token'];
+        $row    = $this->row(DesktopUpdateCredentials::FAMILY);
+        $state  = new class implements UpdateCredentialStateInterface {
+            /** @var list<ClientSessionView> */
+            public array $asked = [];
+
+            public bool $active = true;
+
+            public function isActive(ClientSessionView $credential): bool
+            {
+                $this->asked[] = $credential;
+
+                return $this->active;
+            }
+        };
+        $guard = ServiceCopy::with($this->guard(), ['updateCredentialState' => $state]);
+
+        foreach ([1, 2] as $request) {
+            $passed = $guard->authenticateUpdater($this->updaterRequest($update));
+            self::assertInstanceOf(ClientUpdaterAccess::class, $passed, 'request ' . $request);
+        }
+        self::assertCount(2, $state->asked, 'every request');
+        $view = $state->asked[0];
+        self::assertSame([$row->getId(), (string) $this->user->getId(), ClientType::Desktop, $row->getCredentialId(), [], DesktopUpdateCredentials::FAMILY, $row->getDeviceKey()], [$view->id, $view->ownerId, $view->clientType, $view->credentialId, $view->scopes, $view->scopeFamily, $view->deviceKey]);
+        self::assertStringNotContainsString($row->getTokenHash(), (string) json_encode(get_object_vars($view)), 'never its hash');
+
+        $state->active = false;
+        $this->assertUnauthorized($guard->authenticateUpdater($this->updaterRequest($update)));
         self::assertContains('credential_inactive', array_map(static fn (ClientApiEvent $e): ?string => $e->reason, $this->audits(ClientApiAuditAction::RequestDenied)));
+        foreach ($this->events as $event) {
+            self::assertStringNotContainsString($update, (string) json_encode($event->toArray()));
+        }
+        self::assertSame(1, $this->rows(DesktopUpdateCredentials::FAMILY), 'refused, not deleted: the host decides');
+
+        // A session token at the updater route never asks it.
+        $state->asked = [];
+        self::assertInstanceOf(ClientUpdaterAccess::class, $guard->authenticateUpdater($this->updaterRequest($this->string($this->signIn(), 'token'))));
+        self::assertSame([], $state->asked);
     }
 
     public function testAnExpiredCredentialIsRefused(): void
@@ -439,14 +567,25 @@ final class DesktopUpdateCredentialClientApiTest extends FunctionalTestCase
 
     private function updater(?string $bearer, string $ip = self::IP): ClientUpdaterAccess|Response
     {
+        return $this->guard()->authenticateUpdater($this->updaterRequest($bearer, $ip));
+    }
+
+    private function updaterRequest(?string $bearer, string $ip = self::IP): Request
+    {
         $server = ['REMOTE_ADDR' => $ip];
         if ($bearer !== null) {
             $server['HTTP_AUTHORIZATION'] = 'Bearer ' . $bearer;
         }
+
+        return Request::create('/api/time-track/updates/desktop/linux/x86_64/1.0.0', 'GET', [], [], [], $server);
+    }
+
+    private function guard(): ClientApiGuard
+    {
         $guard = self::getContainer()->get(ClientApiGuard::class);
         self::assertInstanceOf(ClientApiGuard::class, $guard);
 
-        return $guard->authenticateUpdater(Request::create('/api/time-track/updates/desktop/linux/x86_64/1.0.0', 'GET', [], [], [], $server));
+        return $guard;
     }
 
     private function assertUnauthorized(ClientUpdaterAccess|Response $answer, string $message = ''): void
@@ -489,6 +628,12 @@ final class DesktopUpdateCredentialClientApiTest extends FunctionalTestCase
         self::assertInstanceOf(ClientToken::class, $row);
 
         return $row;
+    }
+
+    private function issuedAt(string $plain, string $createdAt): void
+    {
+        $this->entityManager()->getConnection()->executeStatement('UPDATE time_track_client_tokens SET created_at = ? WHERE token_hash = ?', [$createdAt, hash('sha256', $plain)]);
+        $this->clearEntityManagers();
     }
 
     private function rows(string $family): int

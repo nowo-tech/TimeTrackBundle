@@ -347,8 +347,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`ClientApiGuard::authenticateUpdater(Request): ClientUpdaterAccess|Response`** for the host's updater route: a
   session token of any registered family (the checks of `authenticateAnyFamily()`) or an update credential (per-IP limit
   of the client API, then `rate_limit.per_ip` and `rate_limit.per_credential` of `client_api.update_credential`, default
-  600 and 30 per 3600 s, account check, credential state). The answer (`Dto\ClientUpdaterAccess`) carries how the caller
+  600 and 30 per 3600 s, account check, then the optional host port `Client\UpdateCredentialStateInterface`; never
+  `ClientCredentialStateInterface`). The answer (`Dto\ClientUpdaterAccess`) carries how the caller
   authenticated and its client type only.
+- **`Client\UpdateCredentialStateInterface::isActive(ClientSessionView): bool`** (`client_api.update_credential.state`):
+  optional host check of an update credential on every updater request (`false` → `401 invalid_token`, reason
+  `credential_inactive`), given the row without its hash; default `AllowAllUpdateCredentialState` (allowed; the user
+  checker still applies). Hosts that disable people or revoke access only through `ClientCredentialStateInterface` must
+  implement it (or call `revokeByCredential()` / `revokeAllForUser()`).
+- **`client_api.update_credential.max_per_user`** (default 5, min 1): an issue deletes the person's oldest update
+  credentials beyond it in the same unit (reason `update_credential_evicted`).
 - **`POST updates/desktop/credential/revoke`** (`clients.routes.update_credential_revoke`, v1 alias): the app revokes the update
   credential it presents (e.g. the account was removed from the app); always `204`, `404` with the feature off.
 - **Revocation.** A sign-out keeps the update credential (with the device token exchange on too). It ends with the
@@ -369,6 +377,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   meanwhile), then the device's rows, as the device cascade does; a lock conflict is a retry-safe
   `TransientStorageFailure` with nothing committed. The device cascade of a revocation sees and deletes a credential
   committed before it; one issued for a session it deleted is never minted.
+- **Independent of the host credential's state.** The update-credential path never calls
+  `ClientCredentialStateInterface`; `countByCredentialId()` skips `desktop_update` rows, so the device cascade's orphan
+  check (`OrphanedCredentialRevokerInterface`) runs as if they did not exist.
+- **Device removal and issue failures (audit ZNE-L2, ZNE-L3, ZNE-I1).** Revoking a device's time session deletes its
+  update credentials with the feature off too, and without the device cascade before the session (a transient failure
+  can no longer leave a live credential behind a session a retry reports as not found). A failed issue is logged
+  (exception class only) and the sign-in answered without the field. Session tokens never start with `ttu_` (ZNE-I2).
 - **No oracle in logs or caches.** Logs carry the action and counts only; audit events carry ids (user, credential id,
   device key), never the credential or its hash; the per-credential rate limit is keyed by the row id. The device cascade
   never asks the host to revoke the session's credential because an update credential that shared it ended.
@@ -377,7 +392,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `DesktopUpdateCredentialClientApiTest` (issue, hash only, every other endpoint 401, logout keeps it, rotation by the
   presented value and by the device key, device revoked, credential revoked, revoke-all, disabled / expired / deleted
-  account, inactive host credential, expired credential, both rate limits, self-revoke, device list, a session revoked
+  account, a host credential inactive or orphan-revoked on sign-out (kept), `UpdateCredentialStateInterface` (default
+  allows, asked every request, `false` → 401, no hash given), `max_per_user` eviction, a failed issue, device removal
+  with the feature off and with a failure between the deletes, expired credential, both rate limits, self-revoke, device list, a session revoked
   before the lock, a store without the locking read or the device capability), `DesktopUpdateCredentialOffTest`,
   `DesktopUpdateCredentialWithoutExchangeTest`; the reserved family in the registry and configuration tests; route
   fixtures gain `update_credential_revoke`.
