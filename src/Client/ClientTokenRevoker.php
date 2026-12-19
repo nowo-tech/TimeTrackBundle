@@ -46,8 +46,8 @@ use function is_string;
  * - since 2.12.0, a device's desktop update credential ({@see DesktopUpdateCredentials}) ends with the device's `time`
  *   session revoked here, with its credential ({@see self::revokeByCredential()}: it shares the session's credential id)
  *   and with {@see self::revokeAllForUser()}; on its own by its session id; never with a sign-out. Without the device
- *   cascade it is deleted **before** the time session (audit ZNE-L3), so a failure in between leaves the session to
- *   revoke again, never a live credential behind a session already gone.
+ *   cascade it ends in one unit with the time session ({@see DesktopUpdateCredentials::endSession()}, audits ZNE-L3 and
+ *   ZNE-v-L1), so neither a failure nor an issue racing the revocation leaves a credential behind a session gone.
  *
  * The per-request {@see ClientCredentialStateInterface} check covers everything else for session tokens (disabled user,
  * sign out everywhere, ...); {@see UpdateCredentialStateInterface} for update credentials. Stateless: safe in a FrankenPHP worker with kernel reset off.
@@ -245,19 +245,17 @@ final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
 
             return ClientSessionRevocation::NotFound;
         }
-        // Since 2.12.0 (audit ZNE-L3): without the device cascade, the device's update credentials go first, so a failure
-        // before the session's delete leaves it to revoke again (a retry finds it), never a credential that outlives it.
-        // With the cascade they end in its unit.
-        if (!$this->deviceCascade instanceof DeviceSessionCascade && $session->scopeFamily === DeviceScopeFamily::TIME && $this->updateCredentials instanceof DesktopUpdateCredentials) {
-            $this->updateCredentials->revokeForDevice($session->ownerId, $session->deviceKey ?? $session->id, null);
-        }
         // Since 2.9.0 (device token exchange): the device's other sessions (its family tokens) end with its time session,
         // in one unit that locks the time token first (audit ZHK-L1): a failure deletes nothing and may be retried.
         if ($this->deviceCascade instanceof DeviceSessionCascade && $session->scopeFamily === DeviceScopeFamily::TIME) {
             $removed = $this->deviceCascade->endDevice($session->ownerId, $session->deviceKey ?? $session->id, $session->id, null, DeviceSessionCascade::REASON_REVOKED);
         } else {
+            // Since 2.12.0 (audits ZNE-L3, ZNE-v-L1): without the device cascade, a time session and its device's update
+            // credentials end in one unit (session row locked first), so an issue racing the revocation mints nothing
+            // and a failure commits nothing (retry safe).
+            $ended = $session->scopeFamily === DeviceScopeFamily::TIME ? $this->updateCredentials?->endSession($session) : null;
             // @igor-ignore - Request-scoped value or I/O delegate (repository call); no worker state.
-            $removed = $store->removeSessionById($session->id) > 0;
+            $removed = $ended ?? $store->removeSessionById($session->id) > 0;
         }
         if (!$removed) {
             // A concurrent call revoked it first (or the purge removed it): the same answer as an unknown id.

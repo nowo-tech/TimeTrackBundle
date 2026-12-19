@@ -1690,6 +1690,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
                 '$clock'              => $clockRef,
                 '$logger'             => $loggerRef,
                 '$maxPerUser'         => $update['max_per_user'],
+                '$accountChecker'     => new Reference(ClientAccountChecker::class),
             ])
             ->addTag('monolog.logger', ['channel' => 'time_track']));
         // Public: host-owned desktop sign-in routes issue the credential through it.

@@ -132,11 +132,12 @@ updater route, and nothing else.
   (false → `401`), given the row without its hash; its default allows. Residual: hosts that disable people or revoke access **only** through `ClientCredentialStateInterface` must implement
   `UpdateCredentialStateInterface`, or call `revokeByCredential()` / `revokeAllForUser()`, otherwise update credentials
   keep working up to their ttl.
-- **Device removal is reliable.** Without the device cascade the update credentials go **before** the time session (a
-  failure in between leaves the session to revoke again; a retry never answers "not found" with a credential still
-  alive); with it they end in its unit. Device removal deletes them with the feature off too.
+- **Device removal is reliable.** The time session and the device's update credentials end in one unit (session row
+  locked, then the device's rows; with or without the device cascade), so a failure commits nothing and an issue racing
+  the revocation finds the session gone and mints nothing. Device removal deletes them with the feature off too.
 - **Issue failures.** A storage conflict of the issue commits nothing and is logged by exception class only; the sign-in
-  is answered without the field (it already succeeded). Session tokens never start with `ttu_` (re-drawn).
+  is answered without the field (it already succeeded); inside the caller's open transaction it is rethrown so the
+  rollback is not hidden. The host issuer runs the account checker too. Session tokens never start with `ttu_` (re-drawn).
 - **Concurrency (REQ-RUNTIME-003).** The issue is one unit: session row locked first (a session revoked meanwhile gets no
   credential), then the device's rows (the cascade's order), the previous credentials deleted, the new one inserted. A
   deadlock or lock wait timeout is a retry-safe `TransientStorageFailure` with nothing committed.

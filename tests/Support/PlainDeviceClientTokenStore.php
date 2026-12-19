@@ -10,6 +10,7 @@ use Nowo\TimeTrackBundle\Repository\DeviceClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmClientTokenRepository;
 use Nowo\TimeTrackBundle\Repository\LockingCredentialClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\LockingDeviceClientTokenRepositoryInterface;
+use Nowo\TimeTrackBundle\Repository\TransactionStateClientTokenRepositoryInterface;
 use Nowo\TransactionContract\TransientStorageFailure;
 
 /**
@@ -18,7 +19,7 @@ use Nowo\TransactionContract\TransientStorageFailure;
  * {@see LockingCredentialClientTokenRepositoryInterface}); it records how often the device's and the credential's
  * sessions were read plainly and delegates everything to the Doctrine store.
  */
-final class PlainDeviceClientTokenStore implements ClientTokenRepositoryInterface, DeviceClientTokenRepositoryInterface
+final class PlainDeviceClientTokenStore implements ClientTokenRepositoryInterface, DeviceClientTokenRepositoryInterface, TransactionStateClientTokenRepositoryInterface
 {
     public int $plainReads = 0;
 
@@ -30,6 +31,9 @@ final class PlainDeviceClientTokenStore implements ClientTokenRepositoryInterfac
 
     /** Since 2.12.0: every unit fails transiently (a deadlock). */
     public bool $failUnit = false;
+
+    /** Since 2.12.0: a stale read, returned for every hash lookup (the row may be gone). */
+    public ?ClientToken $stale = null;
 
     public function __construct(private readonly DoctrineOrmClientTokenRepository $inner)
     {
@@ -47,7 +51,7 @@ final class PlainDeviceClientTokenStore implements ClientTokenRepositoryInterfac
 
     public function findValidByTokenHash(string $tokenHash): ?ClientToken
     {
-        return $this->inner->findValidByTokenHash($tokenHash);
+        return $this->stale ?? $this->inner->findValidByTokenHash($tokenHash);
     }
 
     public function purgeExpired(): int
@@ -91,6 +95,11 @@ final class PlainDeviceClientTokenStore implements ClientTokenRepositoryInterfac
     public function removeByIds(array $tokenIds): int
     {
         return $this->inner->removeByIds($tokenIds);
+    }
+
+    public function isTransactionActive(): bool
+    {
+        return $this->inner->isTransactionActive();
     }
 
     public function countByCredentialId(string $credentialId): int

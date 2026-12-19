@@ -276,6 +276,8 @@ with the feature off; `429` with the per-IP limit of the client API.
   own**.
 - It does not follow the state of the sign-in's host credential: `ClientCredentialStateInterface` is never asked for it,
   and it never counts as a token using that credential (the device cascade's orphan check runs as if it did not exist).
+  It does share the session's credential id: a host that calls `revokeByCredential()` on the time credential ends it too,
+  so hosts should **not** do that at sign-out.
   The host may refuse it on any request through `UpdateCredentialStateInterface` (see Host wiring).
 - The device list (`ConnectedClientDevicesQueryInterface::devicesOf()`) shows it as the `desktop_update` family of the
   device (its session: `createdAt`, `lastUsedAt`, `expiresAt`, never the secret); a signed-out device is listed by it
@@ -312,8 +314,10 @@ $payload = $issued?->addTo($payload) ?? $payload; // + update_credential, update
 ```
 
 Same rotation (the device's previous one and the presented one), `max_per_user` eviction and lock order as the bundle's
-`POST login` / `POST device/token`. Null: the feature is off, the token is not a desktop `time` session, or the issue
-failed on a storage conflict (logged; answer without the fields).
+`POST login` / `POST device/token`. Null: the feature is off, the token is not a desktop `time` session, the user
+checker refuses the account, or the issue failed on a storage conflict (logged; answer without the fields). Pass only
+the plain token this sign-in just issued, and call it after your own transaction committed (inside an open transaction
+a storage failure is rethrown, so your rollback is not hidden).
 
 Optional host check: `client_api.update_credential.state`, a service implementing
 `Nowo\TimeTrackBundle\Client\UpdateCredentialStateInterface::isActive(ClientSessionView $credential): bool`, asked on

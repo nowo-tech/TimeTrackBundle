@@ -358,7 +358,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`Client\DesktopUpdateCredentialIssuerInterface::issueForSession(string $plainTimeToken, ?string $presented, ?string
   $clientIp = null): ?Dto\IssuedUpdateCredential`** (public service) for host-owned desktop sign-in routes: the same
   issue, rotation and eviction as `POST login` / `POST device/token`; `IssuedUpdateCredential::addTo()` adds the two
-  fields to an answer payload. Null when off, for a non-desktop or non-time session, or after a storage conflict.
+  fields to an answer payload. Null when off, for a non-desktop or non-time session, an account the user checker
+  refuses, or after a storage conflict (rethrown inside the caller's open transaction). Call it after your transaction
+  committed, with only the token you just issued.
 - **`client_api.update_credential.max_per_user`** (default 5, min 1): an issue deletes the person's oldest update
   credentials beyond it in the same unit (reason `update_credential_evicted`).
 - **`POST updates/desktop/credential/revoke`** (`clients.routes.update_credential_revoke`, v1 alias): the app revokes the update
@@ -385,8 +387,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ClientCredentialStateInterface`; `countByCredentialId()` skips `desktop_update` rows, so the device cascade's orphan
   check (`OrphanedCredentialRevokerInterface`) runs as if they did not exist.
 - **Device removal and issue failures (audit ZNE-L2, ZNE-L3, ZNE-I1).** Revoking a device's time session deletes its
-  update credentials with the feature off too, and without the device cascade before the session (a transient failure
-  can no longer leave a live credential behind a session a retry reports as not found). A failed issue is logged
+  update credentials with the feature off too, and without the device cascade in one unit with the session (session row
+  locked first, ZNE-v-L1), so neither a transient failure nor an issue racing the revocation leaves a live credential. A failed issue is logged
   (exception class only) and the sign-in answered without the field. Session tokens never start with `ttu_` (ZNE-I2).
 - **No oracle in logs or caches.** Logs carry the action and counts only; audit events carry ids (user, credential id,
   device key), never the credential or its hash; the per-credential rate limit is keyed by the row id. The device cascade
@@ -397,7 +399,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `DesktopUpdateCredentialClientApiTest` (issue, hash only, every other endpoint 401, logout keeps it, rotation by the
   presented value and by the device key, device revoked, credential revoked, revoke-all, disabled / expired / deleted
   account, a host credential inactive or orphan-revoked on sign-out (kept), `UpdateCredentialStateInterface` (default
-  allows, asked every request, `false` → 401, no hash given), `max_per_user` eviction, a failed issue, the host issuer (issue, rotation, `addTo()`, refusals), device removal
+  allows, asked every request, `false` → 401, no hash given), `max_per_user` eviction, a failed issue, the host issuer (issue, rotation, `addTo()`, refusals, a refused account, a failure inside an open transaction rethrown), an issue racing the revocation, device removal
   with the feature off and with a failure between the deletes, expired credential, both rate limits, self-revoke, device list, a session revoked
   before the lock, a store without the locking read or the device capability), `DesktopUpdateCredentialOffTest`,
   `DesktopUpdateCredentialWithoutExchangeTest`; the reserved family in the registry and configuration tests; route

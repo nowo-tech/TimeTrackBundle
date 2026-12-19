@@ -33,6 +33,7 @@ use Nowo\TimeTrackBundle\Tests\Support\InMemoryClientTokenRepository;
 use Nowo\TimeTrackBundle\Tests\Support\PlainDeviceClientTokenStore;
 use Nowo\TimeTrackBundle\Tests\Support\ServiceCopy;
 use Nowo\TimeTrackBundle\Tests\Support\SwitchableUserChecker;
+use Nowo\TransactionContract\TransientStorageFailure;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -356,6 +357,42 @@ final class DesktopUpdateCredentialClientApiTest extends FunctionalTestCase
         self::assertNull($issuer->issueForSession('unknown', $second->credential));
         self::assertNull($issuer->issueForSession($second->credential, null), 'an update credential is no session');
         self::assertInstanceOf(ClientUpdaterAccess::class, $this->updater($second->credential), 'nothing rotated');
+    }
+
+    public function testTheIssuerRefusesAnAccountTheUserCheckerRefuses(): void
+    {
+        $issuer = self::getContainer()->get(DesktopUpdateCredentialIssuerInterface::class);
+        self::assertInstanceOf(DesktopUpdateCredentialIssuerInterface::class, $issuer);
+        $auth = self::getContainer()->get(ClientAuthService::class);
+        self::assertInstanceOf(ClientAuthService::class, $auth);
+        $token = $auth->issueToken($this->user, ClientType::Desktop, 'host-app-password')['token'];
+
+        foreach ([false, true] as $active) {
+            $active ? $this->checker()->allow('person@example.com') : $this->checker()->refuse('person@example.com', 'post');
+            $issued = $issuer->issueForSession($token, null);
+            self::assertSame($active, $issued instanceof IssuedUpdateCredential);
+            self::assertSame($active ? 1 : 0, $this->rows(DesktopUpdateCredentials::FAMILY));
+        }
+    }
+
+    public function testAFailureInsideTheCallersTransactionIsRethrown(): void
+    {
+        $body     = $this->signIn();
+        $doctrine = self::getContainer()->get(DoctrineOrmClientTokenRepository::class);
+        self::assertInstanceOf(DoctrineOrmClientTokenRepository::class, $doctrine);
+        $failing           = new PlainDeviceClientTokenStore($doctrine);
+        $failing->failUnit = true;
+        $connection        = $this->bundleEntityManager()->getConnection();
+        $connection->beginTransaction();
+
+        try {
+            ServiceCopy::with($this->service(), ['tokens' => $failing])->issueFor($this->string($body, 'token'), null, self::IP);
+            self::fail('rethrown, so the caller rolls back');
+        } catch (TransientStorageFailure) {
+            self::assertTrue($connection->isTransactionActive());
+        } finally {
+            $connection->rollBack(); // @phpstan-ignore frankenphp.worker.noRollbackAfterNestedBegin (the test plays the host's own transaction)
+        }
     }
 
     public function testAFailedIssueAnswersTheSignInWithoutIt(): void

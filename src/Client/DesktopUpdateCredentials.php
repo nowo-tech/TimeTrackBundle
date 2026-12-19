@@ -15,6 +15,7 @@ use Nowo\TimeTrackBundle\Query\ClientSessionView;
 use Nowo\TimeTrackBundle\Repository\ClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\DeviceClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\LockingDeviceClientTokenRepositoryInterface;
+use Nowo\TimeTrackBundle\Repository\TransactionStateClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\UpdateCredentialClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Service\ClientAuthService;
 use Nowo\TimeTrackBundle\Support\UserIdResolver;
@@ -23,6 +24,7 @@ use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\Clock\NativeClock;
+use Symfony\Component\Security\Core\User\UserInterface;
 use Throwable;
 
 use function array_keys;
@@ -113,6 +115,7 @@ final readonly class DesktopUpdateCredentials implements DesktopUpdateCredential
      * @param int $perIpLimit `client_api.update_credential.rate_limit.per_ip` (0 = off)
      * @param int $windowSeconds `client_api.update_credential.rate_limit.window_seconds`
      * @param int $maxPerUser `client_api.update_credential.max_per_user` (at least 1): an issue deletes the person's oldest beyond it
+     * @param ClientAccountChecker|null $accountChecker Since 2.12.0 (audit ZNE-v-I3): no credential for an account it refuses
      */
     public function __construct(
         private ClientTokenRepositoryInterface $tokens,
@@ -125,6 +128,7 @@ final readonly class DesktopUpdateCredentials implements DesktopUpdateCredential
         ?ClockInterface $clock = null,
         ?LoggerInterface $logger = null,
         private int $maxPerUser = self::MAX_PER_USER_DEFAULT,
+        private ?ClientAccountChecker $accountChecker = null,
     ) {
         $this->clock  = $clock ?? new NativeClock();
         $this->logger = $logger ?? new NullLogger();
@@ -189,11 +193,14 @@ final readonly class DesktopUpdateCredentials implements DesktopUpdateCredential
      * @param string|null $presented The update credential the client holds, from the sign-in body (deleted when it is the same person's)
      *
      * A storage failure of the unit (deadlock, lock wait timeout, anything else) is logged (its class only) and answers
-     * null with nothing committed (audit ZNE-I1): the caller answers its sign-in without the field. The unit locks the
+     * null with nothing committed (audit ZNE-I1): the caller answers its sign-in without the field. Called inside an
+     * open transaction of the caller, the failure is rethrown instead (audit ZNE-v-I2): call it after your own
+     * transaction committed. Null too when the user checker refuses the account (audit ZNE-v-I3). The unit locks the
      * session row first, then the device's rows, the order of {@see DeviceSessionCascade::endDevice()}; the person's
      * other credentials (the `max_per_user` cap) are read plainly and deleted by id.
      *
      * @throws LogicException When the token store does not implement {@see DeviceClientTokenRepositoryInterface}
+     * @throws Throwable The unit's failure, only inside an open transaction of the caller
      *
      * @return array{token: string, expiresAt: string}|null The plain credential (shown once) and its expiry
      */
@@ -204,6 +211,11 @@ final readonly class DesktopUpdateCredentials implements DesktopUpdateCredential
         }
         $session = $this->tokens->findValidByTokenHash(ClientAuthService::hashToken($plainSessionToken));
         if (!$session instanceof ClientToken || !$session->isTimeFamily() || $session->getClientType() !== ClientType::Desktop) {
+            return null;
+        }
+        // Audit ZNE-v-I3: never for an account the user checker refuses (a host route may not have checked it).
+        $user = $session->getUser();
+        if ($this->accountChecker instanceof ClientAccountChecker && $user instanceof UserInterface && !$this->accountChecker->isUserActive($user)) {
             return null;
         }
         $store     = $this->store();
@@ -260,10 +272,16 @@ final readonly class DesktopUpdateCredentials implements DesktopUpdateCredential
             return [$stale, $evicted];
         };
 
+        // Audit ZNE-v-I2: inside the caller's open transaction a failure is rethrown, so its rollback is not hidden.
+        $outer = $store instanceof TransactionStateClientTokenRepositoryInterface && $store->isTransactionActive();
+
         try {
             /** @var array{0: array<string, ClientSessionRecord>, 1: array<string, ClientSessionRecord>}|null $outcome */
             $outcome = $store->inTransaction($unit);
         } catch (Throwable $exception) {
+            if ($outer) {
+                throw $exception;
+            }
             // Audit ZNE-I1: the sign-in already succeeded (its token is committed, a device code is spent): answer it
             // without the field (the client keeps the credential it holds, or gets one at its next sign-in).
             $this->logger->warning('TimeTrack desktop update credential not issued.', ['bundle' => 'time_track', 'action' => 'update_credential_issue', 'exception' => $exception::class]);
@@ -321,6 +339,51 @@ final readonly class DesktopUpdateCredentials implements DesktopUpdateCredential
         }
 
         return count($rows);
+    }
+
+    /**
+     * Since 2.12.0 (audit ZNE-v-L1): ends a device's `time` session and its update credentials in **one** unit, in the
+     * order of {@see DeviceSessionCascade::endDevice()}: the session row locked, then the device's rows, the update
+     * credentials deleted, the session deleted. An issue for that session waits on the row lock and then finds it gone
+     * (no credential), so none outlives the session. For {@see ClientTokenRevoker} without the device cascade.
+     *
+     * @throws TransientStorageFailure When the storage failed transiently: nothing was committed, retry
+     *
+     * @return bool|null Whether this call deleted the session; null when the token store has no device capability (the
+     *                   caller deletes the session itself: no update credential can exist there)
+     */
+    public function endSession(ClientSessionRecord $session, ?string $clientIp = null): ?bool
+    {
+        if (!$this->tokens instanceof DeviceClientTokenRepositoryInterface) {
+            return null;
+        }
+        $store     = $this->tokens;
+        $sessionId = $session->id;
+        $ownerId   = $session->ownerId;
+        $deviceKey = $session->deviceKey ?? $session->id;
+        // @igor-ignore - the closure runs once inside this call, it is not stored.
+        $unit = static function () use ($store, $sessionId, $ownerId, $deviceKey): array {
+            $locked = $store->lockRowById($sessionId);
+            $rows   = self::familyRows($store, $ownerId, $deviceKey);
+            if ($rows !== []) {
+                // @igor-ignore - Request-scoped I/O delegate (repository call); no worker state.
+                $store->removeByIds(array_map(static fn (ClientSessionRecord $row): string => $row->id, $rows));
+            }
+
+            // @igor-ignore - Request-scoped I/O delegate (repository call); no worker state.
+            return [$rows, $locked && $store->removeByIds([$sessionId]) === 1];
+        };
+        /** @var array{0: list<ClientSessionRecord>, 1: bool} $outcome */
+        $outcome        = $store->inTransaction($unit);
+        [$rows, $ended] = $outcome;
+        foreach ($rows as $row) {
+            $this->auditor->recordForUserId(ClientApiAuditAction::TokenRevoked, $ownerId, $row->credentialId, $row->clientType, $clientIp, self::REASON_DEVICE, self::FAMILY, $row->deviceKey);
+        }
+        if ($rows !== []) {
+            $this->logger->info('TimeTrack desktop update credentials of a device revoked.', ['bundle' => 'time_track', 'action' => 'update_credential_revoke', 'reason' => self::REASON_DEVICE, 'count' => count($rows)]);
+        }
+
+        return $ended;
     }
 
     /**

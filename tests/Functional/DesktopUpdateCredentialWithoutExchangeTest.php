@@ -10,9 +10,10 @@ use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentials;
 use Nowo\TimeTrackBundle\Dto\ClientSessionRecord;
 use Nowo\TimeTrackBundle\Dto\ClientUpdaterAccess;
 use Nowo\TimeTrackBundle\Enum\ClientSessionRevocation;
-use Nowo\TimeTrackBundle\Repository\ClientSessionRepositoryInterface;
+use Nowo\TimeTrackBundle\Enum\ClientType;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmClientTokenRepository;
 use Nowo\TimeTrackBundle\Tests\Support\InMemoryClientTokenRepository;
+use Nowo\TimeTrackBundle\Tests\Support\PlainDeviceClientTokenStore;
 use Nowo\TimeTrackBundle\Tests\Support\ServiceCopy;
 use Nowo\TransactionContract\TransientStorageFailure;
 use Symfony\Component\HttpFoundation\Request;
@@ -22,8 +23,8 @@ use function hash;
 
 /**
  * Since 2.12.0: desktop update credentials without the device token exchange (no device cascade): a sign-out still
- * keeps the credential, and revoking the device's time session by its id ends it through the token revoker: first (audit
- * ZNE-L3) and with the feature off too (audit ZNE-L2).
+ * keeps the credential, and revoking the device's time session by its id ends it through the token revoker: in one unit
+ * with the session (audits ZNE-L3, ZNE-v-L1) and with the feature off too (audit ZNE-L2).
  */
 final class DesktopUpdateCredentialWithoutExchangeTest extends FunctionalTestCase
 {
@@ -66,45 +67,50 @@ final class DesktopUpdateCredentialWithoutExchangeTest extends FunctionalTestCas
         self::assertSame(0, ServiceCopy::with($this->service(), ['enabled' => false, 'tokens' => new InMemoryClientTokenRepository()])->revokeForDevice('1', 'device', null));
     }
 
-    public function testAFailureAfterTheCredentialIsDeletedLeavesTheSessionToRevokeAgain(): void
+    public function testTheSessionAndItsCredentialEndInOneUnit(): void
     {
         [$session, $update] = $this->signIn();
         $doctrine           = self::getContainer()->get(DoctrineOrmClientTokenRepository::class);
         self::assertInstanceOf(DoctrineOrmClientTokenRepository::class, $doctrine);
-        $flaky = new class($doctrine) implements ClientSessionRepositoryInterface {
-            public bool $fail = true;
-
-            public function __construct(private readonly DoctrineOrmClientTokenRepository $inner)
-            {
-            }
-
-            public function findSessionById(string $sessionId): ?ClientSessionRecord
-            {
-                return $this->inner->findSessionById($sessionId);
-            }
-
-            public function removeSessionById(string $sessionId): int
-            {
-                if ($this->fail) {
-                    $this->fail = false;
-
-                    throw new TransientStorageFailure(1);
-                }
-
-                return $this->inner->removeSessionById($sessionId);
-            }
-        };
-        $revoker = ServiceCopy::with($this->revoker(), ['sessions' => $flaky]);
+        $failing           = new PlainDeviceClientTokenStore($doctrine);
+        $failing->failUnit = true;
+        $revoker           = ServiceCopy::with($this->revoker(), ['updateCredentials' => ServiceCopy::with($this->service(), ['tokens' => $failing])]);
 
         try {
             $revoker->revokeById($this->sessionId($session), $this->user);
-            self::fail('the first attempt fails');
+            self::fail('the unit fails');
         } catch (TransientStorageFailure) {
         }
-        $refused = $this->updater($update);
-        self::assertInstanceOf(Response::class, $refused, 'the credential went first');
-        self::assertSame(401, $refused->getStatusCode());
+        self::assertInstanceOf(ClientUpdaterAccess::class, $this->updater($update), 'nothing committed: both still there');
+
+        $failing->failUnit = false;
         self::assertSame(ClientSessionRevocation::Revoked, $revoker->revokeById($this->sessionId($session), $this->user), 'the retry finds the session');
+        $refused = $this->updater($update);
+        self::assertInstanceOf(Response::class, $refused);
+        self::assertSame(401, $refused->getStatusCode());
+        self::assertSame(ClientSessionRevocation::NotFound, $revoker->revokeById($this->sessionId($session), $this->user));
+    }
+
+    public function testAnIssueRacingTheRevocationMintsNothing(): void
+    {
+        [$session] = $this->signIn();
+        $doctrine  = self::getContainer()->get(DoctrineOrmClientTokenRepository::class);
+        self::assertInstanceOf(DoctrineOrmClientTokenRepository::class, $doctrine);
+        // The late issue read the session before the revocation committed...
+        $late        = new PlainDeviceClientTokenStore($doctrine);
+        $late->stale = $doctrine->findValidByTokenHash(hash('sha256', $session));
+        self::assertNotNull($late->stale);
+        self::assertSame(ClientSessionRevocation::Revoked, $this->revoker()->revokeById($this->sessionId($session), $this->user));
+
+        // ... and finds the row gone under the lock: no credential outlives the session.
+        self::assertNull(ServiceCopy::with($this->service(), ['tokens' => $late])->issueFor($session, null, null));
+        self::assertSame(0, (int) $this->entityManager()->getConnection()->fetchOne('SELECT COUNT(*) FROM time_track_client_tokens WHERE scope_family = ?', [DesktopUpdateCredentials::FAMILY]));
+
+        // A store without the device capability: the revoker deletes the session itself.
+        [$other] = $this->signIn();
+        $plain   = ServiceCopy::with($this->service(), ['tokens' => new InMemoryClientTokenRepository()]);
+        self::assertNull($plain->endSession(new ClientSessionRecord('id', '1', null, ClientType::Desktop)));
+        self::assertSame(ClientSessionRevocation::Revoked, ServiceCopy::with($this->revoker(), ['updateCredentials' => $plain])->revokeById($this->sessionId($other), $this->user));
     }
 
     private function sessionId(string $session): string

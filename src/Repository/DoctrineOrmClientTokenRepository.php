@@ -36,7 +36,7 @@ use const SORT_STRING;
 /**
  * Doctrine ORM store of the hashed client tokens.
  */
-final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepositoryInterface, CredentialClientTokenRepositoryInterface, ClientSessionRepositoryInterface, UserClientTokenRepositoryInterface, SlidingClientTokenRepositoryInterface, LockingDeviceClientTokenRepositoryInterface, LockingCredentialClientTokenRepositoryInterface, UpdateCredentialClientTokenRepositoryInterface
+final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepositoryInterface, CredentialClientTokenRepositoryInterface, ClientSessionRepositoryInterface, UserClientTokenRepositoryInterface, SlidingClientTokenRepositoryInterface, LockingDeviceClientTokenRepositoryInterface, LockingCredentialClientTokenRepositoryInterface, UpdateCredentialClientTokenRepositoryInterface, TransactionStateClientTokenRepositoryInterface
 {
     /** Since 2.10.0: the scalar columns of a session read (never the token hash). */
     private const SESSION_COLUMNS = ['t.id AS id', 'IDENTITY(t.user) AS ownerId', 't.credentialId AS credentialId', 't.clientType AS clientType', 't.scopeFamily AS scopeFamily', 't.deviceKey AS deviceKey'];
@@ -375,6 +375,14 @@ final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepo
             ->setParameter('update', DesktopUpdateCredentials::FAMILY)
             ->getQuery()
             ->getSingleScalarResult();
+    }
+
+    /**
+     * Since 2.12.0 (audit ZNE-v-I2): whether a transaction is open on the manager's connection.
+     */
+    public function isTransactionActive(): bool
+    {
+        return $this->entityManager->getConnection()->isTransactionActive();
     }
 
     /**

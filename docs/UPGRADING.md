@@ -165,8 +165,16 @@ From **2.11.x** (a minor: no schema change, no BC break). Nothing changes until 
   `update_credential`, and add the result with `IssuedUpdateCredential::addTo($payload)` (top-level `update_credential`
   and `update_credential_expires_at`). Same rotation, `max_per_user` eviction and lock order as `POST login` /
   `POST device/token`. It answers null (send the answer without the fields) when the feature is off, the token is not a
-  desktop `time` session, or the issue failed on a storage conflict. Without this call such sign-ins return no update
-  credential.
+  desktop `time` session, the user checker refuses the account, or the issue failed on a storage conflict. Pass **only
+  the plain token you just issued** for that sign-in, and call it **after your own transaction committed**: inside an
+  open transaction a storage failure is rethrown instead (so your rollback is not hidden). Without this call such
+  sign-ins return no update credential.
+- **Do not call `revokeByCredential()` on the time credential at sign-out**: it ends the device's update credential too
+  (the row shares the session's credential id). A sign-out through `POST logout` or the device cascade keeps it.
+- **Custom token stores:** `DeviceClientTokenRepositoryInterface::countByCredentialId()` must not count rows of the
+  `desktop_update` scope family (the device cascade's orphan check relies on it). Optional new capabilities:
+  `UpdateCredentialClientTokenRepositoryInterface` (`findUpdateCredentials()`, for `max_per_user`) and
+  `TransactionStateClientTokenRepositoryInterface` (`isTransactionActive()`); the Doctrine store has both.
 - **Wire your updater route** with `ClientApiGuard::authenticateUpdater($request)` instead of
   `authenticateAnyFamily()`: it returns `Dto\ClientUpdaterAccess` (`via`: `session` or `update_credential`,
   `clientType`) or the error response to return as is (`401 invalid_token`, `429 rate_limited` with `Retry-After`, and
