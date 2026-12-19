@@ -2,6 +2,7 @@
 
 ## Table of contents
 
+- [To 2.12.1](#to-2121)
 - [To 2.12.0](#to-2120)
 - [To 2.11.0](#to-2110)
 - [To 2.10.2](#to-2102)
@@ -148,6 +149,18 @@
 - [To 1.3.0](#to-130)
   - [Twig Extra Bundle (REQ-TWIG-004)](#twig-extra-bundle-req-twig-004)
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
+
+## To 2.12.1
+
+From **2.12.0** (a patch: no schema change, no API change, nothing to configure).
+
+- `ClientTokenRevoker::revokeByCredential()` without the device cascade now deletes the credential's tokens in one unit
+  of the token store that locks the credential's time session rows first (audit ZNE-v2-I1), so a desktop update
+  credential issued while the revocation waited is deleted too. Inside your own transaction it is a savepoint and its
+  row locks are kept until you commit or roll back, as for the other revocations.
+- **Custom token stores.** A store that implements `LockingCredentialClientTokenRepositoryInterface` gets the new unit
+  (it calls `findSessionsByCredentialId()`, `lockRowById()`, `removeByCredentialId()`, `lockSessionsByCredentialId()`
+  and `removeByIds()` inside `inTransaction()`); a store without it keeps the single `removeByCredentialId()` call.
 
 ## To 2.12.0
 
