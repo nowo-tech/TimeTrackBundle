@@ -15,6 +15,7 @@ use Nowo\TimeTrackBundle\Port\TimeTrackUserRefs;
 use Nowo\TimeTrackBundle\Repository\ClientSessionRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\CredentialClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\LockingCredentialClientTokenRepositoryInterface;
+use Nowo\TimeTrackBundle\Repository\TransactionStateClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\UserClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Support\UserIdResolver;
 use Nowo\TimeTrackBundle\ValueObject\ClientSessionId;
@@ -31,6 +32,8 @@ use function array_map;
 use function is_a;
 use function is_int;
 use function is_string;
+use function random_int;
+use function usleep;
 
 /**
  * Host entry point to end client sessions (contract v0.2 §1):
@@ -55,6 +58,9 @@ use function is_string;
  */
 final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
 {
+    /** Since 2.12.1 (audit ZNJ-L1): attempts in all of the credential removal unit outside the caller's transaction. */
+    public const CREDENTIAL_ATTEMPTS = 3;
+
     private LoggerInterface $logger;
 
     /**
@@ -108,9 +114,11 @@ final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
      * @param string $credentialId Host credential id (as passed to ClientAuthResult::success() or returned by the issuer)
      * @param UserInterface|null $user Owner, for the audit event
      *
-     * @throws TransientStorageFailure When the credential lookup or the device cascade failed transiently (deadlock, lock
-     *                                 wait timeout, MariaDB error 1020 with `innodb_snapshot_isolation=ON`): retry. Devices
-     *                                 already ended stay ended; the retry finds the rest
+     * @throws TransientStorageFailure When the credential lookup, the device cascade or the removal of the credential's
+     *                                 tokens failed transiently (deadlock, lock wait timeout, MariaDB error 1020 with
+     *                                 `innodb_snapshot_isolation=ON`): retry. The removal is replayed first outside your
+     *                                 transaction (2.12.1, audit ZNJ-L1); inside it, it is rethrown at once. Devices already
+     *                                 ended stay ended; the retry finds the rest
      */
     public function revokeByCredential(string $credentialId, ?UserInterface $user = null): int
     {
@@ -290,10 +298,19 @@ final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
      * - The revocation holds the row lock first: the issue's `lockRowById()` waits, then finds the session gone and mints
      *   nothing.
      *
-     * A failure commits nothing (retry safe). A store without the capability keeps the single
+     * A failure commits nothing (retry safe). Since 2.12.1 (audit ZNJ-L1), outside a transaction of the caller (a store
+     * that implements {@see TransactionStateClientTokenRepositoryInterface} and has none open, or a store without that
+     * capability) a {@see TransientStorageFailure} replays the unit, up to {@see self::CREDENTIAL_ATTEMPTS} attempts
+     * in all. Each attempt opens a fresh read view. That covers MariaDB 11.6.2+ with `innodb_snapshot_isolation=ON` (the
+     * 11.8 default): there the delete meets the update credential an issue committed after the unit's first read, and
+     * fails with error 1020. It also covers the retry-safe deadlocks of two time sessions of one credential on one device
+     * (ZNJ-I1) and of two revocations of one credential (ZNJ-I2). Inside the caller's transaction the failure is
+     * rethrown: the storage may have rolled back the caller's work too. A store without the capability keeps the single
      * {@see CredentialClientTokenRepositoryInterface::removeByCredentialId()} statement.
      *
-     * @throws TransientStorageFailure When the storage failed transiently (deadlock, lock wait timeout)
+     * @throws TransientStorageFailure When the storage failed transiently on the last attempt, or once inside the
+     *                                 caller's transaction (deadlock, lock wait timeout, MariaDB error 1020): nothing was
+     *                                 committed, retry
      */
     private function removeCredential(string $credentialId): int
     {
@@ -320,7 +337,18 @@ final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
             return $count;
         };
 
-        return $store->inTransaction($unit);
+        // Audit ZNJ-L1: outside the caller's transaction a transient failure is replayed (a fresh read view each time).
+        $outermost = !$store instanceof TransactionStateClientTokenRepositoryInterface || !$store->isTransactionActive();
+        for ($attempt = 1;; ++$attempt) {
+            try {
+                return $store->inTransaction($unit);
+            } catch (TransientStorageFailure $failure) {
+                if (!$outermost || $attempt >= self::CREDENTIAL_ATTEMPTS) {
+                    throw $failure;
+                }
+                usleep(random_int(1_000, 20_000 * $attempt)); // Full jitter, so two racing callers do not meet again.
+            }
+        }
     }
 
     /**

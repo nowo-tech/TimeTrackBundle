@@ -157,7 +157,10 @@ From **2.12.0** (a patch: no schema change, no API change, nothing to configure)
 - `ClientTokenRevoker::revokeByCredential()` without the device cascade now deletes the credential's tokens in one unit
   of the token store that locks the credential's time session rows first (audit ZNE-v2-I1), so a desktop update
   credential issued while the revocation waited is deleted too. Inside your own transaction it is a savepoint and its
-  row locks are kept until you commit or roll back, as for the other revocations.
+  row locks are kept until you commit or roll back, as for the other revocations. Outside your transaction a transient
+  failure of that unit (a deadlock, MariaDB 11.6.2+ error 1020 with `innodb_snapshot_isolation=ON`) is replayed up to
+  3 attempts in all before `TransientStorageFailure` reaches you; inside it, it reaches you at once (retry your whole
+  transaction).
 - **Custom token stores.** A store that implements `LockingCredentialClientTokenRepositoryInterface` gets the new unit
   (it calls `findSessionsByCredentialId()`, `lockRowById()`, `removeByCredentialId()`, `lockSessionsByCredentialId()`
   and `removeByIds()` inside `inTransaction()`); a store without it keeps the single `removeByCredentialId()` call.

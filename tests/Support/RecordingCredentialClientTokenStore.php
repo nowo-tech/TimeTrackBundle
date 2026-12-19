@@ -10,16 +10,21 @@ use Nowo\TimeTrackBundle\Repository\ClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\CredentialClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmClientTokenRepository;
 use Nowo\TimeTrackBundle\Repository\LockingCredentialClientTokenRepositoryInterface;
+use Nowo\TimeTrackBundle\Repository\TransactionStateClientTokenRepositoryInterface;
+use Nowo\TransactionContract\TransientStorageFailure;
 
 use function count;
 
 /**
  * Since 2.12.1 (audit ZNE-v2-I1): a token store with the credential's locking read that records the order of the calls
  * a credential revocation makes and delegates everything to the Doctrine store. `$afterDelete` runs right after the
- * credential's `DELETE` (it plays a row another unit committed after that statement's snapshot).
+ * credential's `DELETE` (it plays a row another unit committed after that statement's snapshot). `$failUnits` units
+ * fail transiently before they run (audit ZNJ-L1: MariaDB error 1020, a deadlock).
  */
-final class RecordingCredentialClientTokenStore implements ClientTokenRepositoryInterface, CredentialClientTokenRepositoryInterface, LockingCredentialClientTokenRepositoryInterface
+final class RecordingCredentialClientTokenStore implements ClientTokenRepositoryInterface, CredentialClientTokenRepositoryInterface, LockingCredentialClientTokenRepositoryInterface, TransactionStateClientTokenRepositoryInterface
 {
+    public int $failUnits = 0;
+
     /** @var list<string> */
     public array $calls = [];
 
@@ -63,6 +68,11 @@ final class RecordingCredentialClientTokenStore implements ClientTokenRepository
     public function inTransaction(callable $unit): mixed
     {
         $this->calls[] = 'inTransaction';
+        if ($this->failUnits > 0) {
+            --$this->failUnits;
+
+            throw new TransientStorageFailure(1);
+        }
 
         return $this->inner->inTransaction($unit);
     }
@@ -103,6 +113,11 @@ final class RecordingCredentialClientTokenStore implements ClientTokenRepository
         $this->calls[] = 'removeByIds:' . count($tokenIds);
 
         return $this->inner->removeByIds($tokenIds);
+    }
+
+    public function isTransactionActive(): bool
+    {
+        return $this->inner->isTransactionActive();
     }
 
     public function countByCredentialId(string $credentialId): int

@@ -71,7 +71,7 @@ use const PHP_BINARY;
 use const STDERR;
 
 /**
- * 1.27.0 (Beacon spec 239): lock waits and concurrent processes on a real server (MySQL 8.4, MariaDB 11.4, PostgreSQL 16; CI job
+ * 1.27.0 (Beacon spec 239): lock waits and concurrent processes on a real server (MySQL 8.4, MariaDB 11.4 and since 2.12.1 11.8, PostgreSQL 16; CI job
  * "Load readiness", run with `--fail-on-skipped`). Skipped on SQLite.
  *
  * - A lock wait answers 409 + Retry-After (1.26: the raw lock wait timeout, a 500).
@@ -443,6 +443,7 @@ final class LoadReadinessDatabaseTest extends FunctionalTestCase
      */
     public function testChecksInsideAnOlderHostSnapshotSeeWhatOthersCommittedSince(): void
     {
+        $this->withoutSnapshotIsolation();
         $start = (new DateTimeImmutable('today -2 days'))->setTime(9, 0);
         $entry = new TimeEntry($this->user, 'task-1', 'Task', null, $start, $start->modify('+1 hour'), 3600, TimeEntrySource::Web);
         $other = new TimeEntry($this->user, 'task-1', 'Task', null, $start->modify('+5 hours'), $start->modify('+6 hours'), 3600, TimeEntrySource::Web);
@@ -651,6 +652,7 @@ final class LoadReadinessDatabaseTest extends FunctionalTestCase
      */
     public function testARevocationInsideAnOlderHostSnapshotEndsWhatAnExchangeCommittedSince(): void
     {
+        $this->withoutSnapshotIsolation();
         $auth = self::getContainer()->get(ClientAuthService::class);
         self::assertInstanceOf(ClientAuthService::class, $auth);
         $revoker = self::getContainer()->get(ClientTokenRevoker::class);
@@ -693,6 +695,7 @@ final class LoadReadinessDatabaseTest extends FunctionalTestCase
      */
     public function testACredentialRevocationInsideAnOlderHostSnapshotEndsADeviceSignedInSince(): void
     {
+        $this->withoutSnapshotIsolation();
         $auth = self::getContainer()->get(ClientAuthService::class);
         self::assertInstanceOf(ClientAuthService::class, $auth);
         $revoker = self::getContainer()->get(ClientTokenRevoker::class);
@@ -1032,6 +1035,21 @@ final class LoadReadinessDatabaseTest extends FunctionalTestCase
         }
 
         return $connection->fetchAllAssociative('EXPLAIN ' . $sql, $params);
+    }
+
+    /**
+     * Since 2.12.1 (audit ZNJ-L1, MariaDB 11.8 in CI): the "older host snapshot" tests play a host transaction that keeps
+     * a read view across other requests' commits. On MariaDB 11.6.2+ with `innodb_snapshot_isolation=ON` (the 11.8
+     * default) such a transaction fails closed with error 1020 instead (`TransientStorageFailure`: retry the whole
+     * transaction; documented as ZHT-1 (b)), so these tests turn it off for the test's own connections.
+     */
+    private function withoutSnapshotIsolation(): void
+    {
+        foreach ([$this->entityManager()->getConnection(), $this->bundleEntityManager()->getConnection()] as $connection) {
+            if ($connection->getDatabasePlatform() instanceof AbstractMySQLPlatform && $connection->fetchAllAssociative("SHOW VARIABLES LIKE 'innodb_snapshot_isolation'") !== []) {
+                $connection->executeStatement('SET SESSION innodb_snapshot_isolation = OFF');
+            }
+        }
     }
 
     private function otherConnection(): Connection

@@ -347,15 +347,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   survived the revocation (up to its ttl); on MySQL / MariaDB it could deadlock. With a store that implements
   `LockingCredentialClientTokenRepositoryInterface` (the Doctrine store) it is now one unit in the issue's lock order:
   the credential's time session rows locked first, the credential's rows deleted, then read again with a locking read
-  and deleted by id. A failure commits nothing. A store without the capability keeps the single statement. No public
-  API change.
+  and deleted by id. A failure commits nothing. Outside the caller's transaction a transient failure of that unit is
+  replayed (up to 3 attempts in all, `ClientTokenRevoker::CREDENTIAL_ATTEMPTS`): on MariaDB 11.6.2+ with
+  `innodb_snapshot_isolation=ON` (the 11.8 LTS default) the delete fails with error 1020 after waiting for an issue,
+  and the replay deletes both rows (audit ZNJ-L1); inside the caller's transaction it is rethrown. A store without the
+  capability keeps the single statement. No public API change.
 
 ### Tests (2.12.1, unreleased)
 
 - Database suite (MySQL, MariaDB, PostgreSQL): `testACredentialRevocationWaitsForAnUpdateCredentialIssueAndEndsIt`
-  plays the issue holding the session's row lock while another process revokes the credential (fails on 2.12.0:
-  PostgreSQL keeps the credential, MySQL deadlocks). Functional: the lock sequence of the revocation (time rows first,
-  never the update row; the read again deletes a row committed after the delete).
+  plays the issue holding the session's row lock while another process revokes the credential. On 2.12.0 it fails on
+  PostgreSQL (the credential is kept) and MySQL (deadlock); it passes there on MariaDB 11.8, where the first version of
+  this fix failed with error 1020 until the replay (audit ZNJ-I4). Functional: the lock sequence of the revocation
+  (time rows first, never the update row; the read again deletes a row committed after the delete) and the replay
+  outside the caller's transaction only.
+- CI: MariaDB 11.8 (`innodb_snapshot_isolation=ON` by default) in the load-readiness matrix. The three "older host
+  snapshot" database tests turn snapshot isolation off for their own connections (with it on, such a host transaction
+  fails closed: ZHT-1 (b)).
 
 ### Documentation (2.12.1, unreleased)
 

@@ -23,6 +23,8 @@ use Nowo\TransactionContract\TransientStorageFailure;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
+use function array_filter;
+use function count;
 use function hash;
 
 /**
@@ -159,6 +161,66 @@ final class DesktopUpdateCredentialWithoutExchangeTest extends FunctionalTestCas
         $plain->save(new ClientToken(hash('sha256', 'plain'), new DateTimeImmutable('+1 day'), $this->user, ClientType::Desktop, null, $credential));
         self::assertSame(1, ServiceCopy::with($this->revoker(), ['tokens' => $plain])->revokeByCredential($credential, $this->user));
         self::assertNull($plain->findValidByTokenHash(hash('sha256', 'plain')));
+    }
+
+    /**
+     * Audit ZNJ-L1 (2.12.1): outside the caller's transaction a transient failure of the credential removal unit (MariaDB
+     * 11.6.2+ error 1020, a deadlock) is replayed up to three attempts in all; inside it, it is rethrown at once.
+     */
+    public function testACredentialRemovalFailureIsReplayedOutsideTheCallersTransactionOnly(): void
+    {
+        $auth = self::getContainer()->get(ClientAuthService::class);
+        self::assertInstanceOf(ClientAuthService::class, $auth);
+        $doctrine = self::getContainer()->get(DoctrineOrmClientTokenRepository::class);
+        self::assertInstanceOf(DoctrineOrmClientTokenRepository::class, $doctrine);
+        $store   = new RecordingCredentialClientTokenStore($doctrine);
+        $revoker = ServiceCopy::with($this->revoker(), ['tokens' => $store]);
+        $auth->issueToken($this->user, ClientType::Desktop, 'app-cred-retry');
+
+        // Fails once, then succeeds: the replay deletes the token.
+        $store->failUnits = 1;
+        self::assertSame(1, $revoker->revokeByCredential('app-cred-retry', $this->user));
+        self::assertSame(2, $this->made($store->calls, 'inTransaction'));
+
+        // Fails on every attempt: the last failure reaches the caller after three attempts.
+        $auth->issueToken($this->user, ClientType::Desktop, 'app-cred-retry');
+        $store->calls     = [];
+        $store->failUnits = 5;
+        $this->assertTransient(static fn (): int => $revoker->revokeByCredential('app-cred-retry'));
+        self::assertSame(ClientTokenRevoker::CREDENTIAL_ATTEMPTS, $this->made($store->calls, 'inTransaction'));
+
+        // Inside the caller's transaction: rethrown at once, nothing replayed.
+        $connection       = $this->bundleEntityManager()->getConnection();
+        $store->calls     = [];
+        $store->failUnits = 1;
+        $connection->beginTransaction();
+        try {
+            $this->assertTransient(static fn (): int => $revoker->revokeByCredential('app-cred-retry'));
+        } finally {
+            $connection->rollBack(); // @phpstan-ignore frankenphp.worker.noRollbackAfterNestedBegin (the test plays the host's transaction)
+        }
+        self::assertSame(1, $this->made($store->calls, 'inTransaction'));
+        self::assertSame(1, (int) $this->entityManager()->getConnection()->fetchOne("SELECT COUNT(*) FROM time_track_client_tokens WHERE credential_id = 'app-cred-retry'"), 'nothing committed');
+    }
+
+    /**
+     * @param callable(): int $call
+     */
+    private function assertTransient(callable $call): void
+    {
+        try {
+            $call();
+            self::fail('a transient failure');
+        } catch (TransientStorageFailure) {
+        }
+    }
+
+    /**
+     * @param list<string> $calls
+     */
+    private function made(array $calls, string $call): int
+    {
+        return count(array_filter($calls, static fn (string $made): bool => $made === $call));
     }
 
     private function sessionId(string $session): string
