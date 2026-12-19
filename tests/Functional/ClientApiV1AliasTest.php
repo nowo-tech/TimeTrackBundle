@@ -75,6 +75,8 @@ final class ClientApiV1AliasTest extends FunctionalTestCase
         ['nowo_time_track_api_entries_void', '/api/time-track/entries/{id}/void', 'nowo_time_track_api_v1_entries_void', '/api/time-track/v1/entries/{id}/void', 'POST|OPTIONS'],
         ['nowo_time_track_api_entries_unvoid', '/api/time-track/entries/{id}/unvoid', 'nowo_time_track_api_v1_entries_unvoid', '/api/time-track/v1/entries/{id}/unvoid', 'POST|OPTIONS'],
         ['nowo_time_track_api_entries_revisions', '/api/time-track/entries/{id}/revisions', 'nowo_time_track_api_v1_entries_revisions', '/api/time-track/v1/entries/{id}/revisions', 'GET|OPTIONS'],
+        // Since 2.12.0: the desktop app revokes its own update credential (404 unless client_api.update_credential.enabled).
+        ['nowo_time_track_api_update_credential_revoke', '/api/time-track/update-credential/revoke', 'nowo_time_track_api_v1_update_credential_revoke', '/api/time-track/v1/update-credential/revoke', 'POST|OPTIONS'],
         ['nowo_time_track_api_device_code', '/api/time-track/device/code', 'nowo_time_track_api_v1_device_code', '/api/time-track/v1/device/code', 'POST|OPTIONS'],
         ['nowo_time_track_api_device_token', '/api/time-track/device/token', 'nowo_time_track_api_v1_device_token', '/api/time-track/v1/device/token', 'POST|OPTIONS'],
         // Since 2.9.0: the device token exchange (404 unless client_api.device_flow.exchange.enabled).

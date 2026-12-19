@@ -28,6 +28,7 @@ use Nowo\TimeTrackBundle\Client\ClientTaskPresenter;
 use Nowo\TimeTrackBundle\Client\ClientWorkingHoursNormalizer;
 use Nowo\TimeTrackBundle\Client\ClientWorkingTimeContext;
 use Nowo\TimeTrackBundle\Client\ConfigClientApiSettingsProvider;
+use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentials;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamily;
 use Nowo\TimeTrackBundle\Client\DeviceSessionCascade;
 use Nowo\TimeTrackBundle\Client\IdleCheckSettingsResolver;
@@ -189,6 +190,7 @@ final readonly class TimeTrackClientApiController
      * @param ClientAllocationPresenter|null $allocations Since 2.1.0 (spec 256): subjects and activity types (null = none: every subject refused or masked)
      * @param ClientContextResolver|null $contexts Since 2.2.0: `me.contexts` / `me.context` with a context policy (null = no keys)
      * @param ClientCapabilitiesResolver|null $capabilities Since 2.4.0: `GET me/capabilities` and the module check of `login` (null = every registered family usable)
+     * @param DesktopUpdateCredentials|null $updateCredentials Since 2.12.0: the desktop update credential of a desktop `login` and `POST update-credential/revoke` (null = off)
      */
     // @phpstan-ignore constructor.unusedParameter, constructor.unusedParameter
     public function __construct(
@@ -221,6 +223,7 @@ final readonly class TimeTrackClientApiController
         private ?ClientContextResolver $contexts = null,
         private ?ClientCapabilitiesResolver $capabilities = null,
         private ?DeviceSessionCascade $deviceCascade = null,
+        private ?DesktopUpdateCredentials $updateCredentials = null,
     ) {
         $this->clock             = $clock ?? new NativeClock();
         $this->logger            = $logger ?? new NullLogger();
@@ -276,8 +279,36 @@ final readonly class TimeTrackClientApiController
         // Since 1.26 (Beacon Q5): a password never grants monitoring:write.
         $token = $this->authService->issueToken($user, $clientType, $result->getCredentialId(), ClientScope::grantableByPassword($result->getScopes()));
         $this->auditor->record(ClientApiAuditAction::TokenIssued, $user, $result->getCredentialId(), $clientType, $clientIp, null, $token['scopeFamily']);
+        // Since 2.12.0: a desktop sign-in also gets the device's update credential (rotated; shown once).
+        $update = $this->updateCredentials?->issueFor($token['token'], $this->string($payload, 'updateCredential'), $clientIp);
+        if ($update !== null) {
+            $token['updateCredential'] = $update;
+        }
 
         return $this->responseFactory->json($token, Response::HTTP_OK, $request);
+    }
+
+    /**
+     * Since 2.12.0: POST update-credential/revoke — the desktop app revokes the update credential it presents
+     * (`Authorization: Bearer ttu_…`), e.g. when the person removes the account from the app. Always `204` (an unknown,
+     * expired or already revoked value too: the caller learns nothing); `404 not_found` with the feature off.
+     */
+    #[Route('/api/time-track/update-credential/revoke', name: 'nowo_time_track_api_update_credential_revoke', methods: ['POST', 'OPTIONS'])]
+    public function updateCredentialRevoke(Request $request): Response
+    {
+        $limited = $this->preflightOrIpLimit($request);
+        if ($limited instanceof Response) {
+            return $limited;
+        }
+        if ($this->updateCredentials?->isEnabled() !== true) {
+            return $this->responseFactory->error('not_found', 'Desktop update credentials are not enabled.', Response::HTTP_NOT_FOUND, $request);
+        }
+        $plain = ClientApiGuard::bearerToken($request);
+        if ($plain !== null) {
+            $this->updateCredentials->revokePresented($plain, $request->getClientIp());
+        }
+
+        return $this->responseFactory->empty(Response::HTTP_NO_CONTENT, $request);
     }
 
     /**

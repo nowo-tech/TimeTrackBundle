@@ -53,6 +53,7 @@ use Nowo\TimeTrackBundle\Client\ConfigClientMinSupportedVersionProvider;
 use Nowo\TimeTrackBundle\Client\ConfigDeviceScopeFamilyProvider;
 use Nowo\TimeTrackBundle\Client\CurrentClientContext;
 use Nowo\TimeTrackBundle\Client\DefaultClientAuthenticator;
+use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentials;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyProviderInterface;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyRegistry;
 use Nowo\TimeTrackBundle\Client\DeviceSessionCascade;
@@ -1577,7 +1578,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
      */
     private function registerClientApi(ContainerBuilder $container, array $config): void
     {
-        /** @var array{routes: array{include: list<string>}, allowed_origins: list<string>, allow_tauri_webview_origins: bool|null, allow_metadata: bool, settings_provider: string|null, credential_state: string|null, credential_issuer: string|null, task_access_checker: string|null, profile_provider: string|null, backdate: array{max_seconds: int, clock_skew_seconds: int}, idle: array{allow_reassign: bool}, idle_check: array{enabled: bool, threshold_minutes: int, answer_timeout_minutes: int, user_can_disable: bool, provider: string|null}, task_url: array{origin: string|null}, rate_limit: array{cache_pool: string, per_token: int, per_ip: int, device_per_ip: int, window_seconds: int}, audit: array{denial_interval_seconds: int}, device_flow: array{enabled: bool, default_page: bool, verification_uri: string|null, code_ttl: int, interval: int, lookup_limit: int, lookup_window_seconds: int, max_pending_per_prefix: int, max_pending: int, exchange: array{enabled: bool, client_types: list<string>, rate_limit: int, rate_limit_window_seconds: int, replay_window_seconds: int}, scope_families: array<string, array{label: string, scopes: array<string, string>}>}, prefix: string, user_checker: array{enabled: bool, service: string|null, firewall: string|null, revoke_tokens: bool, required: bool}, context: array{policy: string|null, header: string, required: bool}, capabilities: array{provider: string|null, notifications_provider: string|null}, corrections: array{enabled: bool}} $api */
+        /** @var array{routes: array{include: list<string>}, allowed_origins: list<string>, allow_tauri_webview_origins: bool|null, allow_metadata: bool, settings_provider: string|null, credential_state: string|null, credential_issuer: string|null, task_access_checker: string|null, profile_provider: string|null, backdate: array{max_seconds: int, clock_skew_seconds: int}, idle: array{allow_reassign: bool}, idle_check: array{enabled: bool, threshold_minutes: int, answer_timeout_minutes: int, user_can_disable: bool, provider: string|null}, task_url: array{origin: string|null}, rate_limit: array{cache_pool: string, per_token: int, per_ip: int, device_per_ip: int, window_seconds: int}, audit: array{denial_interval_seconds: int}, device_flow: array{enabled: bool, default_page: bool, verification_uri: string|null, code_ttl: int, interval: int, lookup_limit: int, lookup_window_seconds: int, max_pending_per_prefix: int, max_pending: int, exchange: array{enabled: bool, client_types: list<string>, rate_limit: int, rate_limit_window_seconds: int, replay_window_seconds: int}, scope_families: array<string, array{label: string, scopes: array<string, string>}>}, prefix: string, user_checker: array{enabled: bool, service: string|null, firewall: string|null, revoke_tokens: bool, required: bool}, context: array{policy: string|null, header: string, required: bool}, capabilities: array{provider: string|null, notifications_provider: string|null}, corrections: array{enabled: bool}, update_credential: array{enabled: bool, ttl: int, rate_limit: array{per_credential: int, per_ip: int, window_seconds: int}}} $api */
         $api = $config['client_api'];
         /** @var array{provider: string|null, extension: array<string, string|null>, desktop: array<string, string|null>, min_supported_version: array{provider: string|null, extension: string|null, desktop: string|null, web: string|null}} $distribution */
         $distribution = $config['client_distribution'];
@@ -1670,6 +1671,26 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
                 '$logger'                => $loggerRef,
             ])
             ->addTag('monolog.logger', ['channel' => 'time_track']));
+
+        // Since 2.12.0: desktop update credentials (always defined; issued and accepted only when enabled).
+        $update = $api['update_credential'];
+        $container->setDefinition(DesktopUpdateCredentials::class, (new Definition(DesktopUpdateCredentials::class))
+            ->setArguments([
+                '$tokens'             => new Reference(ClientTokenRepositoryInterface::class),
+                '$auditor'            => new Reference(ClientApiAuditor::class),
+                '$enabled'            => $update['enabled'],
+                '$ttlSeconds'         => $update['ttl'],
+                '$perCredentialLimit' => $update['rate_limit']['per_credential'],
+                '$perIpLimit'         => $update['rate_limit']['per_ip'],
+                '$windowSeconds'      => $update['rate_limit']['window_seconds'],
+                '$clock'              => $clockRef,
+                '$logger'             => $loggerRef,
+            ])
+            ->addTag('monolog.logger', ['channel' => 'time_track']));
+        $container->getDefinition(ClientApiGuard::class)->setArgument('$updateCredentials', new Reference(DesktopUpdateCredentials::class));
+        $container->getDefinition(ClientTokenRevoker::class)->setArgument('$updateCredentials', new Reference(DesktopUpdateCredentials::class));
+        $container->getDefinition(TimeTrackClientApiController::class)->setArgument('$updateCredentials', new Reference(DesktopUpdateCredentials::class));
+        $container->getDefinition(TimeTrackClientDeviceController::class)->setArgument('$updateCredentials', new Reference(DesktopUpdateCredentials::class));
 
         $container->setParameter(ScopeFamilyMinterPass::ISSUER_PARAMETER, $api['credential_issuer']);
         $this->registerScopeFamilies($container, $api['device_flow']['scope_families'], $api['context'], $loggerRef, $api['capabilities']['provider'], $api['capabilities']['notifications_provider']);

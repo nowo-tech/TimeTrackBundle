@@ -24,6 +24,9 @@ final class PlainDeviceClientTokenStore implements ClientTokenRepositoryInterfac
     /** Since 2.10.1: plain reads of a credential's sessions. */
     public int $plainCredentialReads = 0;
 
+    /** Since 2.12.0: the row lock finds nothing (the row was deleted between the read and the lock). */
+    public bool $rowGone = false;
+
     public function __construct(private readonly DoctrineOrmClientTokenRepository $inner)
     {
     }
@@ -60,7 +63,7 @@ final class PlainDeviceClientTokenStore implements ClientTokenRepositoryInterfac
 
     public function lockRowById(string $tokenId): bool
     {
-        return $this->inner->lockRowById($tokenId);
+        return !$this->rowGone && $this->inner->lockRowById($tokenId);
     }
 
     public function findSessionsByCredentialId(string $credentialId): array

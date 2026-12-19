@@ -80,6 +80,8 @@ final class DeviceScopeFamilyRegistryTest extends TestCase
     {
         foreach ([
             [new DeviceScopeFamily('time', 'Mine', ['mine:read' => 'x'])],
+            // Since 2.12.0: reserved for the desktop update credentials.
+            [new DeviceScopeFamily('desktop_update', 'Updates', ['desktop_update:read' => 'x'])],
             [new DeviceScopeFamily('chat', 'Chat', ['chat:read' => 'x']), new DeviceScopeFamily('chat', 'Chat 2', ['chat:write' => 'x'])],
             [new DeviceScopeFamily('chat', 'Chat', ['timer:read' => 'x'])],
             [new DeviceScopeFamily('chat', 'Chat', ['chat:read' => 'x']), new DeviceScopeFamily('voice', 'Voice', ['chat:read' => 'x'])],

@@ -2,6 +2,7 @@
 
 ## Table of contents
 
+- [To 2.12.0](#to-2120)
 - [To 2.11.0](#to-2110)
 - [To 2.10.2](#to-2102)
 - [To 2.10.1](#to-2101)
@@ -147,6 +148,38 @@
 - [To 1.3.0](#to-130)
   - [Twig Extra Bundle (REQ-TWIG-004)](#twig-extra-bundle-req-twig-004)
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
+
+## To 2.12.0
+
+From **2.11.x** (a minor: no schema change, no BC break). Nothing changes until you set
+`client_api.update_credential.enabled: true`.
+
+- **What it is.** A per-device desktop update credential, returned once next to the session token of a desktop sign-in
+  (`POST login` with `clientType: desktop`, `POST device/token` of a desktop's `time` token) as
+  `updateCredential: {token, expiresAt}`. It opens your desktop updater route only, so a signed-out desktop app keeps
+  updating. Stored as a SHA-256 in `time_track_client_tokens` (scope family `desktop_update`): no migration.
+- **Wire your updater route** with `ClientApiGuard::authenticateUpdater($request)` instead of
+  `authenticateAnyFamily()`: it returns `Dto\ClientUpdaterAccess` (`via`: `session` or `update_credential`,
+  `clientType`) or the error response to return as is (`401 invalid_token`, `429 rate_limited` with `Retry-After`, and
+  for a session token the `403` answers of `authenticateAnyFamily()`). It carries no user: answer the update for
+  everyone alike. Every other client API route answers `401` to an update credential.
+- **Options:** `client_api.update_credential.ttl` (default 15552000 s = 180 days, 3600 s to 2 years),
+  `rate_limit.per_credential` (30), `rate_limit.per_ip` (600) and `rate_limit.window_seconds` (3600), on top of
+  `client_api.rate_limit.per_ip`. Keep `client_api.rate_limit.cache_pool` shared by every web server.
+- **Revocation is already wired** through what you call today: `ClientTokenRevoker::revokeById()` /
+  `revokeSession()` of the device's `time` session (removing the device), `revokeByCredential()` (it shares the
+  session's credential id), `revokeAllForUser()`, the user checker and the user row's foreign key. Your device list
+  (`ConnectedClientDevicesQueryInterface::devicesOf()`) shows it as the `desktop_update` family; revoke it with
+  `revokeById()` of its session id. A sign-out never revokes it.
+- **Your credential state.** `ClientCredentialStateInterface::isActive()` is asked for the update credential too (its
+  `getCredentialId()` is the session's): keep that credential active while the device stays on the account, or the
+  signed-out app stops updating.
+- **New route** `update_credential_revoke` (`POST /api/time-track/v1/update-credential/revoke` and the unversioned
+  alias): the app revokes its own credential. A host with `client_api.routes.include` adds it to the list.
+- **Custom token stores** need `Repository\DeviceClientTokenRepositoryInterface` (the bundle's Doctrine store has it)
+  to issue update credentials; without it a desktop sign-in with the feature on fails with a `LogicException`.
+- **Reserved family:** a scope family named `desktop_update` (host provider or `client_api.device_flow.scope_families`)
+  now fails the build.
 
 ## To 2.11.0
 

@@ -43,6 +43,10 @@ use function is_string;
  * - since 2.9.0, with the device token exchange on, revoking a device's `time` session ends the device's other sessions
  *   (the tokens of every family it holds) too ({@see DeviceSessionCascade}).
  *
+ * - since 2.12.0, a device's desktop update credential ({@see DesktopUpdateCredentials}) ends with the device's `time`
+ *   session revoked here, with its credential ({@see self::revokeByCredential()}: it shares the session's credential id)
+ *   and with {@see self::revokeAllForUser()}; on its own by its session id; never with a sign-out.
+ *
  * The per-request {@see ClientCredentialStateInterface} check covers everything else (disabled user, sign out
  * everywhere, ...). Stateless: safe in a FrankenPHP worker with kernel reset off.
  */
@@ -61,6 +65,8 @@ final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
      *                                                reference given to {@see self::revokeSession()} may name)
      * @param DeviceSessionCascade|null $deviceCascade Since 2.9.0: with `client_api.device_flow.exchange.enabled`, revoking a
      *                                                 `time` session ends every other session of its device first
+     * @param DesktopUpdateCredentials|null $updateCredentials Since 2.12.0: revoking a device's `time` session by its id also
+     *                                                         ends the device's desktop update credential (the device was removed)
      */
     public function __construct(
         private CredentialClientTokenRepositoryInterface $tokens,
@@ -72,6 +78,7 @@ final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
         private string $userClass = '',
         private array $acceptedUserClasses = [],
         private ?DeviceSessionCascade $deviceCascade = null,
+        private ?DesktopUpdateCredentials $updateCredentials = null,
     ) {
         $this->logger = $logger ?? new NullLogger();
     }
@@ -247,6 +254,11 @@ final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
         if (!$removed) {
             // A concurrent call revoked it first (or the purge removed it): the same answer as an unknown id.
             return ClientSessionRevocation::NotFound;
+        }
+        // Since 2.12.0: a device whose time session is revoked is removed, so its update credential ends too (the device
+        // cascade already deleted it when wired; then nothing is left to delete).
+        if ($session->scopeFamily === DeviceScopeFamily::TIME && $this->updateCredentials instanceof DesktopUpdateCredentials) {
+            $this->updateCredentials->revokeForDevice($session->ownerId, $session->deviceKey ?? $session->id, null);
         }
 
         try {
