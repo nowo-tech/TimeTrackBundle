@@ -37,6 +37,7 @@ final class DesktopUpdateCredentialOffTest extends FunctionalTestCase
         self::assertInstanceOf(DesktopUpdateCredentials::class, $service);
         self::assertFalse($service->isEnabled());
         self::assertNull($service->issueFor($body['token'], null, null));
+        self::assertNull($service->issueForSession($body['token'], null), 'the host API too');
         self::assertSame(0, $service->revokeForDevice((string) $this->user->getId(), 'device', null));
         self::assertFalse($service->revokePresented(DesktopUpdateCredentials::PREFIX . 'anything', null));
     }

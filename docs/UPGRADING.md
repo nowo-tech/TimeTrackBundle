@@ -158,6 +158,15 @@ From **2.11.x** (a minor: no schema change, no BC break). Nothing changes until 
   (`POST login` with `clientType: desktop`, `POST device/token` of a desktop's `time` token) as
   top-level `update_credential` (an opaque string) and `update_credential_expires_at`. It opens your desktop updater route only, so a signed-out desktop app keeps
   updating. Stored as a SHA-256 in `time_track_client_tokens` (scope family `desktop_update`): no migration.
+- **Host-owned desktop sign-in routes must call the issuer.** If your desktop signs in through your own controllers
+  (for example a browser code + PKCE exchange or an in-app sign-in form that issues the desktop's `time` session token
+  through the bundle), call `Client\DesktopUpdateCredentialIssuerInterface::issueForSession($plainTimeToken,
+  $presented, $clientIp)` (a public service) right after issuing that token, with `$presented` = the request body's
+  `update_credential`, and add the result with `IssuedUpdateCredential::addTo($payload)` (top-level `update_credential`
+  and `update_credential_expires_at`). Same rotation, `max_per_user` eviction and lock order as `POST login` /
+  `POST device/token`. It answers null (send the answer without the fields) when the feature is off, the token is not a
+  desktop `time` session, or the issue failed on a storage conflict. Without this call such sign-ins return no update
+  credential.
 - **Wire your updater route** with `ClientApiGuard::authenticateUpdater($request)` instead of
   `authenticateAnyFamily()`: it returns `Dto\ClientUpdaterAccess` (`via`: `session` or `update_credential`,
   `clientType`) or the error response to return as is (`401 invalid_token`, `429 rate_limited` with `Retry-After`, and

@@ -7,6 +7,7 @@ namespace Nowo\TimeTrackBundle\Client;
 use DateInterval;
 use LogicException;
 use Nowo\TimeTrackBundle\Dto\ClientSessionRecord;
+use Nowo\TimeTrackBundle\Dto\IssuedUpdateCredential;
 use Nowo\TimeTrackBundle\Entity\ClientToken;
 use Nowo\TimeTrackBundle\Enum\ClientApiAuditAction;
 use Nowo\TimeTrackBundle\Enum\ClientType;
@@ -65,7 +66,7 @@ use const DATE_ATOM;
  *
  * Logging (REQ-OBS-001): the action and counts only — never the credential, its hash, a user or an IP.
  */
-final readonly class DesktopUpdateCredentials
+final readonly class DesktopUpdateCredentials implements DesktopUpdateCredentialIssuerInterface
 {
     /** The reserved scope family of the update credential rows (no host may register it). */
     public const FAMILY = 'desktop_update';
@@ -167,6 +168,16 @@ final readonly class DesktopUpdateCredentials
     public function windowSeconds(): int
     {
         return max(1, $this->windowSeconds);
+    }
+
+    /**
+     * The host API of {@see self::issueFor()} for host-owned desktop sign-in routes (same rules).
+     */
+    public function issueForSession(string $plainSessionToken, ?string $presented, ?string $clientIp = null): ?IssuedUpdateCredential
+    {
+        $issued = $this->issueFor($plainSessionToken, $presented, $clientIp);
+
+        return $issued === null ? null : new IssuedUpdateCredential($issued['token'], $issued['expiresAt']);
     }
 
     /**

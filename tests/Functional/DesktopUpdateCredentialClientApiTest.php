@@ -11,10 +11,12 @@ use Nowo\TimeTrackBundle\Client\AllowAllUpdateCredentialState;
 use Nowo\TimeTrackBundle\Client\ClientApiGuard;
 use Nowo\TimeTrackBundle\Client\ClientCredentialStateInterface;
 use Nowo\TimeTrackBundle\Client\ClientTokenRevoker;
+use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentialIssuerInterface;
 use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentials;
 use Nowo\TimeTrackBundle\Client\DeviceSessionCascade;
 use Nowo\TimeTrackBundle\Client\UpdateCredentialStateInterface;
 use Nowo\TimeTrackBundle\Dto\ClientUpdaterAccess;
+use Nowo\TimeTrackBundle\Dto\IssuedUpdateCredential;
 use Nowo\TimeTrackBundle\Entity\ClientToken;
 use Nowo\TimeTrackBundle\Enum\ClientApiAuditAction;
 use Nowo\TimeTrackBundle\Enum\ClientSessionRevocation;
@@ -24,6 +26,7 @@ use Nowo\TimeTrackBundle\Event\TimeTrackEvents;
 use Nowo\TimeTrackBundle\Query\ClientSessionView;
 use Nowo\TimeTrackBundle\Query\ConnectedClientDevicesQueryInterface;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmClientTokenRepository;
+use Nowo\TimeTrackBundle\Service\ClientAuthService;
 use Nowo\TimeTrackBundle\Service\DeviceAuthorizationService;
 use Nowo\TimeTrackBundle\Tests\Stub\ExchangeCredentialMinter;
 use Nowo\TimeTrackBundle\Tests\Support\InMemoryClientTokenRepository;
@@ -322,6 +325,37 @@ final class DesktopUpdateCredentialClientApiTest extends FunctionalTestCase
         self::assertInstanceOf(ClientUpdaterAccess::class, $passed);
         $passed = $this->updater($fourth);
         self::assertInstanceOf(ClientUpdaterAccess::class, $passed);
+    }
+
+    public function testAHostOwnedDesktopSignInIssuesAndRotatesItThroughTheIssuer(): void
+    {
+        $issuer = self::getContainer()->get(DesktopUpdateCredentialIssuerInterface::class);
+        self::assertInstanceOf(DesktopUpdateCredentialIssuerInterface::class, $issuer);
+        $auth = self::getContainer()->get(ClientAuthService::class);
+        self::assertInstanceOf(ClientAuthService::class, $auth);
+
+        // The host's own sign-in route issues the desktop's time session through the bundle, then asks the issuer.
+        $first = $issuer->issueForSession($auth->issueToken($this->user, ClientType::Desktop, 'host-app-password-1')['token'], null, self::IP);
+        self::assertInstanceOf(IssuedUpdateCredential::class, $first);
+        self::assertStringStartsWith(DesktopUpdateCredentials::PREFIX, $first->credential);
+        $answer = $first->addTo(['families' => ['time' => ['token' => 'x']]]);
+        self::assertSame(['families', DesktopUpdateCredentials::FIELD, DesktopUpdateCredentials::FIELD . '_expires_at'], array_keys($answer));
+        self::assertSame($first->expiresAt, $answer[DesktopUpdateCredentials::FIELD . '_expires_at']);
+        self::assertInstanceOf(ClientUpdaterAccess::class, $this->updater($first->credential));
+
+        // The next host sign-in presents it: rotated, as on the bundle's own routes.
+        $second = $issuer->issueForSession($auth->issueToken($this->user, ClientType::Desktop, 'host-app-password-2')['token'], $first->credential);
+        self::assertInstanceOf(IssuedUpdateCredential::class, $second);
+        $this->assertUnauthorized($this->updater($first->credential));
+        self::assertInstanceOf(ClientUpdaterAccess::class, $this->updater($second->credential));
+        self::assertSame(1, $this->rows(DesktopUpdateCredentials::FAMILY));
+
+        // Not a desktop, not a time session, not a session at all: nothing.
+        self::assertNull($issuer->issueForSession($auth->issueToken($this->user, ClientType::Extension)['token'], $second->credential));
+        self::assertNull($issuer->issueForSession($auth->issueFamilyToken($this->user, ClientType::Desktop, 'host-chat', 'chat', ['chat:read'])['token'], $second->credential));
+        self::assertNull($issuer->issueForSession('unknown', $second->credential));
+        self::assertNull($issuer->issueForSession($second->credential, null), 'an update credential is no session');
+        self::assertInstanceOf(ClientUpdaterAccess::class, $this->updater($second->credential), 'nothing rotated');
     }
 
     public function testAFailedIssueAnswersTheSignInWithoutIt(): void

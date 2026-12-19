@@ -217,6 +217,8 @@ an **update credential**: a secret that opens the host's desktop updater route a
  "update_credential": "ttu_<43 base64url characters>", "update_credential_expires_at": "2027-06-17T10:00:00+00:00"}
 ```
 
+- Host-owned desktop sign-in routes (the host's own code + PKCE exchange or in-app sign-in form) return it too when the
+  host calls the issuer (see Host wiring); send `update_credential` in their request body as well.
 - An answer **without** `update_credential` (feature off, another client type, another family, a session revoked while
   the sign-in ran) revoked nothing: keep the credential you hold. `POST device/exchange` answers never carry it: the
   exchange is not a sign-in, and rotating there would race the credential the device just stored from its sign-in.
@@ -294,6 +296,24 @@ public function __invoke(Request $request): Response
     return $this->updates->answer(/* target, arch, current version */);
 }
 ```
+
+Host-owned desktop sign-in routes (they issue the desktop's `time` session token through the bundle) must add the
+credential to their answer:
+
+```php
+$time   = $this->auth->issueToken($user, ClientType::Desktop, $credentialId); // Nowo\TimeTrackBundle\Service\ClientAuthService
+$issued = $this->updateCredentials->issueForSession( // Nowo\TimeTrackBundle\Client\DesktopUpdateCredentialIssuerInterface
+    $time['token'],
+    is_string($body['update_credential'] ?? null) ? $body['update_credential'] : null, // the one the client holds
+    $request->getClientIp(),
+);
+$payload = ['families' => $families];
+$payload = $issued?->addTo($payload) ?? $payload; // + update_credential, update_credential_expires_at
+```
+
+Same rotation (the device's previous one and the presented one), `max_per_user` eviction and lock order as the bundle's
+`POST login` / `POST device/token`. Null: the feature is off, the token is not a desktop `time` session, or the issue
+failed on a storage conflict (logged; answer without the fields).
 
 Optional host check: `client_api.update_credential.state`, a service implementing
 `Nowo\TimeTrackBundle\Client\UpdateCredentialStateInterface::isActive(ClientSessionView $credential): bool`, asked on

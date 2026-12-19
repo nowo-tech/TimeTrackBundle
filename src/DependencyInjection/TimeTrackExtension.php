@@ -54,6 +54,7 @@ use Nowo\TimeTrackBundle\Client\ConfigClientMinSupportedVersionProvider;
 use Nowo\TimeTrackBundle\Client\ConfigDeviceScopeFamilyProvider;
 use Nowo\TimeTrackBundle\Client\CurrentClientContext;
 use Nowo\TimeTrackBundle\Client\DefaultClientAuthenticator;
+use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentialIssuerInterface;
 use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentials;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyProviderInterface;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyRegistry;
@@ -1691,6 +1692,8 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
                 '$maxPerUser'         => $update['max_per_user'],
             ])
             ->addTag('monolog.logger', ['channel' => 'time_track']));
+        // Public: host-owned desktop sign-in routes issue the credential through it.
+        $container->setAlias(DesktopUpdateCredentialIssuerInterface::class, DesktopUpdateCredentials::class)->setPublic(true);
         $container->getDefinition(ClientApiGuard::class)
             ->setArgument('$updateCredentials', new Reference(DesktopUpdateCredentials::class))
             ->setArgument('$updateCredentialState', new Reference(UpdateCredentialStateInterface::class));

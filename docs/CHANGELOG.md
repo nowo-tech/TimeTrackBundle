@@ -355,6 +355,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `credential_inactive`), given the row without its hash; default `AllowAllUpdateCredentialState` (allowed; the user
   checker still applies). Hosts that disable people or revoke access only through `ClientCredentialStateInterface` must
   implement it (or call `revokeByCredential()` / `revokeAllForUser()`).
+- **`Client\DesktopUpdateCredentialIssuerInterface::issueForSession(string $plainTimeToken, ?string $presented, ?string
+  $clientIp = null): ?Dto\IssuedUpdateCredential`** (public service) for host-owned desktop sign-in routes: the same
+  issue, rotation and eviction as `POST login` / `POST device/token`; `IssuedUpdateCredential::addTo()` adds the two
+  fields to an answer payload. Null when off, for a non-desktop or non-time session, or after a storage conflict.
 - **`client_api.update_credential.max_per_user`** (default 5, min 1): an issue deletes the person's oldest update
   credentials beyond it in the same unit (reason `update_credential_evicted`).
 - **`POST updates/desktop/credential/revoke`** (`clients.routes.update_credential_revoke`, v1 alias): the app revokes the update
@@ -393,7 +397,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `DesktopUpdateCredentialClientApiTest` (issue, hash only, every other endpoint 401, logout keeps it, rotation by the
   presented value and by the device key, device revoked, credential revoked, revoke-all, disabled / expired / deleted
   account, a host credential inactive or orphan-revoked on sign-out (kept), `UpdateCredentialStateInterface` (default
-  allows, asked every request, `false` → 401, no hash given), `max_per_user` eviction, a failed issue, device removal
+  allows, asked every request, `false` → 401, no hash given), `max_per_user` eviction, a failed issue, the host issuer (issue, rotation, `addTo()`, refusals), device removal
   with the feature off and with a failure between the deletes, expired credential, both rate limits, self-revoke, device list, a session revoked
   before the lock, a store without the locking read or the device capability), `DesktopUpdateCredentialOffTest`,
   `DesktopUpdateCredentialWithoutExchangeTest`; the reserved family in the registry and configuration tests; route
