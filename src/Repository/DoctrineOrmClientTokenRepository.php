@@ -10,6 +10,7 @@ use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Query;
 use Doctrine\Persistence\ManagerRegistry;
+use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentials;
 use Nowo\TimeTrackBundle\Doctrine\DoctrineUserReferenceResolver;
 use Nowo\TimeTrackBundle\Doctrine\OwnedRows;
 use Nowo\TimeTrackBundle\Doctrine\OwnerIdColumn;
@@ -35,7 +36,7 @@ use const SORT_STRING;
 /**
  * Doctrine ORM store of the hashed client tokens.
  */
-final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepositoryInterface, CredentialClientTokenRepositoryInterface, ClientSessionRepositoryInterface, UserClientTokenRepositoryInterface, SlidingClientTokenRepositoryInterface, LockingDeviceClientTokenRepositoryInterface, LockingCredentialClientTokenRepositoryInterface
+final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepositoryInterface, CredentialClientTokenRepositoryInterface, ClientSessionRepositoryInterface, UserClientTokenRepositoryInterface, SlidingClientTokenRepositoryInterface, LockingDeviceClientTokenRepositoryInterface, LockingCredentialClientTokenRepositoryInterface, UpdateCredentialClientTokenRepositoryInterface, TransactionStateClientTokenRepositoryInterface
 {
     /** Since 2.10.0: the scalar columns of a session read (never the token hash). */
     private const SESSION_COLUMNS = ['t.id AS id', 'IDENTITY(t.user) AS ownerId', 't.credentialId AS credentialId', 't.clientType AS clientType', 't.scopeFamily AS scopeFamily', 't.deviceKey AS deviceKey'];
@@ -360,7 +361,8 @@ final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepo
     }
 
     /**
-     * Since 2.9.0: how many tokens were issued from the credential (expired ones included).
+     * Since 2.9.0: how many tokens were issued from the credential (expired ones included). Since 2.12.0 a desktop update
+     * credential row is not counted: it never keeps a host credential in use.
      */
     public function countByCredentialId(string $credentialId): int
     {
@@ -368,9 +370,52 @@ final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepo
             ->select('COUNT(t.id)')
             ->from(ClientToken::class, 't')
             ->where('t.credentialId = :credential')
+            ->andWhere('t.scopeFamily <> :update')
             ->setParameter('credential', $credentialId)
+            ->setParameter('update', DesktopUpdateCredentials::FAMILY)
             ->getQuery()
             ->getSingleScalarResult();
+    }
+
+    /**
+     * Since 2.12.0 (audit ZNE-v-I2): whether a transaction is open on the manager's connection.
+     */
+    public function isTransactionActive(): bool
+    {
+        return $this->entityManager->getConnection()->isTransactionActive();
+    }
+
+    /**
+     * Since 2.12.0 (audit ZNE-L1): the person's desktop update credential rows, newest first (a plain read of scalars,
+     * the owner compared byte for byte).
+     */
+    public function findUpdateCredentials(string $ownerId): array
+    {
+        if ($ownerId === '' || !DoctrineUserReferenceResolver::isExactId($ownerId) || !OwnerIdColumn::accepts($this->entityManager, ClientToken::class, $ownerId)) {
+            return [];
+        }
+        /** @var list<array<string, mixed>> $rows */
+        $rows = $this->entityManager->createQueryBuilder()
+            ->select(...self::SESSION_COLUMNS)
+            ->from(ClientToken::class, 't')
+            ->where('IDENTITY(t.user) = :owner')
+            ->andWhere('t.scopeFamily = :update')
+            ->setParameter('owner', $ownerId)
+            ->setParameter('update', DesktopUpdateCredentials::FAMILY)
+            ->orderBy('t.createdAt', 'DESC')
+            ->addOrderBy('t.id', 'DESC')
+            ->getQuery()
+            ->getArrayResult();
+        $sessions = [];
+        foreach ($rows as $row) {
+            $owner = $row['ownerId'] ?? null;
+            $id    = $row['id'] ?? null;
+            if (is_string($id) && (is_string($owner) || is_int($owner)) && (string) $owner === $ownerId) {
+                $sessions[] = $this->sessionRecord($id, $ownerId, $row);
+            }
+        }
+
+        return $sessions;
     }
 
     /**

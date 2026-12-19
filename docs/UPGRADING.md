@@ -2,6 +2,7 @@
 
 ## Table of contents
 
+- [To 2.12.0](#to-2120)
 - [To 2.11.0](#to-2110)
 - [To 2.10.2](#to-2102)
 - [To 2.10.1](#to-2101)
@@ -147,6 +148,71 @@
 - [To 1.3.0](#to-130)
   - [Twig Extra Bundle (REQ-TWIG-004)](#twig-extra-bundle-req-twig-004)
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
+
+## To 2.12.0
+
+From **2.11.x** (a minor: no schema change, no BC break). Nothing changes until you set
+`client_api.update_credential.enabled: true`.
+
+- **What it is.** A per-device desktop update credential, returned once next to the session token of a desktop sign-in
+  (`POST login` with `clientType: desktop`, `POST device/token` of a desktop's `time` token) as
+  top-level `update_credential` (an opaque string) and `update_credential_expires_at`. It opens your desktop updater route only, so a signed-out desktop app keeps
+  updating. Stored as a SHA-256 in `time_track_client_tokens` (scope family `desktop_update`): no migration.
+- **Host-owned desktop sign-in routes must call the issuer.** If your desktop signs in through your own controllers
+  (for example a browser code + PKCE exchange or an in-app sign-in form that issues the desktop's `time` session token
+  through the bundle), call `Client\DesktopUpdateCredentialIssuerInterface::issueForSession($plainTimeToken,
+  $presented, $clientIp)` (a public service) right after issuing that token, with `$presented` = the request body's
+  `update_credential`, and add the result with `IssuedUpdateCredential::addTo($payload)` (top-level `update_credential`
+  and `update_credential_expires_at`). Same rotation, `max_per_user` eviction and lock order as `POST login` /
+  `POST device/token`. It answers null (send the answer without the fields) when the feature is off, the token is not a
+  desktop `time` session, the user checker refuses the account, or the issue failed on a storage conflict. Pass **only
+  the plain token you just issued** for that sign-in, and call it **after your own transaction committed**: inside an
+  open transaction a storage failure is rethrown instead (so your rollback is not hidden). Without this call such
+  sign-ins return no update credential.
+- **Do not call `revokeByCredential()` on the time credential at sign-out**: it ends the device's update credential too
+  (the row shares the session's credential id). A sign-out through `POST logout` or the device cascade keeps it.
+- **Custom token stores:** `DeviceClientTokenRepositoryInterface::countByCredentialId()` must not count rows of the
+  `desktop_update` scope family (the device cascade's orphan check relies on it). Optional new capabilities:
+  `UpdateCredentialClientTokenRepositoryInterface` (`findUpdateCredentials()`, for `max_per_user`) and
+  `TransactionStateClientTokenRepositoryInterface` (`isTransactionActive()`); the Doctrine store has both.
+- **Wire your updater route** with `ClientApiGuard::authenticateUpdater($request)` instead of
+  `authenticateAnyFamily()`: it returns `Dto\ClientUpdaterAccess` (`via`: `session` or `update_credential`,
+  `clientType`) or the error response to return as is (`401 invalid_token`, `429 rate_limited` with `Retry-After`, and
+  for a session token the `403` answers of `authenticateAnyFamily()`). It carries no user: answer the update for
+  everyone alike. Every other client API route answers `401` to an update credential.
+- **Options:** `client_api.update_credential.ttl` (default 15552000 s = 180 days, 3600 s to 2 years),
+  `rate_limit.per_credential` (30), `rate_limit.per_ip` (600) and `rate_limit.window_seconds` (3600), on top of
+  `client_api.rate_limit.per_ip`. Keep `client_api.rate_limit.cache_pool` shared by every web server.
+- **Revocation is already wired** through what you call today: `ClientTokenRevoker::revokeById()` /
+  `revokeSession()` of the device's `time` session (removing the device, also with the feature off), `revokeByCredential()`
+  (it shares the session's credential id), `revokeAllForUser()`, the user checker and the user row's foreign key. Your device list
+  (`ConnectedClientDevicesQueryInterface::devicesOf()`) shows it as the `desktop_update` family; revoke it with
+  `revokeById()` of its session id. A sign-out never revokes it.
+- **Not tied to your host credential's state.** `ClientCredentialStateInterface` is **not** asked for an update
+  credential, and its row never counts as "a token using" the host credential: the device cascade's orphan check
+  (`OrphanedCredentialRevokerInterface`) on a sign-out runs exactly as if it did not exist, so a per-family app password
+  removed once no token uses it, or a host credential you mark inactive, leaves the update credential valid.
+  `revokeByCredential()` / `revokeAllForUser()` / device removal still end it.
+- **New optional port `Client\UpdateCredentialStateInterface::isActive(ClientSessionView $credential): bool`**
+  (`client_api.update_credential.state`, a service id), asked on every updater request with an update credential, after
+  the user checker (which still applies); `false` answers `401 invalid_token` (audited `request_denied`, reason
+  `credential_inactive`). It gets the row without its hash (`id`, `ownerId`, `credentialId`, `deviceKey`, `clientName`,
+  `createdAt`, `lastUsedAt`, `expiresAt`); a typical answer is "the user is active and the device was not removed". Keep it
+  stateless (worker mode) and never log its argument. Default (`AllowAllUpdateCredentialState`): allowed until expiry
+  or revocation. **Important:** hosts that disable people or revoke access **only** through `ClientCredentialStateInterface` must implement
+  `UpdateCredentialStateInterface`, or call `revokeByCredential()` / `revokeAllForUser()`, otherwise update credentials
+  keep working up to their ttl.
+- **`client_api.update_credential.max_per_user`** (default 5, at least 1): the most update credentials one person holds;
+  an issue beyond it deletes the oldest in the same unit (audited `token_revoked`, reason `update_credential_evicted`).
+  Clients should always present the credential they hold at sign-in, so their own is rotated instead.
+- **A failed issue no longer fails the sign-in**: a storage failure of the issue is logged (exception class only) and the
+  sign-in is answered without the field.
+- **New route** `update_credential_revoke` (`POST /api/time-track/v1/updates/desktop/credential/revoke` and the unversioned
+  alias): the app revokes its own credential. A host with `client_api.routes.include` adds it to the list.
+- **Custom token stores** need `Repository\DeviceClientTokenRepositoryInterface` (the bundle's Doctrine store has it)
+  to issue update credentials; without it a desktop sign-in with the feature on fails with a `LogicException`.
+- **Reserved family:** a scope family named `desktop_update` (host provider or `client_api.device_flow.scope_families`)
+  now fails the build.
 
 ## To 2.11.0
 

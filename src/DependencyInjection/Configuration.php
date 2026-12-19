@@ -10,6 +10,7 @@ use Nowo\TimeTrackBundle\Bridge\StubTaskProvider;
 use Nowo\TimeTrackBundle\Calendar\MicrosoftCalendarOAuthClient;
 use Nowo\TimeTrackBundle\Client\ClientApiSettings;
 use Nowo\TimeTrackBundle\Client\ConfigDeviceScopeFamilyProvider;
+use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentials;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamily;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyRegistry;
 use Nowo\TimeTrackBundle\UserRef\UserMapping;
@@ -657,7 +658,7 @@ final class Configuration implements ConfigurationInterface
 
     /**
      * Adds the `entries_update` to `monitoring_activity` settings (and since 2.1.0 `timer_allocate`, `subjects_search`,
-     * `activity_types`, since 2.4.0 `me_capabilities`, and since 2.5.0 `entries_void`, `entries_unvoid`, `entries_revisions`).
+     * `activity_types`, since 2.4.0 `me_capabilities`, and since 2.5.0 `entries_void`, `entries_unvoid`, `entries_revisions`, since 2.12.0 `update_credential_revoke`).
      */
     private function addClientsRoutesEntriesUpdateToMonitoringActivitySections(ArrayNodeDefinition $routes): void
     {
@@ -772,6 +773,14 @@ final class Configuration implements ConfigurationInterface
                     ->children()
                         ->scalarNode('path')->defaultValue('/api/time-track/entries/{id}/revisions')->end()
                         ->scalarNode('name')->defaultValue('nowo_time_track_api_entries_revisions')->end()
+                    ->end()
+                ->end()
+                // Since 2.12.0: the desktop app revokes its own update credential (404 unless client_api.update_credential.enabled).
+                ->arrayNode('update_credential_revoke')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->scalarNode('path')->defaultValue('/api/time-track/updates/desktop/credential/revoke')->end()
+                        ->scalarNode('name')->defaultValue('nowo_time_track_api_update_credential_revoke')->end()
                     ->end()
                 ->end()
             ->end();
@@ -1140,6 +1149,9 @@ final class Configuration implements ConfigurationInterface
                                     if (isset($families[DeviceScopeFamily::TIME])) {
                                         throw new InvalidConfigurationException('client_api.device_flow.scope_families cannot define the "time" family: it belongs to TimeTrackBundle.');
                                     }
+                                    if (isset($families[DesktopUpdateCredentials::FAMILY])) {
+                                        throw new InvalidConfigurationException('client_api.device_flow.scope_families cannot define the "desktop_update" family: TimeTrackBundle reserves it for desktop update credentials.');
+                                    }
                                     (new DeviceScopeFamilyRegistry([new ConfigDeviceScopeFamilyProvider($families)]))->all();
 
                                     return $families;
@@ -1175,6 +1187,48 @@ final class Configuration implements ConfigurationInterface
         $this->addClientApiContextSection($clientApi);
         $this->addClientApiCapabilitiesSection($clientApi);
         $this->addClientApiCorrectionsSection($clientApi);
+        $this->addClientApiUpdateCredentialSection($clientApi);
+    }
+
+    /**
+     * Since 2.12.0: adds the `update_credential` section (desktop update credentials, opt-in).
+     */
+    private function addClientApiUpdateCredentialSection(ArrayNodeDefinition $clientApi): void
+    {
+        $clientApi
+            ->children()
+                ->arrayNode('update_credential')
+                    ->info('Since 2.12.0: a per-device desktop update credential, issued next to the session token of a desktop sign-in (POST login, POST device/token) and accepted only by ClientApiGuard::authenticateUpdater() (the host\'s desktop updater route), so a signed-out desktop app still updates itself. It survives sign-out; it ends with the device, the account, revoke-all and on its own. Opt-in.')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->booleanNode('enabled')->defaultFalse()->end()
+                        ->scalarNode('state')
+                            ->info('Service id implementing Client\\UpdateCredentialStateInterface, asked on every updater request with an update credential (false = 401 invalid_token; null = allowed until expiry or revocation, the user checker still applies). client_api.credential_state is never asked for it.')
+                            ->defaultNull()
+                        ->end()
+                        ->integerNode('max_per_user')
+                            ->info('Most update credentials one person holds (every device and app): an issue beyond it deletes the oldest (they answer 401). Clients should always present the credential they hold at sign-in, so their own is rotated instead.')
+                            ->defaultValue(DesktopUpdateCredentials::MAX_PER_USER_DEFAULT)
+                            ->min(1)
+                        ->end()
+                        ->integerNode('ttl')
+                            ->info('Lifetime in seconds from issue (every sign-in of the device issues a new one and revokes the previous). Default 180 days.')
+                            ->defaultValue(DesktopUpdateCredentials::TTL_DEFAULT)
+                            ->min(DesktopUpdateCredentials::TTL_MIN)
+                            ->max(DesktopUpdateCredentials::TTL_MAX)
+                        ->end()
+                        ->arrayNode('rate_limit')
+                            ->info('On top of client_api.rate_limit.per_ip; more answer 429 rate_limited with Retry-After.')
+                            ->addDefaultsIfNotSet()
+                            ->children()
+                                ->integerNode('per_credential')->info('Updater requests per update credential per window (0 = off).')->defaultValue(30)->min(0)->end()
+                                ->integerNode('per_ip')->info('Updater requests with an update credential per client IP (IPv6: per /64) per window (0 = off).')->defaultValue(600)->min(0)->end()
+                                ->integerNode('window_seconds')->defaultValue(3600)->min(60)->max(86400)->end()
+                            ->end()
+                        ->end()
+                    ->end()
+                ->end()
+            ->end();
     }
 
     /**

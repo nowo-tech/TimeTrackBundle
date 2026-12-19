@@ -30,6 +30,11 @@ use function count;
  * family session that no token uses any more ({@see OrphanedCredentialRevokerInterface}: those credentials were minted
  * for this device only). The time credential is left to the host as before (it may be an app password the person typed).
  *
+ * Since 2.12.0 a sign-out (`REASON_LOGOUT`) keeps the device's desktop update credential ({@see DesktopUpdateCredentials});
+ * a revocation (`REASON_REVOKED`) ends it with the device. It is invisible to the orphan check: its credential (the time
+ * session's) is never released for it, and it never counts as a token using a credential
+ * ({@see DeviceClientTokenRepositoryInterface::countByCredentialId()} skips it), so the check runs as if it did not exist.
+ *
  * Wired only with `client_api.device_flow.exchange.enabled` (otherwise a sign-out ends the time session only, as up to
  * 2.8). Stateless (FrankenPHP worker mode, kernel reset false): every read goes to the store.
  */
@@ -82,8 +87,10 @@ final readonly class DeviceSessionCascade
     public function endDevice(string $ownerId, string $deviceKey, string $timeTokenId, ?string $clientIp, string $reason): bool
     {
         $store = $this->store();
+        // Since 2.12.0: a sign-out keeps the device's desktop update credential (a revocation ends it with the device).
+        $keepUpdate = $reason === self::REASON_LOGOUT;
         // @igor-ignore - the closure runs once inside this call, it is not stored.
-        $unit = static function () use ($store, $ownerId, $deviceKey, $timeTokenId): array {
+        $unit = static function () use ($store, $ownerId, $deviceKey, $timeTokenId, $keepUpdate): array {
             $locked = $store->lockRowById($timeTokenId);
             // Audit ZHP-L1: on InnoDB REPEATABLE READ (MariaDB innodb_snapshot_isolation=OFF) and PostgreSQL READ COMMITTED a
             // locking read sees the latest committed rows whatever the caller's snapshot. Not on PostgreSQL REPEATABLE
@@ -91,7 +98,7 @@ final readonly class DeviceSessionCascade
             $device   = $store instanceof LockingDeviceClientTokenRepositoryInterface ? $store->lockDeviceSessions($ownerId, $deviceKey) : $store->findDeviceSessions($ownerId, $deviceKey);
             $sessions = [];
             foreach ($device as $session) {
-                if ($session->id !== $timeTokenId) {
+                if ($session->id !== $timeTokenId && (!$keepUpdate || $session->scopeFamily !== DesktopUpdateCredentials::FAMILY)) {
                     $sessions[] = $session;
                 }
             }
@@ -162,7 +169,8 @@ final readonly class DeviceSessionCascade
         $done  = [];
         foreach (array_values($sessions) as $session) {
             $credentialId = $session->credentialId;
-            if ($session->scopeFamily === DeviceScopeFamily::TIME || $credentialId === null || isset($done[$credentialId])) {
+            // Since 2.12.0: an update credential shares the time session's credential, which stays the host's to revoke.
+            if ($session->scopeFamily === DeviceScopeFamily::TIME || $session->scopeFamily === DesktopUpdateCredentials::FAMILY || $credentialId === null || isset($done[$credentialId])) {
                 continue;
             }
             $done[$credentialId] = true;

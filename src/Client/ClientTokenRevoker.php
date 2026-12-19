@@ -43,8 +43,14 @@ use function is_string;
  * - since 2.9.0, with the device token exchange on, revoking a device's `time` session ends the device's other sessions
  *   (the tokens of every family it holds) too ({@see DeviceSessionCascade}).
  *
- * The per-request {@see ClientCredentialStateInterface} check covers everything else (disabled user, sign out
- * everywhere, ...). Stateless: safe in a FrankenPHP worker with kernel reset off.
+ * - since 2.12.0, a device's desktop update credential ({@see DesktopUpdateCredentials}) ends with the device's `time`
+ *   session revoked here, with its credential ({@see self::revokeByCredential()}: it shares the session's credential id)
+ *   and with {@see self::revokeAllForUser()}; on its own by its session id; never with a sign-out. Without the device
+ *   cascade it ends in one unit with the time session ({@see DesktopUpdateCredentials::endSession()}, audits ZNE-L3 and
+ *   ZNE-v-L1), so neither a failure nor an issue racing the revocation leaves a credential behind a session gone.
+ *
+ * The per-request {@see ClientCredentialStateInterface} check covers everything else for session tokens (disabled user,
+ * sign out everywhere, ...); {@see UpdateCredentialStateInterface} for update credentials. Stateless: safe in a FrankenPHP worker with kernel reset off.
  */
 final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
 {
@@ -61,6 +67,8 @@ final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
      *                                                reference given to {@see self::revokeSession()} may name)
      * @param DeviceSessionCascade|null $deviceCascade Since 2.9.0: with `client_api.device_flow.exchange.enabled`, revoking a
      *                                                 `time` session ends every other session of its device first
+     * @param DesktopUpdateCredentials|null $updateCredentials Since 2.12.0: revoking a device's `time` session by its id also
+     *                                                         ends the device's desktop update credential (the device was removed)
      */
     public function __construct(
         private CredentialClientTokenRepositoryInterface $tokens,
@@ -72,6 +80,7 @@ final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
         private string $userClass = '',
         private array $acceptedUserClasses = [],
         private ?DeviceSessionCascade $deviceCascade = null,
+        private ?DesktopUpdateCredentials $updateCredentials = null,
     ) {
         $this->logger = $logger ?? new NullLogger();
     }
@@ -241,14 +250,17 @@ final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
         if ($this->deviceCascade instanceof DeviceSessionCascade && $session->scopeFamily === DeviceScopeFamily::TIME) {
             $removed = $this->deviceCascade->endDevice($session->ownerId, $session->deviceKey ?? $session->id, $session->id, null, DeviceSessionCascade::REASON_REVOKED);
         } else {
+            // Since 2.12.0 (audits ZNE-L3, ZNE-v-L1): without the device cascade, a time session and its device's update
+            // credentials end in one unit (session row locked first), so an issue racing the revocation mints nothing
+            // and a failure commits nothing (retry safe).
+            $ended = $session->scopeFamily === DeviceScopeFamily::TIME ? $this->updateCredentials?->endSession($session) : null;
             // @igor-ignore - Request-scoped value or I/O delegate (repository call); no worker state.
-            $removed = $store->removeSessionById($session->id) > 0;
+            $removed = $ended ?? $store->removeSessionById($session->id) > 0;
         }
         if (!$removed) {
             // A concurrent call revoked it first (or the purge removed it): the same answer as an unknown id.
             return ClientSessionRevocation::NotFound;
         }
-
         try {
             $this->auditor?->recordForUserId(ClientApiAuditAction::SessionRevoked, $session->ownerId, $session->credentialId, $session->clientType, null, $isOwner ? 'owner' : 'other', $session->scopeFamily);
         } catch (Throwable $exception) {

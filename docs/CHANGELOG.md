@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+  - [Added (2.12.0, unreleased)](#added-2120-unreleased)
+  - [Security (2.12.0, unreleased)](#security-2120-unreleased)
+  - [Tests (2.12.0, unreleased)](#tests-2120-unreleased)
+  - [Documentation (2.12.0, unreleased)](#documentation-2120-unreleased)
 - [[2.11.1] - 2026-12-13](#2111---2026-12-13)
   - [Changed](#changed)
 - [[2.11.0] - 2026-12-03](#2110---2026-12-03)
@@ -329,6 +333,82 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Documentation](#documentation-12)
 
 ## [Unreleased]
+
+### Added (2.12.0, unreleased)
+
+- **Desktop update credential (opt-in, `client_api.update_credential.enabled`).** A desktop sign-in (`POST login` with
+  `clientType: desktop`, `POST device/token` of a desktop's `time` token) also returns, once,
+  top-level `update_credential` (an opaque string) and `update_credential_expires_at`: a per-device secret (`ttu_` + 43 base64url characters) that opens **only** the
+  host's desktop updater route, so a signed-out desktop app still updates itself. Only its SHA-256 is stored, as a client
+  token row of the reserved scope family `desktop_update` (same device key, credential id and client name as the session;
+  no schema change). Lifetime `client_api.update_credential.ttl` (default 180 days). Every sign-in **rotates** it: the
+  device's previous credential and the one the client presents in the sign-in body (`update_credential`) are deleted in
+  the same unit (audited `token_revoked`, reason `update_credential_rotated`).
+- **`ClientApiGuard::authenticateUpdater(Request): ClientUpdaterAccess|Response`** for the host's updater route: a
+  session token of any registered family (the checks of `authenticateAnyFamily()`) or an update credential (per-IP limit
+  of the client API, then `rate_limit.per_ip` and `rate_limit.per_credential` of `client_api.update_credential`, default
+  600 and 30 per 3600 s, account check, then the optional host port `Client\UpdateCredentialStateInterface`; never
+  `ClientCredentialStateInterface`). The answer (`Dto\ClientUpdaterAccess`) carries how the caller
+  authenticated and its client type only.
+- **`Client\UpdateCredentialStateInterface::isActive(ClientSessionView): bool`** (`client_api.update_credential.state`):
+  optional host check of an update credential on every updater request (`false` → `401 invalid_token`, reason
+  `credential_inactive`), given the row without its hash; default `AllowAllUpdateCredentialState` (allowed; the user
+  checker still applies). Hosts that disable people or revoke access only through `ClientCredentialStateInterface` must
+  implement it (or call `revokeByCredential()` / `revokeAllForUser()`).
+- **`Client\DesktopUpdateCredentialIssuerInterface::issueForSession(string $plainTimeToken, ?string $presented, ?string
+  $clientIp = null): ?Dto\IssuedUpdateCredential`** (public service) for host-owned desktop sign-in routes: the same
+  issue, rotation and eviction as `POST login` / `POST device/token`; `IssuedUpdateCredential::addTo()` adds the two
+  fields to an answer payload. Null when off, for a non-desktop or non-time session, an account the user checker
+  refuses, or after a storage conflict (rethrown inside the caller's open transaction). Call it after your transaction
+  committed, with only the token you just issued.
+- **`client_api.update_credential.max_per_user`** (default 5, min 1): an issue deletes the person's oldest update
+  credentials beyond it in the same unit (reason `update_credential_evicted`).
+- **`POST updates/desktop/credential/revoke`** (`clients.routes.update_credential_revoke`, v1 alias): the app revokes the update
+  credential it presents (e.g. the account was removed from the app); always `204`, `404` with the feature off.
+- **Revocation.** A sign-out keeps the update credential (with the device token exchange on too). It ends with the
+  device's `time` session revoked through `ClientTokenRevoker` (`revokeById()` / `revokeSession()`, reason
+  `device_revoked`), with `revokeByCredential()` of the session's credential, with `revokeAllForUser()`, with the account
+  (user checker on use with `revoke_tokens`; a deleted user's rows cascade), and on its own from the device list:
+  `ConnectedClientDevicesQueryInterface::devicesOf()` shows it as the `desktop_update` family (created, last used, no
+  secret) and `revokeById()` of its session id ends it.
+- `DesktopUpdateCredentials` service (issue, rotate, revoke per device, self-revoke), stateless for worker mode.
+
+### Security (2.12.0, unreleased)
+
+- **Deny by default.** `ClientAuthService::findToken()` refuses a `ttu_` value and a `desktop_update` row, so every other
+  client API route (time, family, `me/capabilities`, `device/code` link, `device/exchange`) answers `401 invalid_token`
+  to an update credential, and `POST logout` never revokes one. The family key is reserved: a host provider or
+  `client_api.device_flow.scope_families` that registers `desktop_update` fails the build.
+- **Concurrency (REQ-RUNTIME-003).** The issue locks the session row first (no credential is minted for a session revoked
+  meanwhile), then the device's rows, as the device cascade does; a lock conflict is a retry-safe
+  `TransientStorageFailure` with nothing committed. The device cascade of a revocation sees and deletes a credential
+  committed before it; one issued for a session it deleted is never minted.
+- **Independent of the host credential's state.** The update-credential path never calls
+  `ClientCredentialStateInterface`; `countByCredentialId()` skips `desktop_update` rows, so the device cascade's orphan
+  check (`OrphanedCredentialRevokerInterface`) runs as if they did not exist.
+- **Device removal and issue failures (audit ZNE-L2, ZNE-L3, ZNE-I1).** Revoking a device's time session deletes its
+  update credentials with the feature off too, and without the device cascade in one unit with the session (session row
+  locked first, ZNE-v-L1), so neither a transient failure nor an issue racing the revocation leaves a live credential. A failed issue is logged
+  (exception class only) and the sign-in answered without the field. Session tokens never start with `ttu_` (ZNE-I2).
+- **No oracle in logs or caches.** Logs carry the action and counts only; audit events carry ids (user, credential id,
+  device key), never the credential or its hash; the per-credential rate limit is keyed by the row id. The device cascade
+  never asks the host to revoke the session's credential because an update credential that shared it ended.
+
+### Tests (2.12.0, unreleased)
+
+- `DesktopUpdateCredentialClientApiTest` (issue, hash only, every other endpoint 401, logout keeps it, rotation by the
+  presented value and by the device key, device revoked, credential revoked, revoke-all, disabled / expired / deleted
+  account, a host credential inactive or orphan-revoked on sign-out (kept), `UpdateCredentialStateInterface` (default
+  allows, asked every request, `false` → 401, no hash given), `max_per_user` eviction, a failed issue, the host issuer (issue, rotation, `addTo()`, refusals, a refused account, a failure inside an open transaction rethrown), an issue racing the revocation, device removal
+  with the feature off and with a failure between the deletes, expired credential, both rate limits, self-revoke, device list, a session revoked
+  before the lock, a store without the locking read or the device capability), `DesktopUpdateCredentialOffTest`,
+  `DesktopUpdateCredentialWithoutExchangeTest`; the reserved family in the registry and configuration tests; route
+  fixtures gain `update_credential_revoke`.
+
+### Documentation (2.12.0, unreleased)
+
+- CLIENT-API "Changes in 2.12 (desktop update credential)", CONFIGURATION `client_api.update_credential.*`, SECURITY,
+  UPGRADING "To 2.12.0".
 
 ## [2.11.1] - 2026-12-13
 

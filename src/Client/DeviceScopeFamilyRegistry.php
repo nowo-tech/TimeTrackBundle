@@ -45,7 +45,8 @@ final readonly class DeviceScopeFamilyRegistry
     /**
      * Every family, `time` first, keyed by family key.
      *
-     * @throws LogicException When a provider returns something else than a family, registers `time` or a key twice, or
+     * @throws LogicException When a provider returns something else than a family, registers `time`, the reserved
+     *                        `desktop_update` (since 2.12.0) or a key twice, or
      *                        a scope that already belongs to another family
      *
      * @return array<string, DeviceScopeFamily>
@@ -60,6 +61,9 @@ final readonly class DeviceScopeFamilyRegistry
                 // @phpstan-ignore instanceof.alwaysTrue (a host provider may break its own phpdoc)
                 if (!$family instanceof DeviceScopeFamily) {
                     throw new LogicException(sprintf('nowo_time_track: the device scope family provider "%s" returned "%s" instead of a %s.', $provider::class, get_debug_type($family), DeviceScopeFamily::class));
+                }
+                if ($family->key === DesktopUpdateCredentials::FAMILY) {
+                    throw new LogicException(sprintf('nowo_time_track: the device scope family "%s" is reserved by TimeTrackBundle (desktop update credentials).', $family->key));
                 }
                 if (isset($families[$family->key])) {
                     throw new LogicException(sprintf('nowo_time_track: the device scope family "%s" is registered twice (the "%s" family belongs to TimeTrackBundle).', $family->key, DeviceScopeFamily::TIME));

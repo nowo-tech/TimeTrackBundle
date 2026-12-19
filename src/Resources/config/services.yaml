@@ -47,6 +47,8 @@ services:
             # client_api.device_flow.exchange.enabled (defined by the extension); the bulk void of imported entries too.
             - '../../Service/DeviceFamilyExchangeService.php'
             - '../../Client/DeviceSessionCascade.php'
+            # Since 2.12.0: desktop update credentials (scalar settings, defined by the extension).
+            - '../../Client/DesktopUpdateCredentials.php'
             - '../../Service/ImportedTimeEntryVoidService.php'
             - '../../Entity/'
             - '../../Enum/'

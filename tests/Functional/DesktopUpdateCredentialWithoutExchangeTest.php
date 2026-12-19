@@ -1,0 +1,158 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Nowo\TimeTrackBundle\Tests\Functional;
+
+use Nowo\TimeTrackBundle\Client\ClientApiGuard;
+use Nowo\TimeTrackBundle\Client\ClientTokenRevoker;
+use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentials;
+use Nowo\TimeTrackBundle\Dto\ClientSessionRecord;
+use Nowo\TimeTrackBundle\Dto\ClientUpdaterAccess;
+use Nowo\TimeTrackBundle\Enum\ClientSessionRevocation;
+use Nowo\TimeTrackBundle\Enum\ClientType;
+use Nowo\TimeTrackBundle\Repository\DoctrineOrmClientTokenRepository;
+use Nowo\TimeTrackBundle\Tests\Support\InMemoryClientTokenRepository;
+use Nowo\TimeTrackBundle\Tests\Support\PlainDeviceClientTokenStore;
+use Nowo\TimeTrackBundle\Tests\Support\ServiceCopy;
+use Nowo\TransactionContract\TransientStorageFailure;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
+
+use function hash;
+
+/**
+ * Since 2.12.0: desktop update credentials without the device token exchange (no device cascade): a sign-out still
+ * keeps the credential, and revoking the device's time session by its id ends it through the token revoker: in one unit
+ * with the session (audits ZNE-L3, ZNE-v-L1) and with the feature off too (audit ZNE-L2).
+ */
+final class DesktopUpdateCredentialWithoutExchangeTest extends FunctionalTestCase
+{
+    protected static function timeTrackConfig(): array
+    {
+        return ['client_api' => ['update_credential' => ['enabled' => true]]];
+    }
+
+    public function testSignOutKeepsItAndRevokingTheSessionEndsIt(): void
+    {
+        [$session, $update] = $this->signIn();
+        $this->api('POST', '/api/time-track/v1/logout', null, $session);
+        self::assertResponseStatusCodeSame(204);
+        self::assertInstanceOf(ClientUpdaterAccess::class, $this->updater($update));
+
+        [$session, $update] = $this->signIn();
+        $sessionId          = (string) $this->entityManager()->getConnection()->fetchOne('SELECT id FROM time_track_client_tokens WHERE token_hash = ?', [hash('sha256', $session)]);
+        $revoker            = self::getContainer()->get(ClientTokenRevoker::class);
+        self::assertInstanceOf(ClientTokenRevoker::class, $revoker);
+        self::assertSame(ClientSessionRevocation::Revoked, $revoker->revokeById($sessionId, $this->user));
+
+        $refused = $this->updater($update);
+        self::assertInstanceOf(Response::class, $refused);
+        self::assertSame(401, $refused->getStatusCode());
+        self::assertSame(1, (int) $this->entityManager()->getConnection()->fetchOne('SELECT COUNT(*) FROM time_track_client_tokens WHERE scope_family = ?', [DesktopUpdateCredentials::FAMILY]), 'the first device keeps its own');
+    }
+
+    public function testRemovingTheDeviceWhileTheFeatureIsOffStillEndsIt(): void
+    {
+        [$session, $update] = $this->signIn();
+        $off                = ServiceCopy::with($this->revoker(), ['updateCredentials' => ServiceCopy::with($this->service(), ['enabled' => false])]);
+        self::assertSame(ClientSessionRevocation::Revoked, $off->revokeById($this->sessionId($session), $this->user));
+
+        // Turned on again: the credential of the removed device is gone.
+        $refused = $this->updater($update);
+        self::assertInstanceOf(Response::class, $refused);
+        self::assertSame(401, $refused->getStatusCode());
+
+        // A store without the device capability never issued one: nothing to do while off.
+        self::assertSame(0, ServiceCopy::with($this->service(), ['enabled' => false, 'tokens' => new InMemoryClientTokenRepository()])->revokeForDevice('1', 'device', null));
+    }
+
+    public function testTheSessionAndItsCredentialEndInOneUnit(): void
+    {
+        [$session, $update] = $this->signIn();
+        $doctrine           = self::getContainer()->get(DoctrineOrmClientTokenRepository::class);
+        self::assertInstanceOf(DoctrineOrmClientTokenRepository::class, $doctrine);
+        $failing           = new PlainDeviceClientTokenStore($doctrine);
+        $failing->failUnit = true;
+        $revoker           = ServiceCopy::with($this->revoker(), ['updateCredentials' => ServiceCopy::with($this->service(), ['tokens' => $failing])]);
+
+        try {
+            $revoker->revokeById($this->sessionId($session), $this->user);
+            self::fail('the unit fails');
+        } catch (TransientStorageFailure) {
+        }
+        self::assertInstanceOf(ClientUpdaterAccess::class, $this->updater($update), 'nothing committed: both still there');
+
+        $failing->failUnit = false;
+        self::assertSame(ClientSessionRevocation::Revoked, $revoker->revokeById($this->sessionId($session), $this->user), 'the retry finds the session');
+        $refused = $this->updater($update);
+        self::assertInstanceOf(Response::class, $refused);
+        self::assertSame(401, $refused->getStatusCode());
+        self::assertSame(ClientSessionRevocation::NotFound, $revoker->revokeById($this->sessionId($session), $this->user));
+    }
+
+    public function testAnIssueRacingTheRevocationMintsNothing(): void
+    {
+        [$session] = $this->signIn();
+        $doctrine  = self::getContainer()->get(DoctrineOrmClientTokenRepository::class);
+        self::assertInstanceOf(DoctrineOrmClientTokenRepository::class, $doctrine);
+        // The late issue read the session before the revocation committed...
+        $late        = new PlainDeviceClientTokenStore($doctrine);
+        $late->stale = $doctrine->findValidByTokenHash(hash('sha256', $session));
+        self::assertNotNull($late->stale);
+        self::assertSame(ClientSessionRevocation::Revoked, $this->revoker()->revokeById($this->sessionId($session), $this->user));
+
+        // ... and finds the row gone under the lock: no credential outlives the session.
+        self::assertNull(ServiceCopy::with($this->service(), ['tokens' => $late])->issueFor($session, null, null));
+        self::assertSame(0, (int) $this->entityManager()->getConnection()->fetchOne('SELECT COUNT(*) FROM time_track_client_tokens WHERE scope_family = ?', [DesktopUpdateCredentials::FAMILY]));
+
+        // A store without the device capability: the revoker deletes the session itself.
+        [$other] = $this->signIn();
+        $plain   = ServiceCopy::with($this->service(), ['tokens' => new InMemoryClientTokenRepository()]);
+        self::assertNull($plain->endSession(new ClientSessionRecord('id', '1', null, ClientType::Desktop)));
+        self::assertSame(ClientSessionRevocation::Revoked, ServiceCopy::with($this->revoker(), ['updateCredentials' => $plain])->revokeById($this->sessionId($other), $this->user));
+    }
+
+    private function sessionId(string $session): string
+    {
+        return (string) $this->entityManager()->getConnection()->fetchOne('SELECT id FROM time_track_client_tokens WHERE token_hash = ?', [hash('sha256', $session)]);
+    }
+
+    private function revoker(): ClientTokenRevoker
+    {
+        $revoker = self::getContainer()->get(ClientTokenRevoker::class);
+        self::assertInstanceOf(ClientTokenRevoker::class, $revoker);
+
+        return $revoker;
+    }
+
+    private function service(): DesktopUpdateCredentials
+    {
+        $service = self::getContainer()->get(DesktopUpdateCredentials::class);
+        self::assertInstanceOf(DesktopUpdateCredentials::class, $service);
+
+        return $service;
+    }
+
+    /**
+     * @return array{0: string, 1: string}
+     */
+    private function signIn(): array
+    {
+        $body = $this->api('POST', '/api/time-track/v1/login', ['username' => 'person@example.com', 'password' => 'secret', 'clientType' => 'desktop']);
+        self::assertResponseIsSuccessful();
+        self::assertIsArray($body);
+        self::assertIsString($body['token'] ?? null);
+        self::assertIsString($body['update_credential'] ?? null);
+
+        return [$body['token'], $body['update_credential']];
+    }
+
+    private function updater(string $bearer): ClientUpdaterAccess|Response
+    {
+        $guard = self::getContainer()->get(ClientApiGuard::class);
+        self::assertInstanceOf(ClientApiGuard::class, $guard);
+
+        return $guard->authenticateUpdater(Request::create('/updates', 'GET', [], [], [], ['HTTP_AUTHORIZATION' => 'Bearer ' . $bearer, 'REMOTE_ADDR' => '203.0.113.9']));
+    }
+}

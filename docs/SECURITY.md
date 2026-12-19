@@ -6,6 +6,7 @@
 - [Attack surface](#attack-surface)
 - [Threat model](#threat-model)
 - [Client API](#client-api)
+- [Desktop update credential (2.12)](#desktop-update-credential-212)
 - [Device token exchange (2.9)](#device-token-exchange-29)
 - [Voiding imported time (2.9)](#voiding-imported-time-29)
 - [Sliding sessions and multi-family approval (2.7)](#sliding-sessions-and-multi-family-approval-27)
@@ -104,6 +105,44 @@ Operations: purge expired tokens and device requests with `php bin/console nowo:
   and the leave warnings log the reason only (no user id, date, label or exception message). `GET workday` answers
   carry `Cache-Control: no-store, private` and `Vary: Authorization`. The bundle's reminder suppression fails open when
   the provider throws: the host register must suppress reminders on leave days itself (FR-025).
+
+## Desktop update credential (2.12)
+
+Opt-in (`client_api.update_credential.enabled`). A per-device secret that lets a signed-out desktop app reach the host's
+updater route, and nothing else.
+
+- **Deny by default.** The plain value starts with `ttu_` and its row has the reserved scope family `desktop_update`;
+  `ClientAuthService::findToken()` refuses both before any other check, so every guard method except
+  `ClientApiGuard::authenticateUpdater()` answers `401 invalid_token`, `POST logout` revokes nothing and `device/code`
+  refuses it as a device link. No host may register the `desktop_update` family (build failure).
+- **At rest and in transit of logs.** SHA-256 only, as every client token; shown once in the sign-in answer. Logs carry
+  the action and counts; audit events carry the user id, credential id, client type, IP prefix, family and device key,
+  never the credential or its hash; the per-credential rate-limit key is the row id.
+- **Lifetime.** `ttl` from issue (default 180 days, no sliding); every sign-in of the device rotates it (the device's
+  previous one and the one presented in the body); revoked with the device (`revokeById()` / `revokeSession()` of its
+  time session, `revokeByCredential()`), `revokeAllForUser()`, the account (user checker on every use, foreign key on
+  user deletion), from the device list, or by the app (`POST updates/desktop/credential/revoke`). A sign-out keeps it by design:
+  a stolen one opens the updater route only (a public-equivalent answer) until one of those happens or it expires.
+- **Abuse.** Per-credential and per-IP limits (`rate_limit.per_credential`, `rate_limit.per_ip`), on top of the client
+  API's per-IP limit. A person holds at most `max_per_user` (default 5): an issue beyond it deletes their oldest, so a
+  client that signs in again without presenting its credential cannot pile up valid ones.
+- **Host state.** The account checker runs on every use; `ClientCredentialStateInterface` does **not** (the row never
+  counts as a token using the host credential, and the device cascade's orphan check runs as if it did not exist). The
+  host's optional `UpdateCredentialStateInterface` (`client_api.update_credential.state`) is asked on every use instead
+  (false → `401`), given the row without its hash; its default allows. Residual: hosts that disable people or revoke access **only** through `ClientCredentialStateInterface` must implement
+  `UpdateCredentialStateInterface`, or call `revokeByCredential()` / `revokeAllForUser()`, otherwise update credentials
+  keep working up to their ttl.
+- **Device removal is reliable.** The time session and the device's update credentials end in one unit (session row
+  locked, then the device's rows; with or without the device cascade), so a failure commits nothing and an issue racing
+  the revocation finds the session gone and mints nothing. Device removal deletes them with the feature off too.
+- **Issue failures.** A storage conflict of the issue commits nothing and is logged by exception class only; the sign-in
+  is answered without the field (it already succeeded); inside the caller's open transaction it is rethrown so the
+  rollback is not hidden. The host issuer runs the account checker too. Session tokens never start with `ttu_` (re-drawn).
+- **Concurrency (REQ-RUNTIME-003).** The issue is one unit: session row locked first (a session revoked meanwhile gets no
+  credential), then the device's rows (the cascade's order), the previous credentials deleted, the new one inserted. A
+  deadlock or lock wait timeout is a retry-safe `TransientStorageFailure` with nothing committed.
+- **Residual.** The guard's answer (`ClientUpdaterAccess`) has no user: an updater answer that depends on the person
+  (a per-tenant channel) cannot be served with an update credential.
 
 ## Device token exchange (2.9)
 

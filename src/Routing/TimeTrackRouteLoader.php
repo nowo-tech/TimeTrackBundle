@@ -110,6 +110,8 @@ final class TimeTrackRouteLoader extends Loader
         'entries_void'      => TimeTrackCalendarApiController::class . '::voidEntry',
         'entries_unvoid'    => TimeTrackCalendarApiController::class . '::unvoidEntry',
         'entries_revisions' => TimeTrackCalendarApiController::class . '::entryRevisions',
+        // Since 2.12.0: the desktop app revokes its own update credential (404 unless client_api.update_credential.enabled).
+        'update_credential_revoke' => TimeTrackClientApiController::class . '::updateCredentialRevoke',
     ];
 
     /** Device flow routes of the client API (client_api.device_flow.enabled), after the other client routes. */

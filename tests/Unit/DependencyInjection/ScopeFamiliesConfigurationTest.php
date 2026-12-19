@@ -51,6 +51,9 @@ final class ScopeFamiliesConfigurationTest extends TestCase
     public static function refused(): iterable
     {
         yield 'time family' => [['device_flow' => ['scope_families' => ['time' => ['label' => 'Mine', 'scopes' => ['mine:read' => 'x']]]]]];
+        // Since 2.12.0: reserved for the desktop update credentials.
+        yield 'desktop_update family' => [['device_flow' => ['scope_families' => ['desktop_update' => ['label' => 'Updates', 'scopes' => ['updates:read' => 'x']]]]]];
+        yield 'update credential ttl too short' => [['update_credential' => ['ttl' => 60]]];
         yield 'bad key' => [['device_flow' => ['scope_families' => ['Chat' => ['label' => 'Chat', 'scopes' => ['chat:read' => 'x']]]]]];
         yield 'bad scope' => [['device_flow' => ['scope_families' => ['chat' => ['label' => 'Chat', 'scopes' => ['chat' => 'x']]]]]];
         yield 'time scope' => [['device_flow' => ['scope_families' => ['chat' => ['label' => 'Chat', 'scopes' => ['timer:read' => 'x']]]]]];

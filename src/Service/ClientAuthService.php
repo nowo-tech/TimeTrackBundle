@@ -8,12 +8,14 @@ use DateInterval;
 use DateTimeImmutable;
 use Doctrine\Persistence\ManagerRegistry;
 use Nowo\TimeTrackBundle\Client\ClientAccountChecker;
+use Nowo\TimeTrackBundle\Client\ClientApiGuard;
 use Nowo\TimeTrackBundle\Client\ClientApiSettings;
 use Nowo\TimeTrackBundle\Client\ClientApiSettingsProviderInterface;
 use Nowo\TimeTrackBundle\Client\ClientAuthenticatorInterface;
 use Nowo\TimeTrackBundle\Client\ClientAuthResult;
 use Nowo\TimeTrackBundle\Client\ClientCapabilitiesProviderInterface;
 use Nowo\TimeTrackBundle\Client\ClientCapabilitiesResolver;
+use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentials;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamily;
 use Nowo\TimeTrackBundle\Doctrine\ManagedEntityRefresher;
 use Nowo\TimeTrackBundle\Entity\ClientToken;
@@ -176,8 +178,32 @@ final readonly class ClientAuthService
      */
     public function findToken(string $plainToken): ?ClientToken
     {
+        // Since 2.12.0 (deny by default): a desktop update credential is never a session token, whatever the route.
+        if (DesktopUpdateCredentials::isUpdateCredential($plainToken)) {
+            return null;
+        }
+
+        return $this->findByHash($plainToken, false);
+    }
+
+    /**
+     * Since 2.12.0: the valid (not expired) desktop update credential ({@see DesktopUpdateCredentials}) the client
+     * presented, its owner a security user (refreshed in worker mode); null for anything else — a session token
+     * included. Only {@see ClientApiGuard::authenticateUpdater()} asks for it. Writes nothing.
+     */
+    public function findUpdateCredential(string $plainToken): ?ClientToken
+    {
+        return DesktopUpdateCredentials::isUpdateCredential($plainToken) ? $this->findByHash($plainToken, true) : null;
+    }
+
+    /**
+     * The valid token with the plain value's hash whose family is (or, for a session token, is not) the update
+     * credential's, its owner a security user (refreshed in worker mode).
+     */
+    private function findByHash(string $plainToken, bool $updateCredential): ?ClientToken
+    {
         $entity = $this->tokenRepository->findValidByTokenHash(self::hashToken($plainToken));
-        if (!$entity instanceof ClientToken) {
+        if (!$entity instanceof ClientToken || ($entity->getScopeFamily() === DesktopUpdateCredentials::FAMILY) !== $updateCredential) {
             return null;
         }
 
@@ -203,7 +229,8 @@ final readonly class ClientAuthService
     public function logout(string $plainToken, ?string $scopeFamily = null): ?ClientToken
     {
         $entity = $this->tokenRepository->findValidByTokenHash(self::hashToken($plainToken));
-        if (!$entity instanceof ClientToken || ($scopeFamily !== null && $entity->getScopeFamily() !== $scopeFamily)) {
+        // Since 2.12.0: a desktop update credential is never revoked by a sign-out (see DesktopUpdateCredentials::revokePresented()).
+        if (!$entity instanceof ClientToken || $entity->getScopeFamily() === DesktopUpdateCredentials::FAMILY || ($scopeFamily !== null && $entity->getScopeFamily() !== $scopeFamily)) {
             return null;
         }
 
@@ -290,7 +317,12 @@ final readonly class ClientAuthService
 
     private function generatePlainToken(): string
     {
-        return rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+        // Audit ZNE-I2 (2.12.0): never the desktop update credential's prefix, which findToken() refuses.
+        do {
+            $plain = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+        } while (DesktopUpdateCredentials::isUpdateCredential($plain));
+
+        return $plain;
     }
 
     /**

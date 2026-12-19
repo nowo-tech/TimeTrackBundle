@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\TimeTrackBundle\Client;
 
+use Nowo\TimeTrackBundle\Dto\ClientUpdaterAccess;
 use Nowo\TimeTrackBundle\Entity\ClientToken;
 use Nowo\TimeTrackBundle\Enum\ClientScope;
 use Nowo\TimeTrackBundle\Service\ClientAuthService;
@@ -40,11 +41,15 @@ final readonly class ClientApiGuard
 
     private ClientCapabilitiesResolver $capabilities;
 
+    private UpdateCredentialStateInterface $updateCredentialState;
+
     /**
      * Receives the collaborators of the checks.
      *
      * @param ClientContextResolver|null $contexts Since 2.2.0: the tenant context check (null = off)
      * @param ClientCapabilitiesResolver|null $capabilities Since 2.4.0: the module check (null = off, every family usable)
+     * @param DesktopUpdateCredentials|null $updateCredentials Since 2.12.0: the desktop update credentials of {@see self::authenticateUpdater()} (null = refused)
+     * @param UpdateCredentialStateInterface|null $updateCredentialState Since 2.12.0: the host check of an update credential (null = {@see AllowAllUpdateCredentialState})
      */
     public function __construct(
         private ClientAuthService $authService,
@@ -56,9 +61,12 @@ final readonly class ClientApiGuard
         private ?ClientAccountChecker $accountChecker = null,
         ?ClientContextResolver $contexts = null,
         ?ClientCapabilitiesResolver $capabilities = null,
+        private ?DesktopUpdateCredentials $updateCredentials = null,
+        ?UpdateCredentialStateInterface $updateCredentialState = null,
     ) {
-        $this->contexts     = $contexts ?? new ClientContextResolver();
-        $this->capabilities = $capabilities ?? new ClientCapabilitiesResolver();
+        $this->contexts              = $contexts ?? new ClientContextResolver();
+        $this->capabilities          = $capabilities ?? new ClientCapabilitiesResolver();
+        $this->updateCredentialState = $updateCredentialState ?? new AllowAllUpdateCredentialState();
     }
 
     /**
@@ -112,6 +120,83 @@ final readonly class ClientApiGuard
         }
 
         return $this->errorResponse($request, $check);
+    }
+
+    /**
+     * Since 2.12.0: authenticates the host's **desktop updater route** (and only that route): either a session token of
+     * any registered scope family, with exactly the checks of {@see self::authenticateAnyFamily()}, or a desktop update
+     * credential ({@see DesktopUpdateCredentials}, Bearer value `ttu_…`) while the desktop is signed out.
+     *
+     * The update credential's checks, in this order: the per-IP limit of the client API, the per-IP limit of update
+     * credentials (`client_api.update_credential.rate_limit.per_ip`), the credential (valid, not expired, its family the
+     * reserved one), the account (user checker, as for any token), the host's {@see UpdateCredentialStateInterface}
+     * (`client_api.update_credential.state`; never {@see ClientCredentialStateInterface}: the credential does not depend on
+     * the host credential of its sign-in), the per-credential limit (`rate_limit.per_credential`). No scope, context or module check: an update answer is the same
+     * for everyone. With the feature off, an update credential is `401 invalid_token`.
+     *
+     * The answer carries no personal data ({@see ClientUpdaterAccess}); refusals are those of the other guard methods
+     * (`401 invalid_token`, `429 rate_limited` with `Retry-After`, and for a session token the `403` of
+     * {@see self::authenticateAnyFamily()}), audited without the credential or its hash.
+     */
+    public function authenticateUpdater(Request $request): ClientUpdaterAccess|Response
+    {
+        $plain = self::bearerToken($request);
+        if ($plain === null || !DesktopUpdateCredentials::isUpdateCredential($plain)) {
+            $principal = $this->authenticateAnyFamily($request);
+
+            return $principal instanceof ClientApiPrincipal ? new ClientUpdaterAccess(ClientUpdaterAccess::VIA_SESSION, $principal->token->getClientType()) : $principal;
+        }
+
+        $check = $this->checkUpdateCredential($plain, $request->getClientIp());
+
+        return $check->token instanceof ClientToken && $check->user instanceof UserInterface ? new ClientUpdaterAccess(ClientUpdaterAccess::VIA_UPDATE_CREDENTIAL, $check->token->getClientType()) : $this->errorResponse($request, $check);
+    }
+
+    /**
+     * Since 2.12.0: the checks of an update credential on the updater route (see {@see self::authenticateUpdater()}).
+     */
+    private function checkUpdateCredential(string $plain, ?string $clientIp): ClientTokenCheck
+    {
+        $credentials = $this->updateCredentials;
+        $enabled     = $credentials instanceof DesktopUpdateCredentials && $credentials->isEnabled();
+        $retry       = $this->hitIp($clientIp, false);
+        if ($retry === 0 && $enabled) {
+            $retry = $this->rateLimiter->hit('update_ip', IpPrefix::rateLimitKey($clientIp), $credentials->perIpLimit(), $credentials->windowSeconds());
+        }
+        if ($retry > 0) {
+            $this->auditor->denied('rate_limited', null, $clientIp, DesktopUpdateCredentials::FAMILY);
+
+            return ClientTokenCheck::refused('rate_limited', $retry);
+        }
+
+        $token = $enabled ? $this->authService->findUpdateCredential($plain) : null;
+        if (!$token instanceof ClientToken || !$credentials instanceof DesktopUpdateCredentials) {
+            $this->auditor->denied('invalid_token', null, $clientIp, DesktopUpdateCredentials::FAMILY);
+
+            return ClientTokenCheck::refused('invalid_token');
+        }
+        /** @var UserInterface $user checked by ClientAuthService::findUpdateCredential() */
+        $user = $token->getUser();
+        if ($this->accountChecker instanceof ClientAccountChecker && !$this->accountChecker->isActive($token, $user)) {
+            $this->auditor->denied('account_inactive', $token, $clientIp);
+
+            return ClientTokenCheck::refused('invalid_token');
+        }
+        if (!$this->updateCredentialState->isActive(DesktopUpdateCredentials::viewOf($token))) {
+            $this->auditor->denied('credential_inactive', $token, $clientIp);
+
+            return ClientTokenCheck::refused('invalid_token');
+        }
+        // Keyed by the row id (never the hash): the limiter's cache keys are no oracle of the credential.
+        $retry = $this->rateLimiter->hit('update_credential', $token->getId(), $credentials->perCredentialLimit(), $credentials->windowSeconds());
+        if ($retry > 0) {
+            $this->auditor->denied('rate_limited', $token, $clientIp);
+
+            return ClientTokenCheck::refused('rate_limited', $retry, null, $token);
+        }
+        $this->authService->touchIfStale($token);
+
+        return ClientTokenCheck::passed($token, $user, null);
     }
 
     /**

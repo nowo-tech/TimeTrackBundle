@@ -66,7 +66,9 @@ interface DeviceClientTokenRepositoryInterface
     public function removeByIds(array $tokenIds): int;
 
     /**
-     * How many tokens (expired ones included) were issued from the credential.
+     * How many tokens (expired ones included) were issued from the credential. Since 2.12.0 rows of the reserved
+     * `desktop_update` scope family (desktop update credentials) must **not** be counted: they never keep a host
+     * credential in use (the device cascade's orphan check relies on it).
      */
     public function countByCredentialId(string $credentialId): int;
 }
