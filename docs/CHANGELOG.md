@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+- [[2.12.0] - 2026-12-19](#2120---2026-12-19)
   - [Added (2.12.0, unreleased)](#added-2120-unreleased)
   - [Security (2.12.0, unreleased)](#security-2120-unreleased)
   - [Tests (2.12.0, unreleased)](#tests-2120-unreleased)
@@ -333,6 +334,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Documentation](#documentation-12)
 
 ## [Unreleased]
+
+## [2.12.0] - 2026-12-19
 
 ### Added (2.12.0, unreleased)
 
@@ -3586,7 +3589,8 @@ Allows nowo-tech/ui-kit-bundle 2.x (^1.4 || ^2.2) so hosts can move to UiKit 2.2
 
 - Installation, configuration, usage, TaskBoard integration, browser extension, desktop agent, security, and spec-driven development guides.
 
-[Unreleased]: https://github.com/nowo-tech/TimeTrackBundle/compare/v2.11.1...HEAD
+[Unreleased]: https://github.com/nowo-tech/TimeTrackBundle/compare/v2.12.0...HEAD
+[2.12.0]: https://github.com/nowo-tech/TimeTrackBundle/compare/v2.11.1...v2.12.0
 [2.11.1]: https://github.com/nowo-tech/TimeTrackBundle/compare/v2.11.0...v2.11.1
 [2.11.0]: https://github.com/nowo-tech/TimeTrackBundle/compare/v2.10.2...v2.11.0
 [2.10.2]: https://github.com/nowo-tech/TimeTrackBundle/compare/v2.10.1...v2.10.2
