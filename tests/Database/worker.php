@@ -23,7 +23,8 @@ declare(strict_types=1);
  * tokens in id order, those at even or odd positions — so two processes end disjoint devices of one owner at once; each
  * revocation runs the device cascade; `ok` = devices ended, `refused.not_found` = time sessions gone already),
  * `issue-exchange` (2.10.1, audit ZHS-1: sign in from the credential `app-cred-late` — a new `time` session — and exchange
- * it for `chat`; `ok` = exchanges done).
+ * it for `chat`; `ok` = exchanges done), `revoke-credential-plain` (2.12.1, audit ZNE-v2-I1: `revokeByCredential()` of
+ * `app-cred-race` through a token revoker without the device cascade; `ok` = tokens deleted).
  */
 
 use Doctrine\ORM\EntityManagerInterface;
@@ -45,6 +46,7 @@ use Nowo\TimeTrackBundle\Exception\LedgerRefusedException;
 use Nowo\TimeTrackBundle\Exception\TimeEntryCorrectionException;
 use Nowo\TimeTrackBundle\Import\ImportedTimeEntryCriteria;
 use Nowo\TimeTrackBundle\Query\TimeEntryQueryInterface;
+use Nowo\TimeTrackBundle\Repository\DoctrineOrmClientTokenRepository;
 use Nowo\TimeTrackBundle\Service\ClientAuthService;
 use Nowo\TimeTrackBundle\Service\DeviceAuthorizationService;
 use Nowo\TimeTrackBundle\Service\DeviceFamilyExchangeService;
@@ -176,6 +178,13 @@ for ($i = 0; $i < (int) $count; ++$i) {
             $token = $bundleEm->find(ClientToken::class, (string) $em->getConnection()->fetchOne("SELECT id FROM time_track_client_tokens WHERE credential_id = 'app-cred-late'"));
             $exchange->exchange($token instanceof ClientToken ? $token : throw new LogicException('No late time token.'), $owner, ['chat'], null);
             ++$report['ok'];
+
+            continue;
+        }
+        if ($action === 'revoke-credential-plain') {
+            // 2.12.1 (audit ZNE-v2-I1): the revoker as wired without the device token exchange (no device cascade).
+            $store = $container->get(DoctrineOrmClientTokenRepository::class);
+            $report['ok'] += (new ClientTokenRevoker($store instanceof DoctrineOrmClientTokenRepository ? $store : throw new LogicException('No Doctrine token store.')))->revokeByCredential('app-cred-race', $owner);
 
             continue;
         }

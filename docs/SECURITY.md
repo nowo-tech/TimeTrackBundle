@@ -125,7 +125,11 @@ updater route, and nothing else.
   a stolen one opens the updater route only (a public-equivalent answer) until one of those happens or it expires.
 - **Abuse.** Per-credential and per-IP limits (`rate_limit.per_credential`, `rate_limit.per_ip`), on top of the client
   API's per-IP limit. A person holds at most `max_per_user` (default 5): an issue beyond it deletes their oldest, so a
-  client that signs in again without presenting its credential cannot pile up valid ones.
+  client that signs in again without presenting its credential cannot pile up valid ones. The `update_ip` bucket is
+  shared by every client behind one IPv4 address or IPv6 /64 (as every per-IP limit): junk `ttu_` values from one NAT
+  can fill it for the others (`429` with `Retry-After`; their credentials stay valid). The self-revoke route does one
+  more `DELETE` for a valid value than for an unknown one; telling them apart needs the 256-bit secret, so it is no
+  oracle (audit ZNE-I3).
 - **Host state.** The account checker runs on every use; `ClientCredentialStateInterface` does **not** (the row never
   counts as a token using the host credential, and the device cascade's orphan check runs as if it did not exist). The
   host's optional `UpdateCredentialStateInterface` (`client_api.update_credential.state`) is asked on every use instead
@@ -135,6 +139,9 @@ updater route, and nothing else.
 - **Device removal is reliable.** The time session and the device's update credentials end in one unit (session row
   locked, then the device's rows; with or without the device cascade), so a failure commits nothing and an issue racing
   the revocation finds the session gone and mints nothing. Device removal deletes them with the feature off too.
+  Since 2.12.1 (audit ZNE-v2-I1) `revokeByCredential()` without the device cascade deletes the credential's tokens in
+  one unit that locks its time session rows first, so an update credential an issue committed while the revocation
+  waited is deleted too (a single `DELETE` left it on PostgreSQL READ COMMITTED).
 - **Issue failures.** A storage conflict of the issue commits nothing and is logged by exception class only; the sign-in
   is answered without the field (it already succeeded); inside the caller's open transaction it is rethrown so the
   rollback is not hidden. The host issuer runs the account checker too. Session tokens never start with `ttu_` (re-drawn).

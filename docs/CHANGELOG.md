@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+  - [Fixed (2.12.1, unreleased)](#fixed-2121-unreleased)
+  - [Tests (2.12.1, unreleased)](#tests-2121-unreleased)
+  - [Documentation (2.12.1, unreleased)](#documentation-2121-unreleased)
 - [[2.12.0] - 2026-12-19](#2120---2026-12-19)
   - [Added (2.12.0, unreleased)](#added-2120-unreleased)
   - [Security (2.12.0, unreleased)](#security-2120-unreleased)
@@ -334,6 +337,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Documentation](#documentation-12)
 
 ## [Unreleased]
+
+### Fixed (2.12.1, unreleased)
+
+- **`ClientTokenRevoker::revokeByCredential()` and a racing desktop update credential issue (audit ZNE-v2-I1).** Without
+  the device cascade (`client_api.device_flow.exchange` off), the credential's tokens were one
+  `DELETE … WHERE credential_id = ?`. An issue holding the session's row lock made it wait; on PostgreSQL READ
+  COMMITTED it then re-checked only the rows of its statement snapshot, so the update credential the issue committed
+  survived the revocation (up to its ttl); on MySQL / MariaDB it could deadlock. With a store that implements
+  `LockingCredentialClientTokenRepositoryInterface` (the Doctrine store) it is now one unit in the issue's lock order:
+  the credential's time session rows locked first, the credential's rows deleted, then read again with a locking read
+  and deleted by id. A failure commits nothing. A store without the capability keeps the single statement. No public
+  API change.
+
+### Tests (2.12.1, unreleased)
+
+- Database suite (MySQL, MariaDB, PostgreSQL): `testACredentialRevocationWaitsForAnUpdateCredentialIssueAndEndsIt`
+  plays the issue holding the session's row lock while another process revokes the credential (fails on 2.12.0:
+  PostgreSQL keeps the credential, MySQL deadlocks). Functional: the lock sequence of the revocation (time rows first,
+  never the update row; the read again deletes a row committed after the delete).
+
+### Documentation (2.12.1, unreleased)
+
+- CONCURRENCY: the credential revocation row and the ZHT-2 residual updated. SECURITY: the shared `update_ip` bucket
+  and the self-revoke timing (audit ZNE-I3). CLIENT-API: a presented credential of another of the person's devices is
+  rotated too (audit ZNE-I4); an `UpdateCredentialStateInterface` sample, and `revokeByCredential()` on sign-out ends
+  the update credential (audit ZNE-v-I1).
 
 ## [2.12.0] - 2026-12-19
 
