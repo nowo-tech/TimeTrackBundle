@@ -245,9 +245,13 @@ final readonly class ImportedTimeEntryWriter
         // transaction it is rethrown at once: the storage may have rolled back the host's work too. Decided once, before
         // the first attempt: a failed attempt of the writer's own transaction leaves none open.
         $outermost = $this->repository->canRetryAfterFailedSave();
+        // Audit ZNO-L1: only the storage unit is replayed; the events and log lines go out once, after the loop, so a
+        // listener's failure is never mistaken for the batch's own (and never replays a committed batch).
         for ($attempt = 1;; ++$attempt) {
             try {
-                return $this->writeOnce($valid, $skipMismatches);
+                $written = $this->writeOnce($valid, $skipMismatches);
+
+                break;
             } catch (TransientStorageFailure $failure) {
                 if (!$outermost || $attempt >= self::TRANSIENT_ATTEMPTS || !$this->repository->canRetryAfterFailedSave()) {
                     throw $failure;
@@ -256,14 +260,18 @@ final readonly class ImportedTimeEntryWriter
                 $valid = $this->reattached($valid);
             }
         }
+
+        return $this->publish(...$written);
     }
 
     /**
      * One attempt of {@see self::upsertMany()}: the batch, read again once after a unique violation when the store allows it.
      *
      * @param list<array{0: ImportedTimeEntryClaim|ImportedTimeEntryPerson|UserInterface, 1: ImportedTimeEntryData}> $valid validated rows
+     *
+     * @return array{0: list<ImportedTimeEntryResult>, 1: list<TimeEntryImportedEvent>, 2: array{created: int, updated: int, unchanged: int, locked: int, mismatched: int}, 3: list<TimeEntry>}
      */
-    private function writeOnce(array $valid, bool $skipMismatches): ImportedTimeEntryBatchResult
+    private function writeOnce(array $valid, bool $skipMismatches): array
     {
         try {
             return $this->write($valid, $skipMismatches);
@@ -306,18 +314,36 @@ final readonly class ImportedTimeEntryWriter
     }
 
     /**
+     * The batch's storage unit only (no event, no log line: {@see self::publish()} runs once the unit committed).
+     *
      * @param list<array{0: ImportedTimeEntryClaim|ImportedTimeEntryPerson|UserInterface, 1: ImportedTimeEntryData}> $rows validated rows
+     *
+     * @return array{0: list<ImportedTimeEntryResult>, 1: list<TimeEntryImportedEvent>, 2: array{created: int, updated: int, unchanged: int, locked: int, mismatched: int}, 3: list<TimeEntry>}
      */
-    private function write(array $rows, bool $skipMismatches): ImportedTimeEntryBatchResult
+    private function write(array $rows, bool $skipMismatches): array
     {
         if ($this->repository instanceof DoctrineOrmTimeEntryRepository) {
             // Since 1.27.0 (audit QO-M1): the application's pending work first, on its own, never inside the batch's unit.
             $this->repository->flushPending();
         }
+
         // Since 1.31.0 (audit QO-L3): the plan (existing rows, period locks) and the write run under the owners' write
         // locks, so a submit, approval or lock of the same owner cannot commit between the lock check and the write.
         // @igor-ignore - the closure runs once inside this call, it is not stored.
-        [$results, $events, $counts, $write] = $this->underOwnerLocks($rows, fn (): array => $this->planAndSave($rows, $skipMismatches));
+        return $this->underOwnerLocks($rows, fn (): array => $this->planAndSave($rows, $skipMismatches));
+    }
+
+    /**
+     * After the batch committed: its events and log lines, once, then the result. A listener's exception reaches the
+     * caller as it is (the batch stays committed; it is never replayed).
+     *
+     * @param list<ImportedTimeEntryResult> $results
+     * @param list<TimeEntryImportedEvent> $events
+     * @param array{created: int, updated: int, unchanged: int, locked: int, mismatched: int} $counts
+     * @param list<TimeEntry> $write
+     */
+    private function publish(array $results, array $events, array $counts, array $write): ImportedTimeEntryBatchResult
+    {
         foreach ($events as $event) {
             $this->eventDispatcher?->dispatch($event, TimeTrackEvents::TIME_ENTRY_IMPORTED);
         }

@@ -161,6 +161,8 @@ From **2.12.1** (a patch: no schema change, nothing to configure).
   inside your transaction it reaches you at once (retry your whole transaction). A lock wait timeout is replayed too, so
   one call can wait up to 3 times your server's lock wait timeout (`innodb_lock_wait_timeout`, 50 s by default; the
   bundle sets none). An importer that already retries `TransientStorageFailure` keeps working; it simply sees it less.
+  Your `time_entry.imported` listeners run once, after the batch committed: an exception they throw reaches the
+  caller and the batch is not replayed (audit ZNO-L1), so do not count on the writer to retry a listener's own write.
 - **Custom token stores (audit ZNJ-v-I1).** If your store implements `LockingCredentialClientTokenRepositoryInterface`,
   also implement `TransactionStateClientTokenRepositoryInterface` (`isTransactionActive()`) to keep the 2.12.1 replay of
   `revokeByCredential()`: without it the removal unit is no longer replayed (it might be inside your transaction), and a

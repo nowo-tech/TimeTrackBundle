@@ -370,6 +370,34 @@ final class ImportedEntriesTest extends FunctionalTestCase
         self::assertNull($this->repository()->findByExternal(self::SOURCE, 'e-3'));
     }
 
+    /**
+     * Audit ZNO-L1: the events go out once, after the batch committed. A listener's transient failure reaches the caller
+     * as it is: the committed batch is never replayed (which would have answered every row Unchanged).
+     */
+    public function testAListenersTransientFailureIsNeverReplayed(): void
+    {
+        $this->writer()->upsert($this->user, $this->data('e-1'));
+        $dispatcher = new EventDispatcher();
+        $outcomes   = [];
+        $dispatcher->addListener(TimeTrackEvents::TIME_ENTRY_IMPORTED, static function (TimeEntryImportedEvent $event) use (&$outcomes): void {
+            $outcomes[] = $event->getOutcome();
+        }, 10);
+        $dispatcher->addListener(TimeTrackEvents::TIME_ENTRY_IMPORTED, static function (TimeEntryImportedEvent $event): void {
+            if ($event->getOutcome() === ImportedTimeEntryOutcome::Created) {
+                throw new TransientStorageFailure(1); // e.g. the listener's own write lost a deadlock
+            }
+        });
+        $racing = new RacingImportedTimeEntryRepository($this->repository());
+
+        $this->assertTransientImport(fn (): mixed => (new ImportedTimeEntryWriter($racing, $dispatcher))->upsertMany([[$this->user, $this->data('e-1', seconds: 1800)], [$this->user, $this->data('e-2', task: 'task-2')]]));
+
+        self::assertSame(1, $racing->saveAllCalls, 'the committed batch is not replayed');
+        self::assertSame([ImportedTimeEntryOutcome::Updated, ImportedTimeEntryOutcome::Created], $outcomes, 'the outcomes of the attempt that committed, once');
+        $this->clearEntityManagers();
+        self::assertSame(1800, $this->repository()->findByExternal(self::SOURCE, 'e-1')?->getDurationSeconds());
+        self::assertNotNull($this->repository()->findByExternal(self::SOURCE, 'e-2'), 'created, and committed');
+    }
+
     public function testInsideAHostTransactionATransientFailureIsRethrownAtOnce(): void
     {
         $connection             = $this->entityManager()->getConnection();

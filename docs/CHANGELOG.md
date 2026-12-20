@@ -355,6 +355,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as it is now (`Mismatch`, created when gone). The owner rows and then the re-scoped entries are still locked in id
   order. Inside the host's transaction the failure is rethrown at once. Events are dispatched once, for the attempt that
   committed. No public API change; a new public constant.
+- **Import events are dispatched after the replay loop (audit ZNO-L1).** Only the batch's storage unit is replayed:
+  the `time_entry.imported` events and the log lines go out once, after it committed. A listener that throws
+  (`TransientStorageFailure` included) reaches the caller as it is and never replays the committed batch (which would
+  have answered every row `Unchanged`, with later listeners missing their events). The same holds for the
+  unique-violation re-read.
 
 ### Changed (2.12.2, unreleased)
 
@@ -370,6 +375,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Functional: an import batch failing transiently is replayed outside a host transaction (up to 3 attempts, one set of
   events, nothing written when every attempt fails), not when the store refuses a retry, and rethrown at once inside
   the host's transaction; a token store without the transaction state capability is not replayed.
+  A listener of `time_entry.imported` throwing `TransientStorageFailure` reaches the caller, with no replay and the
+  Updated / Created outcomes of the committed batch (audit ZNO-L1).
 - CI: `ImportedClaimRescope` in the load-readiness race filter, so the MariaDB 11.8 cell plays the claim races (the
   four races errored there with 1020 up to 2.12.1).
 
