@@ -35,6 +35,7 @@ use Nowo\TimeTrackBundle\Timesheet\PeriodLockGuard;
 use Nowo\TimeTrackBundle\Timesheet\ScopeKeys;
 use Nowo\TimeTrackBundle\Timesheet\TimesheetScope;
 use Nowo\TimeTrackBundle\Timesheet\TimesheetScopeLookupInterface;
+use Nowo\TransactionContract\TransientStorageFailure;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -52,11 +53,13 @@ use function ksort;
 use function mb_check_encoding;
 use function mb_substr;
 use function preg_match;
+use function random_int;
 use function str_starts_with;
 use function strcmp;
 use function strlen;
 use function strtolower;
 use function uksort;
+use function usleep;
 use function usort;
 
 use const SORT_STRING;
@@ -108,6 +111,9 @@ final readonly class ImportedTimeEntryWriter
 
     /** The most rows one {@see self::upsertMany()} call takes. */
     public const MAX_BATCH = 500;
+
+    /** Since 2.12.2 (audit ZNJ-v-I4): attempts of {@see self::upsertMany()} after a transient storage failure, the first one included. */
+    public const TRANSIENT_ATTEMPTS = 3;
 
     /** Since 1.12: earliest year of an imported start (no epoch-0 or pre-1970 dates from a broken source). */
     public const MIN_YEAR = 1970;
@@ -165,6 +171,7 @@ final readonly class ImportedTimeEntryWriter
      *
      * @throws InvalidImportedTimeEntryException when the data breaks a rule (nothing written)
      * @throws ImportedEntryOwnerMismatchException when the entry exists for another user (nothing written)
+     * @throws TransientStorageFailure when the storage failed transiently ({@see self::upsertMany()}: replayed first outside a host transaction)
      */
     public function upsert(ImportedTimeEntryClaim|UserInterface $user, ImportedTimeEntryData $data): ImportedTimeEntryResult
     {
@@ -176,6 +183,7 @@ final readonly class ImportedTimeEntryWriter
      *
      * @throws InvalidImportedTimeEntryException when the data or the person break a rule (nothing written)
      * @throws ImportedEntryOwnerMismatchException when the entry exists for a user or for another person (nothing written)
+     * @throws TransientStorageFailure when the storage failed transiently ({@see self::upsertMany()}: replayed first outside a host transaction)
      */
     public function upsertForPerson(ImportedTimeEntryPerson $person, ImportedTimeEntryData $data): ImportedTimeEntryResult
     {
@@ -197,7 +205,21 @@ final readonly class ImportedTimeEntryWriter
      * Since 1.16 `$skipMismatches` makes a row naming another owner a per-row outcome ({@see ImportedTimeEntryOutcome::Mismatch},
      * nothing written for it) instead of refusing the whole batch with {@see ImportedEntryOwnerMismatchException}.
      *
+     * Since 2.12.2 (audit ZNJ-v-I4): when the store allows it before the first attempt (no host transaction open), a
+     * {@see TransientStorageFailure} (deadlock, lock wait timeout, MariaDB 11.6.2+ error 1020 with
+     * `innodb_snapshot_isolation=ON`) replays the whole batch, up to {@see self::TRANSIENT_ATTEMPTS} attempts in all,
+     * after a short jittered pause. Each attempt is one transaction that plans the batch again from a fresh read view, so
+     * a claim that lost a race to a concurrent claim, move or removal gets the outcome of the row as it is now. Inside the
+     * host's transaction the failure is rethrown at once (nothing of the batch committed). A lock wait timeout is replayed
+     * too: the call can wait up to three times the server's lock wait timeout.
+     *
      * @param list<array{0: ImportedTimeEntryClaim|ImportedTimeEntryPerson|UserInterface, 1: ImportedTimeEntryData}> $rows
+     *
+     * @throws InvalidImportedTimeEntryException when a row or the batch breaks a rule (nothing written)
+     * @throws ImportedEntryOwnerMismatchException when an entry exists for another owner and `$skipMismatches` is off (nothing written)
+     * @throws UniqueConstraintViolationException when a concurrent run inserted one of the identities and the store refused a retry (nothing written)
+     * @throws TransientStorageFailure When the storage failed transiently on the last attempt, or once inside the host's
+     *                                 transaction: nothing of the batch was committed, retry
      */
     public function upsertMany(array $rows, bool $skipMismatches = false): ImportedTimeEntryBatchResult
     {
@@ -218,6 +240,31 @@ final readonly class ImportedTimeEntryWriter
             $valid[]    = [$owner, $data];
         }
 
+        // Since 2.12.2 (audit ZNJ-v-I4): outside a host transaction a transient storage failure replays the whole batch,
+        // up to TRANSIENT_ATTEMPTS attempts in all, each in a fresh transaction (a fresh read view). Inside the host's
+        // transaction it is rethrown at once: the storage may have rolled back the host's work too. Decided once, before
+        // the first attempt: a failed attempt of the writer's own transaction leaves none open.
+        $outermost = $this->repository->canRetryAfterFailedSave();
+        for ($attempt = 1;; ++$attempt) {
+            try {
+                return $this->writeOnce($valid, $skipMismatches);
+            } catch (TransientStorageFailure $failure) {
+                if (!$outermost || $attempt >= self::TRANSIENT_ATTEMPTS || !$this->repository->canRetryAfterFailedSave()) {
+                    throw $failure;
+                }
+                usleep(random_int(1_000, 20_000 * $attempt)); // Full jitter, so two racing importers do not meet again.
+                $valid = $this->reattached($valid);
+            }
+        }
+    }
+
+    /**
+     * One attempt of {@see self::upsertMany()}: the batch, read again once after a unique violation when the store allows it.
+     *
+     * @param list<array{0: ImportedTimeEntryClaim|ImportedTimeEntryPerson|UserInterface, 1: ImportedTimeEntryData}> $valid validated rows
+     */
+    private function writeOnce(array $valid, bool $skipMismatches): ImportedTimeEntryBatchResult
+    {
         try {
             return $this->write($valid, $skipMismatches);
         } catch (UniqueConstraintViolationException $exception) {
@@ -229,20 +276,33 @@ final readonly class ImportedTimeEntryWriter
             if (!$this->repository->canRetryAfterFailedSave()) {
                 throw $exception;
             }
-            $retry = [];
-            // Since 1.23.0 a store implementing only ImportedTimeEntryStoreInterface keeps the owners as they are.
-            $store = $this->repository instanceof ImportedTimeEntryRepositoryInterface ? $this->repository : null;
-            foreach ($valid as [$owner, $data]) {
-                $retry[] = [match (true) {
-                    !$store instanceof ImportedTimeEntryRepositoryInterface => $owner,
-                    $owner instanceof UserInterface                         => $store->attachUser($owner),
-                    $owner instanceof ImportedTimeEntryClaim                => new ImportedTimeEntryClaim($store->attachUser($owner->user), $owner->personRef, $owner->scopeKey, $owner->allowedTargetScopes),
-                    default                                                 => $owner,
-                }, $data];
-            }
 
-            return $this->write($retry, $skipMismatches);
+            return $this->write($this->reattached($valid), $skipMismatches);
         }
+    }
+
+    /**
+     * The rows with their users re-attached to the store (a failed unit may have replaced its entity manager). Since
+     * 1.23.0 a store implementing only ImportedTimeEntryStoreInterface keeps the owners as they are.
+     *
+     * @param list<array{0: ImportedTimeEntryClaim|ImportedTimeEntryPerson|UserInterface, 1: ImportedTimeEntryData}> $rows
+     *
+     * @return list<array{0: ImportedTimeEntryClaim|ImportedTimeEntryPerson|UserInterface, 1: ImportedTimeEntryData}>
+     */
+    private function reattached(array $rows): array
+    {
+        $store = $this->repository instanceof ImportedTimeEntryRepositoryInterface ? $this->repository : null;
+        $retry = [];
+        foreach ($rows as [$owner, $data]) {
+            $retry[] = [match (true) {
+                !$store instanceof ImportedTimeEntryRepositoryInterface => $owner,
+                $owner instanceof UserInterface                         => $store->attachUser($owner),
+                $owner instanceof ImportedTimeEntryClaim                => new ImportedTimeEntryClaim($store->attachUser($owner->user), $owner->personRef, $owner->scopeKey, $owner->allowedTargetScopes),
+                default                                                 => $owner,
+            }, $data];
+        }
+
+        return $retry;
     }
 
     /**

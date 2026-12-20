@@ -9,17 +9,27 @@ use Nowo\TimeTrackBundle\Entity\TimeEntry;
 use Nowo\TimeTrackBundle\Import\ImportedTimeEntryRemoval;
 use Nowo\TimeTrackBundle\Import\ImportedTimeEntryScope;
 use Nowo\TimeTrackBundle\Port\Internal\ImportedTimeEntryRepositoryInterface;
+use Nowo\TransactionContract\TransientStorageFailure;
 use Symfony\Component\Security\Core\User\UserInterface;
 
 /**
  * Delegating store whose next {@see self::findByExternal()} misses once: as when a concurrent import inserted that
  * identity after this run read it, so the flush hits the unique `(external_source, external_id)` index.
+ *
+ * Since 2.12.2 (audit ZNJ-v-I4): the next `$transientSaves` {@see self::saveAll()} calls fail transiently before
+ * anything is written (MariaDB error 1020, a deadlock), and with `$unusableAfterFailure` the store then refuses a retry.
  */
 final class RacingImportedTimeEntryRepository implements ImportedTimeEntryRepositoryInterface
 {
     private int $staleReads = 0;
 
     public int $saveAllCalls = 0;
+
+    public int $transientSaves = 0;
+
+    public bool $unusableAfterFailure = false;
+
+    private bool $failed = false;
 
     public function __construct(
         private readonly ImportedTimeEntryRepositoryInterface $inner,
@@ -65,6 +75,12 @@ final class RacingImportedTimeEntryRepository implements ImportedTimeEntryReposi
     public function saveAll(array $entries): void
     {
         ++$this->saveAllCalls;
+        if ($this->transientSaves > 0) {
+            --$this->transientSaves;
+            $this->failed = true;
+
+            throw new TransientStorageFailure(1);
+        }
         $this->inner->saveAll($entries);
     }
 
@@ -95,6 +111,10 @@ final class RacingImportedTimeEntryRepository implements ImportedTimeEntryReposi
 
     public function canRetryAfterFailedSave(): bool
     {
+        if ($this->failed && $this->unusableAfterFailure) {
+            return false;
+        }
+
         return $this->inner->canRetryAfterFailedSave();
     }
 

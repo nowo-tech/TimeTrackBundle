@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+  - [Fixed (2.12.2, unreleased)](#fixed-2122-unreleased)
+  - [Changed (2.12.2, unreleased)](#changed-2122-unreleased)
+  - [Tests (2.12.2, unreleased)](#tests-2122-unreleased)
+  - [Documentation (2.12.2, unreleased)](#documentation-2122-unreleased)
 - [[2.12.1] - 2026-12-19](#2121---2026-12-19)
   - [Fixed (2.12.1, unreleased)](#fixed-2121-unreleased)
   - [Tests (2.12.1, unreleased)](#tests-2121-unreleased)
@@ -338,6 +342,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Documentation](#documentation-12)
 
 ## [Unreleased]
+
+### Fixed (2.12.2, unreleased)
+
+- **Claim re-scope races on MariaDB 11.6.2+ (audit ZNJ-v-I4).** With `innodb_snapshot_isolation=ON` (the 11.8 LTS
+  default) an `upsert*()` batch with a re-scoping claim failed with `TransientStorageFailure` when a competing claim,
+  move or removal committed between the plan's read and the entry's `FOR UPDATE` (error 1020). It failed closed (the
+  whole batch rolled back, the competing change kept), so the importer had to run it again. Outside a host transaction
+  `ImportedTimeEntryWriter::upsertMany()` (and `upsert()` / `upsertForPerson()`) now replays the whole batch after a
+  transient failure, up to 3 attempts in all (`ImportedTimeEntryWriter::TRANSIENT_ATTEMPTS`), after a jittered pause and
+  with the owners re-attached; each attempt plans again from a fresh read view, so the claim gets the outcome of the row
+  as it is now (`Mismatch`, created when gone). The owner rows and then the re-scoped entries are still locked in id
+  order. Inside the host's transaction the failure is rethrown at once. Events are dispatched once, for the attempt that
+  committed. No public API change; a new public constant.
+
+### Changed (2.12.2, unreleased)
+
+- **`ClientTokenRevoker::revokeByCredential()` with a custom token store (audit ZNJ-v-I1).** A store that implements
+  `LockingCredentialClientTokenRepositoryInterface` but not `TransactionStateClientTokenRepositoryInterface` was treated
+  as outside the caller's transaction, so its credential removal unit was replayed even inside one. It is now replayed
+  only when the store says no transaction is open, as `DesktopUpdateCredentials::issueFor()` decides it; otherwise
+  `TransientStorageFailure` reaches the caller at once. The bundle's Doctrine store implements the capability: no
+  change there.
+
+### Tests (2.12.2, unreleased)
+
+- Functional: an import batch failing transiently is replayed outside a host transaction (up to 3 attempts, one set of
+  events, nothing written when every attempt fails), not when the store refuses a retry, and rethrown at once inside
+  the host's transaction; a token store without the transaction state capability is not replayed.
+- CI: `ImportedClaimRescope` in the load-readiness race filter, so the MariaDB 11.8 cell plays the claim races (the
+  four races errored there with 1020 up to 2.12.1).
+
+### Documentation (2.12.2, unreleased)
+
+- CONCURRENCY: the claim re-scope row (MariaDB 11.6.2+ and the replay), and a residual for any locking re-check inside
+  an older host snapshot on MariaDB 11.6.2+, the entry correction's checks (ZAN-1) included (audit ZNJ-v-I3): the third
+  "older host snapshot" database test of 2.12.1 covers ZAN-1, not ZHT-1 (b). UPGRADING: a lock wait timeout is replayed
+  too (audit ZNJ-v-I2), and the custom token store bullet.
 
 ## [2.12.1] - 2026-12-19
 
