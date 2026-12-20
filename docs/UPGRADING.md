@@ -2,6 +2,7 @@
 
 ## Table of contents
 
+- [To 2.12.2](#to-2122)
 - [To 2.12.1](#to-2121)
 - [To 2.12.0](#to-2120)
 - [To 2.11.0](#to-2110)
@@ -149,6 +150,24 @@
 - [To 1.3.0](#to-130)
   - [Twig Extra Bundle (REQ-TWIG-004)](#twig-extra-bundle-req-twig-004)
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
+
+## To 2.12.2
+
+From **2.12.1** (a patch: no schema change, nothing to configure).
+
+- **Imports.** Outside your transaction `ImportedTimeEntryWriter::upsertMany()` / `upsert()` / `upsertForPerson()` now
+  replay a batch that failed transiently (a deadlock, a lock wait timeout, MariaDB 11.6.2+ error 1020 with
+  `innodb_snapshot_isolation=ON`) up to 3 attempts in all before `TransientStorageFailure` reaches you (audit ZNJ-v-I4);
+  inside your transaction it reaches you at once (retry your whole transaction). A lock wait timeout is replayed too, so
+  one call can wait up to 3 times your server's lock wait timeout (`innodb_lock_wait_timeout`, 50 s by default; the
+  bundle sets none). An importer that already retries `TransientStorageFailure` keeps working; it simply sees it less.
+  Your `time_entry.imported` listeners run once, after the batch committed: an exception they throw reaches the
+  caller and the batch is not replayed (audit ZNO-L1), so do not count on the writer to retry a listener's own write.
+- **Custom token stores (audit ZNJ-v-I1).** If your store implements `LockingCredentialClientTokenRepositoryInterface`,
+  also implement `TransactionStateClientTokenRepositoryInterface` (`isTransactionActive()`) to keep the 2.12.1 replay of
+  `revokeByCredential()`: without it the removal unit is no longer replayed (it might be inside your transaction), and a
+  transient failure reaches you at once. The same applies to the revocation's replay of a lock wait timeout (audit
+  ZNJ-v-I2): up to 3 times the server's lock wait timeout per call.
 
 ## To 2.12.1
 

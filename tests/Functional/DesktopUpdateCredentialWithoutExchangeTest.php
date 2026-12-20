@@ -19,6 +19,7 @@ use Nowo\TimeTrackBundle\Tests\Support\InMemoryClientTokenRepository;
 use Nowo\TimeTrackBundle\Tests\Support\PlainDeviceClientTokenStore;
 use Nowo\TimeTrackBundle\Tests\Support\RecordingCredentialClientTokenStore;
 use Nowo\TimeTrackBundle\Tests\Support\ServiceCopy;
+use Nowo\TimeTrackBundle\Tests\Support\StatelessCredentialClientTokenStore;
 use Nowo\TransactionContract\TransientStorageFailure;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -201,6 +202,15 @@ final class DesktopUpdateCredentialWithoutExchangeTest extends FunctionalTestCas
         }
         self::assertSame(1, $this->made($store->calls, 'inTransaction'));
         self::assertSame(1, (int) $this->entityManager()->getConnection()->fetchOne("SELECT COUNT(*) FROM time_track_client_tokens WHERE credential_id = 'app-cred-retry'"), 'nothing committed');
+
+        // Since 2.12.2 (audit ZNJ-v-I1): a store that cannot say whether a transaction is open is never replayed (it
+        // might be inside the caller's transaction), as issueFor() treats it.
+        $stateless        = ServiceCopy::with($this->revoker(), ['tokens' => new StatelessCredentialClientTokenStore($store)]);
+        $store->calls     = [];
+        $store->failUnits = 1;
+        $this->assertTransient(static fn (): int => $stateless->revokeByCredential('app-cred-retry'));
+        self::assertSame(1, $this->made($store->calls, 'inTransaction'));
+        self::assertSame(1, $stateless->revokeByCredential('app-cred-retry'), 'the caller retries');
     }
 
     /**

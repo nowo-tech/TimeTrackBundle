@@ -476,6 +476,7 @@ jobs:
           TIME_TRACK_TEST_DATABASE_URL: ${{ matrix.url }}
         run: php -d memory_limit=1G vendor/bin/phpunit --no-coverage --testsuite collation
 
+      # 2.12.2 (audit ZNJ-v-I4): ImportedClaimRescope too, so the MariaDB 11.8 cell replays the claim races (error 1020).
       - name: Race replays and the transaction runner on the real server
         if: env.HEAVY == 'true'
         timeout-minutes: 10
@@ -483,7 +484,7 @@ jobs:
           TIME_TRACK_TEST_DATABASE_URL: ${{ matrix.url }}
         run: >-
           php -d memory_limit=1G vendor/bin/phpunit --no-coverage
-          --filter 'LoadReadiness|TransactionRunner|TimeTrackRows|ImportedEntriesTest|EntriesIdempotencyRaceTest|BalanceLedgerChainTest|HostTimerApiDatabaseTest|DeviceFlowTest|HostEntitiesAcrossManagers|EntryOperations|DeviceExchangeClientApiTest|ImportedVoidTest'
+          --filter 'LoadReadiness|TransactionRunner|TimeTrackRows|ImportedEntriesTest|EntriesIdempotencyRaceTest|BalanceLedgerChainTest|HostTimerApiDatabaseTest|DeviceFlowTest|HostEntitiesAcrossManagers|EntryOperations|DeviceExchangeClientApiTest|ImportedVoidTest|ImportedClaimRescope'
           tests/Functional
 
   rollback-clients:

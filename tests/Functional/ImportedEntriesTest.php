@@ -37,6 +37,7 @@ use Nowo\TimeTrackBundle\Tests\Support\InMemoryActiveTimerRepository;
 use Nowo\TimeTrackBundle\Tests\Support\InMemoryTimeEntryRepository;
 use Nowo\TimeTrackBundle\Tests\Support\RacingImportedTimeEntryRepository;
 use Nowo\TimeTrackBundle\Tests\Support\RacingImportedTimeEntryStore;
+use Nowo\TransactionContract\TransientStorageFailure;
 use PHPUnit\Framework\Attributes\DataProvider;
 use stdClass;
 use Symfony\Component\Clock\MockClock;
@@ -332,6 +333,87 @@ final class ImportedEntriesTest extends FunctionalTestCase
         self::assertNull($this->repository()->findByExternal(self::SOURCE, 'e-2'));
     }
 
+    /**
+     * Since 2.12.2 (audit ZNJ-v-I4): outside a host transaction a transient failure (MariaDB 11.6.2+ error 1020, a
+     * deadlock) replays the whole batch, up to three attempts in all; the events go out once, for the attempt that
+     * committed.
+     */
+    public function testATransientFailureReplaysTheBatchOutsideAHostTransaction(): void
+    {
+        $racing                 = new RacingImportedTimeEntryRepository($this->repository());
+        $racing->transientSaves = 1;
+        $result                 = (new ImportedTimeEntryWriter($racing, $this->dispatcher))->upsertMany([[$this->user, $this->data('e-1')], [$this->user, $this->data('e-2', task: 'task-2')]]);
+
+        self::assertSame(2, $result->created);
+        self::assertSame(2, $racing->saveAllCalls, 'replayed once');
+        self::assertCount(2, $this->events, 'one event per row, from the attempt that committed');
+        $this->clearEntityManagers();
+        foreach (['e-1', 'e-2'] as $id) {
+            $owner = $this->repository()->findByExternal(self::SOURCE, $id)?->getUser();
+            self::assertInstanceOf(AppUser::class, $owner, 'written with the owner re-attached');
+            self::assertSame($this->user->getId(), $owner->getId());
+        }
+
+        // Fails on every attempt: the last failure reaches the caller after three attempts, nothing written.
+        $racing                 = new RacingImportedTimeEntryRepository($this->repository());
+        $racing->transientSaves = 5;
+        $this->assertTransientImport(fn (): mixed => (new ImportedTimeEntryWriter($racing))->upsert($this->user, $this->data('e-3')));
+        self::assertSame(ImportedTimeEntryWriter::TRANSIENT_ATTEMPTS, $racing->saveAllCalls);
+        self::assertNull($this->repository()->findByExternal(self::SOURCE, 'e-3'));
+
+        // A store left unusable by the failure is not replayed.
+        $racing                       = new RacingImportedTimeEntryRepository($this->repository());
+        $racing->transientSaves       = 1;
+        $racing->unusableAfterFailure = true;
+        $this->assertTransientImport(fn (): mixed => (new ImportedTimeEntryWriter($racing))->upsert($this->user, $this->data('e-3')));
+        self::assertSame(1, $racing->saveAllCalls);
+        self::assertNull($this->repository()->findByExternal(self::SOURCE, 'e-3'));
+    }
+
+    /**
+     * Audit ZNO-L1: the events go out once, after the batch committed. A listener's transient failure reaches the caller
+     * as it is: the committed batch is never replayed (which would have answered every row Unchanged).
+     */
+    public function testAListenersTransientFailureIsNeverReplayed(): void
+    {
+        $this->writer()->upsert($this->user, $this->data('e-1'));
+        $dispatcher = new EventDispatcher();
+        $outcomes   = [];
+        $dispatcher->addListener(TimeTrackEvents::TIME_ENTRY_IMPORTED, static function (TimeEntryImportedEvent $event) use (&$outcomes): void {
+            $outcomes[] = $event->getOutcome();
+        }, 10);
+        $dispatcher->addListener(TimeTrackEvents::TIME_ENTRY_IMPORTED, static function (TimeEntryImportedEvent $event): void {
+            if ($event->getOutcome() === ImportedTimeEntryOutcome::Created) {
+                throw new TransientStorageFailure(1); // e.g. the listener's own write lost a deadlock
+            }
+        });
+        $racing = new RacingImportedTimeEntryRepository($this->repository());
+
+        $this->assertTransientImport(fn (): mixed => (new ImportedTimeEntryWriter($racing, $dispatcher))->upsertMany([[$this->user, $this->data('e-1', seconds: 1800)], [$this->user, $this->data('e-2', task: 'task-2')]]));
+
+        self::assertSame(1, $racing->saveAllCalls, 'the committed batch is not replayed');
+        self::assertSame([ImportedTimeEntryOutcome::Updated, ImportedTimeEntryOutcome::Created], $outcomes, 'the outcomes of the attempt that committed, once');
+        $this->clearEntityManagers();
+        self::assertSame(1800, $this->repository()->findByExternal(self::SOURCE, 'e-1')?->getDurationSeconds());
+        self::assertNotNull($this->repository()->findByExternal(self::SOURCE, 'e-2'), 'created, and committed');
+    }
+
+    public function testInsideAHostTransactionATransientFailureIsRethrownAtOnce(): void
+    {
+        $connection             = $this->entityManager()->getConnection();
+        $racing                 = new RacingImportedTimeEntryRepository($this->repository());
+        $racing->transientSaves = 1;
+        $connection->beginTransaction();
+        try {
+            $this->assertTransientImport(fn (): mixed => (new ImportedTimeEntryWriter($racing))->upsert($this->user, $this->data('e-1')));
+            self::assertTrue($connection->isTransactionActive(), 'the host transaction is left to the host');
+        } finally {
+            $connection->rollBack(); // @phpstan-ignore frankenphp.worker.noRollbackAfterNestedBegin (the test plays the host's own transaction)
+        }
+        self::assertSame(1, $racing->saveAllCalls, 'not replayed');
+        self::assertNull($this->repository()->findByExternal(self::SOURCE, 'e-1'));
+    }
+
     public function testAttachUserReturnsAManagedUser(): void
     {
         $repository = $this->repository();
@@ -614,6 +696,16 @@ final class ImportedEntriesTest extends FunctionalTestCase
     public function testTheContainerWiresTheRepositoryAlias(): void
     {
         self::assertInstanceOf(DoctrineOrmTimeEntryRepository::class, self::getContainer()->get(TimeEntryRepositoryInterface::class));
+    }
+
+    private function assertTransientImport(callable $call): void
+    {
+        try {
+            $call();
+            self::fail('Expected a transient storage failure.');
+        } catch (TransientStorageFailure) {
+            $this->addToAssertionCount(1);
+        }
     }
 
     private function writer(): ImportedTimeEntryWriter

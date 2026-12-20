@@ -298,9 +298,10 @@ final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
      * - The revocation holds the row lock first: the issue's `lockRowById()` waits, then finds the session gone and mints
      *   nothing.
      *
-     * A failure commits nothing (retry safe). Since 2.12.1 (audit ZNJ-L1), outside a transaction of the caller (a store
-     * that implements {@see TransactionStateClientTokenRepositoryInterface} and has none open, or a store without that
-     * capability) a {@see TransientStorageFailure} replays the unit, up to {@see self::CREDENTIAL_ATTEMPTS} attempts
+     * A failure commits nothing (retry safe). Since 2.12.1 (audit ZNJ-L1), outside a transaction of the caller (since
+     * 2.12.2, audit ZNJ-v-I1, only a store that implements {@see TransactionStateClientTokenRepositoryInterface} and has
+     * none open; a store without that capability is never replayed, as {@see DesktopUpdateCredentials::issueFor()} treats
+     * it) a {@see TransientStorageFailure} replays the unit, up to {@see self::CREDENTIAL_ATTEMPTS} attempts
      * in all. Each attempt opens a fresh read view. That covers MariaDB 11.6.2+ with `innodb_snapshot_isolation=ON` (the
      * 11.8 default): there the delete meets the update credential an issue committed after the unit's first read, and
      * fails with error 1020. It also covers the retry-safe deadlocks of two time sessions of one credential on one device
@@ -338,7 +339,8 @@ final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
         };
 
         // Audit ZNJ-L1: outside the caller's transaction a transient failure is replayed (a fresh read view each time).
-        $outermost = !$store instanceof TransactionStateClientTokenRepositoryInterface || !$store->isTransactionActive();
+        // Since 2.12.2 (audit ZNJ-v-I1) only when the store says no transaction is open, as issueFor() decides it.
+        $outermost = $store instanceof TransactionStateClientTokenRepositoryInterface && !$store->isTransactionActive();
         for ($attempt = 1;; ++$attempt) {
             try {
                 return $store->inTransaction($unit);

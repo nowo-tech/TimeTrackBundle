@@ -71,6 +71,12 @@ interface ImportedTimeEntryStoreInterface extends PaginatedTimeEntryRepositoryIn
      * written again within the same call. False when the failure left it unusable (the Doctrine store: the entity
      * manager is still closed because no `ManagerRegistry` reset it) or when a host transaction is still open (its
      * snapshot may hide the concurrent row, and some platforms abort it): the writer then rethrows instead of retrying.
+     *
+     * Since 2.12.2 (audit ZNJ-v-I4) the writer also asks it before a batch's first attempt, and again after a
+     * `TransientStorageFailure`: only a batch that started with true (no host transaction open) is replayed. After a
+     * failed attempt, true also promises that the store forgot what that attempt loaded or changed (the Doctrine store:
+     * the runner detaches those rows, or the private manager is replaced), so the replay reads every row again from
+     * the database instead of an in-memory copy the rollback left behind (audit ZNO-I1).
      */
     public function canRetryAfterFailedSave(): bool;
 }
