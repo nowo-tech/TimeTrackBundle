@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+  - [Added (2.13.0, unreleased)](#added-2130-unreleased)
+  - [Security (2.13.0, unreleased)](#security-2130-unreleased)
+  - [Tests (2.13.0, unreleased)](#tests-2130-unreleased)
+  - [Dependencies (2.13.0, unreleased)](#dependencies-2130-unreleased)
+  - [Documentation (2.13.0, unreleased)](#documentation-2130-unreleased)
 - [[2.12.2] - 2026-12-20](#2122---2026-12-20)
   - [Fixed (2.12.2, unreleased)](#fixed-2122-unreleased)
   - [Changed (2.12.2, unreleased)](#changed-2122-unreleased)
@@ -343,6 +348,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Documentation](#documentation-12)
 
 ## [Unreleased]
+
+### Added (2.13.0, unreleased)
+
+- **What the device token exchange may give, per scope family.** `client_api.device_flow.scope_families.<key>.exchange`:
+  `allowed` (default, as before), `limited` (only the scopes of `exchange_scopes`) or `denied`. For a family of a host's
+  own `DeviceScopeFamilyProviderInterface`, two optional arguments of `DeviceScopeFamily` (`$exchange`, a
+  `DeviceFamilyExchange`, and `$exchangeScopes`). An exchange scope that the family does not have, an empty list or a list
+  without `limited` fails the container build.
+- **`refused: "approval_required"`** in the answer of `POST device/exchange` (`DeviceFamilyExchangeService::APPROVAL_REQUIRED`):
+  the person may use the family, but only by approving this device. Audited as `device_denied` with that reason.
+- `DeviceAuthorizationService::preselectedFamilies()`: the families an approval page ticks beforehand, for hosts with
+  their own page.
+- `ClientSessionRecord::$scopes` (optional): the scopes of a session, filled by the bundle's store.
+
+### Security (2.13.0, unreleased)
+
+- A host can now make sure that a stolen time-tracking token never becomes a token of a sensitive family: with
+  `exchange: denied` only the person's approval gives one. Opt-in: set it on every family that opens stored secrets.
+- The default approval page does not tick a `denied` family beforehand.
+- An exchange of a `limited` family does not revoke a token of the device that holds more scopes than it gives.
+
+### Tests (2.13.0, unreleased)
+
+- Functional: denied, limited and default families from the configuration and from a host's provider, the person's own
+  refusals first, approved tokens kept and renewed, the other ways to a token, the approval page, people taking turns in
+  one kernel and an approval during an exchange. Unit: every mistake in the options.
+
+### Dependencies (2.13.0, unreleased)
+
+- `twig/twig` 3.32.1 in the root and demo locks (security fixes).
+
+### Documentation (2.13.0, unreleased)
+
+- Spec 016; CONFIGURATION, USAGE, CLIENT-API, SECURITY, CONCURRENCY and UPGRADING "To 2.13.0".
 
 ## [2.12.2] - 2026-12-20
 

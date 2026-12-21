@@ -8,6 +8,7 @@
 - [Client API](#client-api)
 - [Desktop update credential (2.12)](#desktop-update-credential-212)
 - [Device token exchange (2.9)](#device-token-exchange-29)
+  - [Families the exchange may not give (2.13)](#families-the-exchange-may-not-give-213)
 - [Voiding imported time (2.9)](#voiding-imported-time-29)
 - [Sliding sessions and multi-family approval (2.7)](#sliding-sessions-and-multi-family-approval-27)
 - [Client capabilities (2.4)](#client-capabilities-24)
@@ -219,6 +220,44 @@ token** without an approval page, so it is held to the device-flow rules of 2.7.
   revocation then also fails stays in the host's list (logged, `device_credential_orphaned`): the host's minter should
   also expire credentials no token uses.
 
+### Families the exchange may not give (2.13)
+
+**Threat.** Whoever holds a stolen `time` token gets, by one call of the exchange, a token of every family its owner may
+use, with every scope, and the owner approves nothing. That is acceptable for modules as sensitive as time tracking, not
+for one that opens stored secrets. The capabilities provider cannot help: it answers for the person, on the approval page
+too.
+
+**Control.** `exchange: denied` (or `limited` with `exchange_scopes`) on the family, in the configuration or in
+`DeviceScopeFamily`. **Set `denied` on every family that opens secrets.** The default stays `allowed`, so an upgrade
+protects nothing by itself. Every way to a token of such a family:
+
+| Way | With `denied` | With `limited` |
+| --- | --- | --- |
+| `POST device/exchange` (and `DeviceFamilyExchangeService::exchange()`) | refused `approval_required`, nothing minted, nothing rotated | the named scopes only; more is cut down; none left: `approval_required` |
+| `POST device/code` + approval + `POST device/token` | the person approves the family; not ticked beforehand when several are offered | the person approves the family; every scope |
+| `device/code` with a Bearer link token (a family added to a device) | the same approval, by the link token's owner only; the link gives nothing by itself | the same |
+| `POST login` | `time` tokens only, always | the same |
+| A token of another family, a desktop update credential | cannot exchange (`403` / `401`) | the same |
+| Renewal by use (`clients.session_sliding`) | the same token, never more scopes, up to `session_absolute_ttl` | the same |
+| Your own code calling `ClientAuthService::issueFamilyToken()` | not covered: ask the person first | not covered |
+
+- **Issued tokens.** The setting is a rule for new tokens: a token issued before keeps working and is still renewed by
+  use. When you turn it on for a family that the exchange already gave, revoke those sessions.
+- **No downgrade.** An exchange never revokes the device's token of a refused family, nor one that holds more than a
+  limited family's exchange gives. A custom token store whose `findDeviceSessions()` leaves
+  `ClientSessionRecord::$scopes` null cannot tell: there a limited family rotates every token of the device, as before.
+- **What the answer tells.** `approval_required` is given only after the person's own refusals, so it says that the family
+  is registered and the person may use it: what the grant itself told before, and what `GET me/capabilities` lists for
+  the same token (that route for the request's tenant context, the exchange for any of them, as before).
+- **Fails closed.** A scope the family does not have, an empty list or a list without `limited` never means "everything":
+  the container build fails (a provider's family throws). A family gone between the checks is `unknown_family`.
+- **Audit.** `device_denied` with reason `approval_required`, the family and the device key; many of them for one device
+  are worth an alert.
+- **Residual.** The approval is as strong as the person's web session: a thief who also holds that session can approve.
+  Put a re-authentication in front of the approval page for such families. A stolen `time` token can still start a device
+  request linked to the device, so the page asks the person about a request they did not start: hence the unticked box.
+  A request for that family alone has no box, only the page that names it and its Approve button.
+
 ## Voiding imported time (2.9)
 
 `imports.voidable` (off by default) lets a manager **void** imported time (ClickUp, Jira, …) instead of deleting it
@@ -315,7 +354,8 @@ Since 2.2.0 (Beacon Desktop BD-2, Beacon constraints R3, R4, R7):
   The family is compared in PHP (`===`), never in a SQL `WHERE`, so no collation can widen it.
 - **No new way to get a token.** Family tokens are issued only through the device flow, after the signed-in user's
   approval on a page that names the family (one family per approval); the password `login` always issues `time`
-  tokens. The time API's `logout` revokes `time` tokens only; a family API revokes its own through
+  tokens. Since 2.9 the opt-in [device token exchange](#device-token-exchange-29) issues them without that page, except
+  for the families that [limit or deny it](#families-the-exchange-may-not-give-213) (2.13). The time API's `logout` revokes `time` tokens only; a family API revokes its own through
   `ClientFamilyTokenAuthenticator::revoke()`.
 - **Same checks for every family.** The family authenticator runs the time API's checks in the same order (per-IP and
   per-token limits, account status through the user checker, the host credential state on every request) before the

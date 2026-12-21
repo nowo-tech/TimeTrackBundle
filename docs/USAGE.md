@@ -718,6 +718,49 @@ exchange is refused after the approval (account disabled, family unregistered), 
 the device still gets `access_denied`). It must be idempotent and must not throw for an unknown id. Either way the
 refusal is audited as `device_denied` with the credential id (twice when two polls race, audit ZCC-I3).
 
+### What the token exchange may give (2.13)
+
+With `client_api.device_flow.exchange.enabled`, a device that holds a `time` token gets the tokens of the other families
+with no approval page. For a family that opens something sensitive, say how much of it may be given that way:
+
+```yaml
+scope_families:
+    vault:
+        label: Vault
+        scopes: { 'vault:list': 'List your items', 'vault:reveal': 'Reveal a password' }
+        exchange: denied                    # allowed (default) | limited | denied
+    notes:
+        label: Notes
+        scopes: { 'notes:read': 'Read your notes', 'notes:write': 'Edit your notes' }
+        exchange: limited
+        exchange_scopes: ['notes:read']     # with limited only
+```
+
+or, for a family of your own provider (the interface did not change; without the new arguments a family is `allowed`):
+
+```php
+use Nowo\TimeTrackBundle\Enum\DeviceFamilyExchange;
+
+yield new DeviceScopeFamily('vault', 'Vault', $vaultScopes, DeviceFamilyExchange::Denied);
+yield new DeviceScopeFamily('notes', 'Notes', $notesScopes, DeviceFamilyExchange::Limited, ['notes:read']);
+```
+
+- **Refused:** the exchange answers `{"family": "vault", "refused": "approval_required"}`; the client then starts the
+  device flow for that family ([CLIENT-API](CLIENT-API.md#changes-in-213-families-that-need-an-approval)).
+- **Limited:** the exchange cuts the asked scopes down to the named ones, as it drops an unknown scope.
+- **Tokens already issued** keep working and are still renewed by use (`clients.session_sliding`), whoever gave them;
+  the exchange does not rotate them away. A new setting revokes nothing: to end the tokens an exchange gave before,
+  revoke those sessions (`ClientTokenRevoker::revokeById()`).
+- **The approval page** offers a `denied` family without ticking it. If you render your own page
+  (`default_page: false`), tick `DeviceAuthorizationService::preselectedFamilies($approvable)`, where `$approvable` is
+  the answer of `approvableFamilies()`.
+- **Your own sign-in routes:** the setting covers the bundle's routes. A host application that issues family tokens itself
+  (`ClientAuthService::issueFamilyToken()`, for example behind an in-app sign-in form) must ask the person about such a
+  family separately before it does.
+- A mistake in the configuration fails the container build. In a provider, `DeviceScopeFamily` throws an
+  `InvalidArgumentException` when it is built, so every device request fails until it is fixed: build your families once in
+  a test.
+
 ### Two approvals chained by the app (Q-BD-6)
 
 1. The app signs in for time as today: `POST /api/time-track/v1/device/code {clientType, clientName}`.

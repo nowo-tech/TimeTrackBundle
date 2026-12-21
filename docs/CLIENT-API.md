@@ -10,6 +10,7 @@ defaults (`clients.routes.*`, `route_prefix`). Host wiring: [USAGE](USAGE.md#hos
 
 - [Paths and versions (1.29)](#paths-and-versions-129)
 - [Account check on every token use (1.29)](#account-check-on-every-token-use-129)
+- [Changes in 2.13 (families that need an approval)](#changes-in-213-families-that-need-an-approval)
 - [Changes in 2.12 (desktop update credential)](#changes-in-212-desktop-update-credential)
   - [Issuance and rotation](#issuance-and-rotation)
   - [Use: the updater route only](#use-the-updater-route-only)
@@ -198,6 +199,35 @@ after the token lookup and before the last-used update, `ClientCredentialStateIn
 check. Options:
 [CONFIGURATION](CONFIGURATION.md#client-api-129).
 
+## Changes in 2.13 (families that need an approval)
+
+Additive. A host application may say, per scope family, how much `POST device/exchange` gives without an approval by the
+person: every scope (the default), some scopes or nothing. No route, field or status changes; there is one new value of
+`refused`.
+
+```json
+{"families": [
+  {"family": "vault", "refused": "approval_required"},
+  {"family": "notes", "accessToken": "…", "expiresAt": "2026-12-28T10:00:00+00:00", "scopes": ["notes:read"]}
+]}
+```
+
+- **`approval_required`**: the person may use this family, but this device needs their approval for it, or for the
+  scopes asked. Offer "Approve this device for Vault in the browser" and start the device flow: `POST device/code` with
+  `family` and `scopes` (or `families`) and the device's `time` token as Bearer link, then poll `device/token`. Asking the
+  exchange again gives the same answer: do not retry it.
+- The other reasons come first and mean what they did: a person who may not use the family gets `not_allowed` or
+  `feature_off`, a family the host does not register `unknown_family`. An approval would not help there.
+- **Fewer scopes than asked:** when only some scopes are given without an approval, the others are left out of the
+  answer, as unknown scopes are. Read `scopes`; for the rest, use the device flow.
+- **Keep the approved token.** A token the person approved keeps working, and is renewed by use as before, when the
+  exchange refuses its family. When the exchange gives fewer scopes than that token holds, it does not revoke it either:
+  do not replace it with the narrower one, and do not ask the exchange for that family while it is valid.
+- **Approval page:** a family that the exchange never gives is offered but not ticked beforehand. Expect
+  `access_denied` for it when the person leaves it unticked.
+- A client written for 2.9–2.12 hides the module on any `refused` value, which stays a safe answer to the new one. Treat a
+  value you do not know the same way.
+
 ## Changes in 2.12 (desktop update credential)
 
 Additive. Off by default: a host turns it on with `client_api.update_credential.enabled: true`. Off, nothing is issued,
@@ -385,7 +415,9 @@ Content-Type: application/json
   - `unknown_family`: not registered, `time` (never exchanged), or none of the asked scopes is the family's;
   - `feature_off`: switched off where the person works (only when the host's provider also implements
     `ClientCapabilityRefusalReasonInterface` and says so);
-  - `not_allowed`: anything else the provider refuses (role, permission, membership; a failing provider too).
+  - `not_allowed`: anything else the provider refuses (role, permission, membership; a failing provider too);
+  - `approval_required` (2.13): the person may use it, but only by approving this device
+    ([Changes in 2.13](#changes-in-213-families-that-need-an-approval)).
 
 `200`, `Cache-Control: no-store, private`, one answer per asked family, in the order asked:
 
@@ -442,7 +474,8 @@ exchanged for (`expiresAt` ≤ the time token's expiry).
   `200` (a second call within the window is `409`: keep what you have, retry after `Retry-After` only if you lost it).
 - On `404`, fall back to the device flow approval page (`device/code` with `families`) once.
 - Store each family's `accessToken` with its `expiresAt`; replace the family's previous token (it was revoked).
-- `401` → sign in again. `refused` → hide that module (`feature_off`: "switched off by your organisation").
+- `401` → sign in again. `refused` → hide that module (`feature_off`: "switched off by your organisation";
+  `approval_required`, 2.13: offer the approval in the browser).
 
 ## Changes in 2.8 (timesheets in the request's context, host balance, contract §10.2)
 
@@ -526,7 +559,7 @@ Additive (Beacon Desktop request, Q-BD-6 option B). A 2.6 client changes nothing
 ```
 
 The approval page shows one checkbox per offered family the person may use (the host's capabilities provider decides),
-all ticked; only the ticked ones are approved. Nothing ticked, or Deny, denies every family.
+all ticked (since 2.13 not those the token exchange never gives); only the ticked ones are approved. Nothing ticked, or Deny, denies every family.
 
 `POST device/token {deviceCode, scopeFamily?}` — `scopeFamily` defaults to the request's first family:
 

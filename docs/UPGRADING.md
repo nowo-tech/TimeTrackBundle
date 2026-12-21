@@ -2,6 +2,7 @@
 
 ## Table of contents
 
+- [To 2.13.0](#to-2130)
 - [To 2.12.2](#to-2122)
 - [To 2.12.1](#to-2121)
 - [To 2.12.0](#to-2120)
@@ -150,6 +151,26 @@
 - [To 1.3.0](#to-130)
   - [Twig Extra Bundle (REQ-TWIG-004)](#twig-extra-bundle-req-twig-004)
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
+
+## To 2.13.0
+
+From **2.12.2** (additive: no schema change; with nothing configured every answer is the one of 2.12.2).
+
+- **Decide per family (recommended with the device token exchange on).** `POST device/exchange` gives a `time` token's
+  holder every family its owner may use, with every scope and no approval. For a family that opens stored secrets, set
+  `exchange: denied` (or `limited` with `exchange_scopes`) in `client_api.device_flow.scope_families.<key>`, or pass
+  `DeviceFamilyExchange::Denied` as the fourth argument of `DeviceScopeFamily` in your provider
+  ([USAGE](USAGE.md#what-the-token-exchange-may-give-213)). The upgrade alone protects nothing.
+- **Before you set it on a family already in use:** clients get `refused: "approval_required"` and must send the person
+  to the approval page; older clients hide the module. Tokens the exchange gave before stay valid and are renewed by use:
+  revoke those sessions if you do not want that.
+- **Your own approval page** (`default_page: false`): tick only `DeviceAuthorizationService::preselectedFamilies()` of the
+  families you show, so a `denied` family is not ticked beforehand.
+- **Your own sign-in routes** that call `ClientAuthService::issueFamilyToken()` are not covered by the setting.
+- **Custom token stores:** fill the new optional `ClientSessionRecord::$scopes` in `findDeviceSessions()`. Without it, an
+  exchange of a `limited` family also replaces a token with more scopes that the person approved.
+- `DeviceScopeFamilyProviderInterface`, `DeviceClientTokenRepositoryInterface` and every other public interface are
+  unchanged.
 
 ## To 2.12.2
 
