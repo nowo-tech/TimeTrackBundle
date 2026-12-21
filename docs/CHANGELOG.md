@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+  - [Added (2.13.0, unreleased)](#added-2130-unreleased)
+  - [Changed (2.13.0, unreleased)](#changed-2130-unreleased)
+  - [Security (2.13.0, unreleased)](#security-2130-unreleased)
+  - [Tests (2.13.0, unreleased)](#tests-2130-unreleased)
+  - [Dependencies (2.13.0, unreleased)](#dependencies-2130-unreleased)
+  - [Documentation (2.13.0, unreleased)](#documentation-2130-unreleased)
 - [[2.12.2] - 2026-12-20](#2122---2026-12-20)
   - [Fixed (2.12.2, unreleased)](#fixed-2122-unreleased)
   - [Changed (2.12.2, unreleased)](#changed-2122-unreleased)
@@ -343,6 +349,73 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Documentation](#documentation-12)
 
 ## [Unreleased]
+
+### Added (2.13.0, unreleased)
+
+- **What the device token exchange may give, per scope family.** `client_api.device_flow.scope_families.<key>.exchange`:
+  `allowed` (default, as before), `limited` (only the scopes of `exchange_scopes`) or `denied`. For a family of a host's
+  own `DeviceScopeFamilyProviderInterface`, two optional arguments of `DeviceScopeFamily` (`$exchange`, a
+  `DeviceFamilyExchange`, and `$exchangeScopes`). An exchange scope that the family does not have, an empty list or a list
+  without `limited` fails the container build.
+- **`refused: "approval_required"`** in the answer of `POST device/exchange` (`DeviceFamilyExchangeService::APPROVAL_REQUIRED`):
+  the person may use the family, but only by approving this device. Audited as `device_denied` with that reason.
+- `DeviceAuthorizationService::preselectedFamilies()`: the families an approval page ticks beforehand, for hosts with
+  their own page.
+- **`DeviceAuthorizationService::approve(..., array $confirmed = [])`**: the `denied` families the person confirmed one by
+  one, and `needsConfirmation($family)`, which says whether a family needs that. A `denied` family that is not in
+  `$confirmed` is left out, whatever `$families` says (`DeviceAuthorizationRefusedException::NOT_CONFIRMED`,
+  `scope_family_not_confirmed`).
+- `ClientSessionRecord::$scopes` and `$expiresAt` (optional): the scopes and the expiry of a session, filled by the
+  bundle's store.
+
+### Changed (2.13.0, unreleased)
+
+- The approval page shows a request for one `denied` family with its own unticked box. Approve with nothing ticked denies
+  the request, as before, and now says that nothing was ticked.
+- The approval page shows the name the app gave itself in quotes, as the app's own claim ("An app that calls itself …"),
+  in the seven shipped languages.
+- `DeviceAuthorizationService::poll()` (`POST device/token`) replays a transient failure once, from the start and in a
+  fresh transaction, when no transaction is open on the bundle's connection (`DeviceAuthorizationService::POLL_ATTEMPTS`).
+  On MariaDB 11.6.2+ (`innodb_snapshot_isolation=ON`, the 11.8 LTS default) a poll that waited for the lock of a device
+  being revoked failed with error 1020 (`TransientStorageFailure`) instead of answering `expired_token` as MySQL and
+  PostgreSQL do; the replay reads the device again and answers `expired_token`, and never gives a token for the revoked
+  device. A deadlock or lock wait timeout is replayed once too. Inside the caller's transaction the failure is rethrown at
+  once. A failed attempt commits nothing.
+
+### Security (2.13.0, unreleased)
+
+- A host can now make sure that a stolen time-tracking token never becomes a token of a sensitive family by itself: with
+  `exchange: denied` the bundle's routes give one only after the person confirmed that very family. Opt-in: set it on every
+  family that opens stored secrets. A host's own code that issues tokens or fills `$confirmed` must ask the person itself.
+- The default approval page never ticks a `denied` family beforehand.
+- An exchange of a `limited` family does not revoke a token of the device that holds more scopes than it gives.
+- A device request ends with the device that linked it: after a sign-out, a revocation or the expiry of the device's
+  sessions, a pending request cannot be approved and an approved one gives no token (`expired_token`); credentials created
+  for it are revoked (audit reason `device_session_ended`). Before (since 2.9.0) such a request still connected the device
+  again within its lifetime.
+- An exchange that waited for its lock obeys the setting of that moment, not the one it read before the wait.
+- The name of the requesting app loses invisible and direction characters and line separators, when stored and when shown,
+  and cannot end the quotation the page puts around it. A name with nothing visible left becomes the kind of client.
+
+### Tests (2.13.0, unreleased)
+
+- Functional: denied, limited and default families from the configuration and from a host's provider, the person's own
+  refusals first, approved tokens kept and renewed, the other ways to a token, the approval page, people taking turns in
+  one kernel and an approval during an exchange. Unit: every mistake in the options.
+- Functional: the confirmation of a `denied` family on the page and by a host's code, requests of an ended device, a
+  setting that changes during an exchange, the name shown as a claim. Database: another process fetches a token while the
+  device is being revoked.
+- Functional: a transient failure of the poll is replayed once outside the caller's transaction, reaches the caller after
+  the second one with the request still approved, and is rethrown at once inside the caller's transaction. The database
+  test of the poll waiting for a revocation passes on MariaDB 11.8 (it failed there with error 1020).
+
+### Dependencies (2.13.0, unreleased)
+
+- `twig/twig` 3.32.1 in the demo lock (security fixes).
+
+### Documentation (2.13.0, unreleased)
+
+- Spec 016; CONFIGURATION, USAGE, CLIENT-API, SECURITY, CONCURRENCY and UPGRADING "To 2.13.0".
 
 ## [2.12.2] - 2026-12-20
 

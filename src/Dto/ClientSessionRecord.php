@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\TimeTrackBundle\Dto;
 
+use DateTimeImmutable;
 use Nowo\TimeTrackBundle\Enum\ClientType;
 
 /**
@@ -20,6 +21,9 @@ final readonly class ClientSessionRecord
      * @param string $scopeFamily Since 2.2.0: scope family of the session (`time` for every older row)
      * @param string|null $deviceKey Since 2.9.0: device key of the session (null = not read, or issued without one: the
      *                               session id then stands for its device)
+     * @param list<string>|null $scopes Since 2.13.0: granted scope values as stored (null = not read, or a `time` token
+     *                                  issued without a scope list)
+     * @param DateTimeImmutable|null $expiresAt Since 2.13.0: expiry of the session (null = not read)
      */
     public function __construct(
         public string $id,
@@ -28,6 +32,8 @@ final readonly class ClientSessionRecord
         public ClientType $clientType,
         public string $scopeFamily = 'time',
         public ?string $deviceKey = null,
+        public ?array $scopes = null,
+        public ?DateTimeImmutable $expiresAt = null,
     ) {
     }
 }

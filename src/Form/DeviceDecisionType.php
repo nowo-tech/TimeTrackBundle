@@ -52,14 +52,14 @@ final class DeviceDecisionType extends AbstractType
         if ($families === []) {
             return;
         }
-        // Since 2.7.0 (Q-BD-6 option B): one checkbox per family the user may approve, all ticked; only the ticked
-        // families posted are approved (deny by default).
+        // Since 2.7.0 (Q-BD-6 option B): one checkbox per family the user may approve, all ticked (since 2.13.0 those of
+        // the option `ticked`, when given); only the ticked families posted are approved (deny by default).
         $choice = [
             'choices'                   => $families,
             'expanded'                  => true,
             'multiple'                  => true,
             'required'                  => false,
-            'data'                      => array_values($families),
+            'data'                      => $options['ticked'] ?? array_values($families),
             'label'                     => 'device.families',
             'help'                      => 'device.families_help',
             'translation_domain'        => 'NowoTimeTrackBundle',
@@ -88,7 +88,8 @@ final class DeviceDecisionType extends AbstractType
 
     /**
      * POST, CSRF on (`csrf_token_id` required), `id_suffix` keeps the two forms' HTML ids unique. Since 2.7.0 `families`
-     * (label => family key) adds one checkbox per family of a multi-family request (approve form only).
+     * (label => family key) adds one checkbox per family of a multi-family request (approve form only). Since 2.13.0
+     * `ticked` lists the family keys ticked beforehand (null = all).
      */
     #[Override]
     public function configureOptions(OptionsResolver $resolver): void
@@ -99,11 +100,13 @@ final class DeviceDecisionType extends AbstractType
             'csrf_field_name' => '_token',
             'id_suffix'       => 'decision',
             'families'        => [],
+            'ticked'          => null,
         ]);
         $resolver->setRequired('csrf_token_id');
         $resolver->setAllowedTypes('csrf_token_id', 'string');
         $resolver->setAllowedTypes('id_suffix', 'string');
         $resolver->setAllowedTypes('families', 'array');
+        $resolver->setAllowedTypes('ticked', ['null', 'array']);
     }
 
     /**

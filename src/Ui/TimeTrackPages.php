@@ -16,6 +16,7 @@ use Nowo\TimeTrackBundle\Entity\DeviceAuthorization;
 use Nowo\TimeTrackBundle\Entity\TimeEntry;
 use Nowo\TimeTrackBundle\Entity\TimeEntryRevision;
 use Nowo\TimeTrackBundle\Enum\ClientScope;
+use Nowo\TimeTrackBundle\Support\ClientName;
 use Nowo\TimeTrackBundle\TimeTrackBundle;
 use Nowo\UiKitBundle\View\Action;
 use Nowo\UiKitBundle\View\Column;
@@ -221,15 +222,15 @@ final readonly class TimeTrackPages
                 self::label('page.device'),
                 // Since 2.2.0 (Beacon Desktop BD-2): one family per approval, named in the intro.
                 $authorization->getScopeFamily() === DeviceScopeFamily::TIME
-                    ? self::label('device.confirm_intro', ['%client%' => $authorization->getClientName()])
-                    : self::label('device.confirm_intro_family', ['%client%' => $authorization->getClientName(), '%family%' => $this->families?->labelOf($authorization->getScopeFamily()) ?? $authorization->getScopeFamily()]),
+                    ? self::label('device.confirm_intro', ['%client%' => $this->claimedName($authorization)])
+                    : self::label('device.confirm_intro_family', ['%client%' => $this->claimedName($authorization), '%family%' => $this->families?->labelOf($authorization->getScopeFamily()) ?? $authorization->getScopeFamily()]),
                 [
                     new Action(kind: 'custom', label: self::label('device.approve'), method: 'POST', variant: 'primary', attributes: ['data-testid' => 'time-track-device-approve'], form: $approveForm),
                     new Action(kind: 'custom', label: self::label('device.deny'), method: 'POST', variant: 'secondary', attributes: ['data-testid' => 'time-track-device-deny'], form: $denyForm),
                 ],
             ),
             [new DetailSection(self::label('device.request'), [
-                new DetailItem(self::label('device.client_name'), $authorization->getClientName()),
+                new DetailItem(self::label('device.client_name'), '"' . $this->claimedName($authorization) . '"'),
                 new DetailItem(self::label('device.client_type'), self::label('reports.source_' . $authorization->getClientType()->value)),
                 new DetailItem(self::label('device.family'), $this->familyLabel($authorization->getScopeFamily())),
                 new DetailItem(self::label('device.scopes'), implode(', ', $this->scopeLabels($authorization))),
@@ -247,20 +248,35 @@ final readonly class TimeTrackPages
 
     /**
      * Since 2.7.0 (Q-BD-6 option B): device verification step 2 of a request offering several families: one checkbox per
-     * family the user may approve inside the Approve form (all ticked; primary action first), Deny in the header (POST,
+     * family the user may approve inside the Approve form (all ticked, since 2.13.0 but those whose device token exchange
+     * is denied; primary action first), Deny in the header (POST,
      * CSRF bound to action and request id, like {@see self::deviceConfirmPage()}).
+     *
+     * Since 2.13.0 (audit ZOD-M1) also for a request for one family whose exchange is denied: its own intro names the
+     * family, the kind of client and the time of the request.
      *
      * @param FormView $approveForm CSRF form of Approve with the `families` checkboxes
      * @param FormView $denyForm CSRF form of Deny
+     * @param string|null $clientType Since 2.13.0: translated kind of client, for the intro of a single family (null = the intro of several)
      */
-    public function deviceFamiliesPage(DeviceAuthorization $authorization, FormView $approveForm, FormView $denyForm): FormPage
+    public function deviceFamiliesPage(DeviceAuthorization $authorization, FormView $approveForm, FormView $denyForm, ?string $clientType = null): FormPage
     {
+        $params = [
+            '%client%'  => $this->claimedName($authorization),
+            '%network%' => $authorization->getIpPrefix() ?? '—',
+            '%expires%' => $authorization->getExpiresAt()->format('Y-m-d H:i'),
+        ];
+        $single = $clientType !== null && !$authorization->isMultiFamily();
+        if ($single) {
+            $params += [
+                '%type%'      => $clientType,
+                '%requested%' => $authorization->getCreatedAt()->format('Y-m-d H:i'),
+                '%family%'    => $this->families?->labelOf($authorization->getScopeFamily()) ?? $authorization->getScopeFamily(),
+            ];
+        }
+
         return new FormPage(
-            new PageHeader(self::label('page.device'), self::label('device.confirm_intro_families', [
-                '%client%'  => $authorization->getClientName(),
-                '%network%' => $authorization->getIpPrefix() ?? '—',
-                '%expires%' => $authorization->getExpiresAt()->format('Y-m-d H:i'),
-            ])),
+            new PageHeader(self::label('page.device'), self::label($single ? 'device.confirm_intro_tick' : 'device.confirm_intro_families', $params)),
             $approveForm,
             self::label('device.approve'),
             secondaryActions: [new Action(kind: 'custom', label: self::label('device.deny'), method: 'POST', variant: 'secondary', attributes: ['data-testid' => 'time-track-device-deny'], form: $denyForm)],
@@ -268,6 +284,14 @@ final readonly class TimeTrackPages
             layout: $this->layout(),
             attributes: ['data-testid' => 'time-track-device-families'],
         );
+    }
+
+    /**
+     * Since 2.13.0 (audit ZOD-L3): the name the app gave itself, safe between the quotation marks the texts put around it.
+     */
+    private function claimedName(DeviceAuthorization $authorization): string
+    {
+        return ClientName::quotable($authorization->getClientName(), $authorization->getClientType());
     }
 
     /**

@@ -305,6 +305,8 @@ tokens only and the context header is ignored, exactly as in 2.1.
 | `client_api.update_credential.ttl` | `15552000` | Lifetime in seconds from issue (180 days; 3600 s to 2 years); every sign-in of the device rotates it |
 | `client_api.update_credential.rate_limit.per_credential` / `per_ip` / `window_seconds` | `30` / `600` / `3600` | Updater checks per update credential and per client IP (IPv6: per /64) with update credentials, per window (60–86400 s; 0 = off); above it `429` with `Retry-After`. On top of `client_api.rate_limit.per_ip` |
 | `client_api.device_flow.scope_families` | `{}` | Extra scope families: `<key>: { label: <name>, scopes: { '<resource>:<action>': <label> } }`. Key: `[a-z][a-z0-9_]{0,31}`; scope: `<resource>:<action>` in lower case. `time` and the time scopes are TimeTrack's own and refused; a scope belongs to one family. Services implementing `DeviceScopeFamilyProviderInterface` (autoconfigured, tag `nowo_time_track.device_scope_family_provider`) add more |
+| `client_api.device_flow.scope_families.<key>.exchange` | unset (`allowed`) | Since 2.13.0: what `POST device/exchange` may give of the family from a `time` token, with no approval by the person. `allowed`: every scope; `limited`: only `exchange_scopes`; `denied`: nothing (refused `approval_required`), and the person confirms the family itself: its own unticked box on the approval page, the `$confirmed` argument of `approve()` for a host's own code. The device flow, where the person approves, still gives every scope. For a family of your own provider: the arguments `$exchange` and `$exchangeScopes` of `DeviceScopeFamily` ([USAGE](USAGE.md#what-the-token-exchange-may-give-213)) |
+| `client_api.device_flow.scope_families.<key>.exchange_scopes` | unset | Since 2.13.0: the scopes of the family the exchange may give, a non-empty list; with `exchange: limited` only. The container build fails on a scope the family does not have, an empty list, a list without `limited` and `limited` without a list. A later configuration file replaces the list but cannot remove it (`[]` and `null` fail too): to turn a `limited` family into a `denied` one, change the file that sets `exchange_scopes` |
 | `client_api.context.policy` | `null` | Service id implementing `ClientContextPolicyInterface`: turns the explicit tenant context on (asked on every request; it must never change the user's stored web context) |
 | `client_api.context.header` | `X-Client-Context` | Name of the context header (Beacon: `X-Beacon-Context`). Letters, digits and dashes; standard headers (`Authorization`, `Cookie`, …) are refused. Added to the CORS `Access-Control-Allow-Headers` when a policy is set |
 | `client_api.context.required` | `false` | `true`: a request without the header answers `400 context_required`; `false`: no header means no context |
@@ -326,6 +328,19 @@ nowo_time_track:
                     scopes:
                         'chat:read': 'Read your conversations'
                         'chat:write': 'Send messages'
+                vault:
+                    label: Vault
+                    scopes:
+                        'vault:list': 'List your items'
+                        'vault:reveal': 'Reveal a password'
+                    exchange: denied          # since 2.13.0: every device needs an approval
+                notes:
+                    label: Notes
+                    scopes:
+                        'notes:read': 'Read your notes'
+                        'notes:write': 'Edit your notes'
+                    exchange: limited         # since 2.13.0: without an approval, only these scopes
+                    exchange_scopes: ['notes:read']
         context:
             policy: App\TimeTrack\Client\OrganizationContextPolicy
             header: X-Beacon-Context

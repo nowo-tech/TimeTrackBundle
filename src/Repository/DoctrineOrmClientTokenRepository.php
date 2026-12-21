@@ -24,6 +24,7 @@ use Nowo\TransactionContract\TransientStorageFailure;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\Clock\NativeClock;
 
+use function array_filter;
 use function array_values;
 use function is_array;
 use function is_int;
@@ -39,7 +40,7 @@ use const SORT_STRING;
 final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepositoryInterface, CredentialClientTokenRepositoryInterface, ClientSessionRepositoryInterface, UserClientTokenRepositoryInterface, SlidingClientTokenRepositoryInterface, LockingDeviceClientTokenRepositoryInterface, LockingCredentialClientTokenRepositoryInterface, UpdateCredentialClientTokenRepositoryInterface, TransactionStateClientTokenRepositoryInterface
 {
     /** Since 2.10.0: the scalar columns of a session read (never the token hash). */
-    private const SESSION_COLUMNS = ['t.id AS id', 'IDENTITY(t.user) AS ownerId', 't.credentialId AS credentialId', 't.clientType AS clientType', 't.scopeFamily AS scopeFamily', 't.deviceKey AS deviceKey'];
+    private const SESSION_COLUMNS = ['t.id AS id', 'IDENTITY(t.user) AS ownerId', 't.credentialId AS credentialId', 't.clientType AS clientType', 't.scopeFamily AS scopeFamily', 't.deviceKey AS deviceKey', 't.scopes AS scopes', 't.expiresAt AS expiresAt'];
 
     /**
      * Receives the entity manager, the registry (worker-mode recovery) and the clock.
@@ -490,6 +491,8 @@ final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepo
             $clientType instanceof ClientType ? $clientType : ClientType::from(is_scalar($clientType) ? (string) $clientType : ''),
             is_string($row['scopeFamily'] ?? null) ? $row['scopeFamily'] : 'time',
             is_string($row['deviceKey'] ?? null) ? $row['deviceKey'] : null,
+            is_array($row['scopes'] ?? null) ? array_values(array_filter($row['scopes'], is_string(...))) : null,
+            ($row['expiresAt'] ?? null) instanceof DateTimeImmutable ? $row['expiresAt'] : null,
         );
     }
 }
