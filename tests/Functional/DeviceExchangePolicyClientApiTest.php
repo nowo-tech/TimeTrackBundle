@@ -255,18 +255,21 @@ final class DeviceExchangePolicyClientApiTest extends FunctionalTestCase
     /** An approved token handed out while an exchange of the same device runs is kept, and a denied family stays refused. */
     public function testAnApprovedTokenIssuedWhileAnExchangeRunsIsKept(): void
     {
-        $time      = $this->login();
+        $this->login();
         $deviceKey = $this->tokenRows('time')[0]->getId();
         $auth      = self::getContainer()->get(ClientAuthService::class);
         self::assertInstanceOf(ClientAuthService::class, $auth);
         $approved = null;
         $inner    = null;
-        // The third time read of the call is the replay claim, taken under the time token's row lock.
-        $this->hook->arm([3 => function () use ($auth, $deviceKey, &$approved, &$inner): void {
+        $locked   = false;
+        // The service reads the time twice: the rate limit before the lock, the replay claim under it.
+        $this->hook->arm([2 => function () use ($auth, $deviceKey, &$approved, &$inner, &$locked): void {
+            $locked   = $this->bundleEntityManager()->getConnection()->isTransactionActive();
             $approved = $auth->issueFamilyToken($this->user, ClientType::Desktop, 'approved-cred', 'notes', ['notes:read', 'notes:write'], $deviceKey)['token'];
             $inner    = $this->service()->exchange($this->tokenRows('time')[0], $this->user, ['vault'], null);
         }]);
-        $answers = $this->exchange($time, ['notes', 'vault']);
+        $answers = $this->service()->exchange($this->tokenRows('time')[0], $this->user, ['notes', 'vault'], null);
+        self::assertTrue($locked, 'the approval came inside the unit');
         self::assertSame([['family' => 'vault', 'refused' => 'approval_required']], $inner, 'the second request');
         self::assertSame(['notes:read', 'notes:list'], $answers[0]['scopes'] ?? null);
         self::assertSame(['family' => 'vault', 'refused' => 'approval_required'], $answers[1]);

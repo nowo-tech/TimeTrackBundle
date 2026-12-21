@@ -20,6 +20,7 @@ use Nowo\TimeTrackBundle\Event\TimeTrackEvents;
 use Nowo\TimeTrackBundle\Exception\DeviceAuthorizationNotPendingException;
 use Nowo\TimeTrackBundle\Exception\DeviceAuthorizationRefusedException;
 use Nowo\TimeTrackBundle\Service\DeviceAuthorizationService;
+use Nowo\TimeTrackBundle\Service\DeviceFamilyExchangeService;
 use Nowo\TimeTrackBundle\Tests\Fixtures\DeviceExchange\ChangingFamilies\ChangingScopeFamilies;
 use Nowo\TimeTrackBundle\Tests\Fixtures\DeviceExchange\ChangingFamilies\HookCapabilities;
 use Nowo\TimeTrackBundle\Tests\Stub\ExchangeCredentialMinter;
@@ -301,24 +302,27 @@ final class DeviceApprovalConfirmationTest extends FunctionalTestCase
         $time  = new MockClock('2026-12-21 10:00:01 UTC');
         $clock = new HookClock($time);
         self::getContainer()->set(ClientApiRateLimiter::class, new ClientApiRateLimiter($pool, $clock));
-        $token = $this->login();
+        $this->login();
+        $exchange = self::getContainer()->get(DeviceFamilyExchangeService::class);
+        self::assertInstanceOf(DeviceFamilyExchangeService::class, $exchange);
 
         foreach ([
             [DeviceFamilyExchange::Denied, ['family' => 'vault', 'refused' => 'approval_required'], []],
             [DeviceFamilyExchange::Limited, null, [['vault:list']]],
         ] as [$setting, $refused, $scopes]) {
             $this->families()->vault = DeviceFamilyExchange::Allowed;
-            // The third time read of the call is the replay claim, taken under the time token's row lock.
-            $clock->arm([3 => function () use ($setting): void {
+            // The service reads the time twice: the rate limit before the lock, the replay claim under it.
+            $locked = false;
+            $clock->arm([2 => function () use ($setting, &$locked): void {
+                $locked                  = $this->bundleEntityManager()->getConnection()->isTransactionActive();
                 $this->families()->vault = $setting;
             }]);
-            $body = $this->api('POST', '/api/time-track/v1/device/exchange', ['families' => ['vault', 'chat']], $token);
-            self::assertResponseIsSuccessful();
-            self::assertIsArray($body['families'] ?? null);
+            $answers = $exchange->exchange($this->tokens('time')[0], $this->user, ['vault', 'chat'], null);
+            self::assertTrue($locked, 'the setting changed inside the unit');
             if ($refused !== null) {
-                self::assertSame($refused, $body['families'][0]);
+                self::assertSame($refused, $answers[0]);
             }
-            self::assertArrayHasKey('accessToken', $body['families'][1]);
+            self::assertArrayHasKey('accessToken', $answers[1]);
             self::assertSame($scopes, array_map(static fn (ClientToken $row): array => $row->getScopeValues(), $this->tokens('vault')));
             $time->sleep(6);
         }
