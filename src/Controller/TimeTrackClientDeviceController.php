@@ -182,7 +182,7 @@ final readonly class TimeTrackClientDeviceController
     /**
      * Since 2.9.0: POST device/exchange `{families: ["chat", {family: "tasks", scopes?: [...]}, …]}` with the device's
      * `time` token (`Authorization: Bearer`). 200 `{families: [{family, accessToken, expiresAt, scopes} | {family, refused}]}`
-     * (refused: `not_allowed`, `feature_off`, `unknown_family`); 400 `invalid_request` (malformed body); 401 `invalid_token`;
+     * (refused: `not_allowed`, `feature_off`, `unknown_family`, since 2.13.0 `approval_required`); 400 `invalid_request` (malformed body); 401 `invalid_token`;
      * 403 `exchange_forbidden` (client type) or `module_forbidden`; 404 `not_found` (exchange off); 409
      * `exchange_in_progress` and 429 `rate_limited` (both with `Retry-After`). Every exchange rotates the device's tokens
      * of the families it mints. The 200 carries `Cache-Control: no-store, private` and `Pragma: no-cache`.

@@ -18,6 +18,7 @@ use Nowo\TimeTrackBundle\Client\OrphanedCredentialRevokerInterface;
 use Nowo\TimeTrackBundle\Dto\ClientSessionRecord;
 use Nowo\TimeTrackBundle\Entity\ClientToken;
 use Nowo\TimeTrackBundle\Enum\ClientApiAuditAction;
+use Nowo\TimeTrackBundle\Enum\DeviceFamilyExchange;
 use Nowo\TimeTrackBundle\Exception\DeviceAuthorizationRefusedException;
 use Nowo\TimeTrackBundle\Exception\DeviceExchangeRefusedException;
 use Nowo\TimeTrackBundle\Port\Internal\ClientCredentialIssuerInterface;
@@ -29,7 +30,9 @@ use Psr\Log\NullLogger;
 use Symfony\Component\Security\Core\User\UserInterface;
 use Throwable;
 
+use function array_diff;
 use function array_filter;
+use function array_intersect;
 use function array_is_list;
 use function array_key_exists;
 use function array_map;
@@ -65,6 +68,14 @@ use function is_string;
  * - audit with ids only: `token_issued` (reason `device_exchange`, the family, the device key) per minted token,
  *   `device_denied` (the refusal reason) per refused family. Nothing secret is logged.
  *
+ * Since 2.13.0 a family may limit what the exchange gives ({@see DeviceScopeFamily::$exchange}), so that a stolen `time`
+ * token never becomes a token the person did not approve:
+ * - denied: refused {@see self::APPROVAL_REQUIRED}; the device's token of the family, if any, is left alone;
+ * - limited: only {@see DeviceScopeFamily::$exchangeScopes}, whatever was asked (the other asked scopes are dropped, as
+ *   an unknown scope is; none left = {@see self::APPROVAL_REQUIRED}); a token of the device that holds more than those
+ *   scopes (an approval gave it, or an exchange before the limit was set) is not rotated.
+ * The rule is asked last, after the person's own refusals, so it only tells what the person could be granted anyway.
+ *
  * Stateless (FrankenPHP worker mode, kernel reset false): every read goes to the store or the cache pool.
  */
 final readonly class DeviceFamilyExchangeService
@@ -80,6 +91,12 @@ final readonly class DeviceFamilyExchangeService
 
     /** Refusal of a family switched off where the person works. */
     public const FEATURE_OFF = ClientCapabilityRefusalReasonInterface::FEATURE_OFF;
+
+    /**
+     * Since 2.13.0: refusal of a family (or of every scope asked of it) the person may be granted, but only by approving
+     * this device in the browser (`device/code`): its {@see DeviceScopeFamily::$exchange} is denied or limited.
+     */
+    public const APPROVAL_REQUIRED = 'approval_required';
 
     /** Most families one exchange may name. */
     public const MAX_FAMILIES = DeviceScopeFamilyRegistry::MAX_FAMILIES;
@@ -148,17 +165,30 @@ final readonly class DeviceFamilyExchangeService
         $ownerId = UserIdResolver::getId($user);
         $granted = [];
         $refused = [];
+        $limits  = [];
         foreach ($asked as $family => $request) {
             $reason = $request instanceof DeviceScopeRequest ? $this->refusal($user, $request) : self::UNKNOWN_FAMILY;
-            if ($reason === null && $request instanceof DeviceScopeRequest) {
-                $granted[$family] = $request;
-            } else {
+            if ($reason !== null || !$request instanceof DeviceScopeRequest) {
                 $refused[$family] = $reason;
+
+                continue;
+            }
+            // Since 2.13.0: only what the family lets an exchange give, without an approval by the person.
+            $registered = $this->families->get($family);
+            $scopes     = $registered instanceof DeviceScopeFamily ? array_values(array_intersect($request->scopes, $registered->exchangeableScopes())) : [];
+            if (!$registered instanceof DeviceScopeFamily || $scopes === []) {
+                $refused[$family] = $registered instanceof DeviceScopeFamily ? self::APPROVAL_REQUIRED : self::UNKNOWN_FAMILY;
+
+                continue;
+            }
+            $granted[$family] = new DeviceScopeRequest($family, $scopes);
+            if ($registered->exchange === DeviceFamilyExchange::Limited) {
+                $limits[$family] = $registered->exchangeableScopes();
             }
         }
 
         $minted  = [];
-        $outcome = $granted === [] ? ['rotated' => [], 'tokens' => [], 'deviceKey' => $timeToken->getDeviceKey() ?? $timeToken->getId()] : $this->mint($timeToken, $user, $ownerId, $granted, $minted);
+        $outcome = $granted === [] ? ['rotated' => [], 'tokens' => [], 'deviceKey' => $timeToken->getDeviceKey() ?? $timeToken->getId()] : $this->mint($timeToken, $user, $ownerId, $granted, $limits, $minted);
 
         if ($outcome['rotated'] !== []) {
             $this->cascade->ended($outcome['rotated'], $outcome['deviceKey'], $clientIp, DeviceSessionCascade::REASON_ROTATED);
@@ -236,17 +266,18 @@ final readonly class DeviceFamilyExchangeService
      * effort, before the failure is rethrown.
      *
      * @param array<string, DeviceScopeRequest> $granted
+     * @param array<string, list<string>> $limits Since 2.13.0: the scopes an exchange may give, by granted family with a limited exchange
      * @param list<array{0: string, 1: string}> $minted Filled with `[credential id, family]` as credentials are minted
      *
      * @return array{rotated: list<ClientSessionRecord>, tokens: array<string, array{0: string, 1: array{token: string, expiresAt: string, scopes: list<string>, scopeFamily: string}}>, deviceKey: string}
      */
-    private function mint(ClientToken $timeToken, UserInterface $user, string $ownerId, array $granted, array &$minted): array
+    private function mint(ClientToken $timeToken, UserInterface $user, string $ownerId, array $granted, array $limits, array &$minted): array
     {
         $store   = $this->cascade->store();
         $tokenId = $timeToken->getId();
         $hash    = $timeToken->getTokenHash();
         // @igor-ignore - the closure runs once inside this call, it is not stored.
-        $unit = function () use ($store, $tokenId, $hash, $user, $ownerId, $granted, &$minted): array {
+        $unit = function () use ($store, $tokenId, $hash, $user, $ownerId, $granted, $limits, &$minted): array {
             $locked = $store->lockById($tokenId);
             if (!$locked instanceof ClientToken || !hash_equals($hash, $locked->getTokenHash()) || $locked->getScopeFamily() !== DeviceScopeFamily::TIME) {
                 throw new DeviceExchangeRefusedException(DeviceExchangeRefusedException::INVALID_TOKEN);
@@ -258,9 +289,15 @@ final readonly class DeviceFamilyExchangeService
             $deviceKey = $locked->getDeviceKey() ?? $locked->getId();
             $rotated   = [];
             foreach ($store->findDeviceSessions($ownerId, $deviceKey) as $session) {
-                if ($session->id !== $tokenId && isset($granted[$session->scopeFamily])) {
-                    $rotated[] = $session;
+                if ($session->id === $tokenId || !isset($granted[$session->scopeFamily])) {
+                    continue;
                 }
+                // Since 2.13.0: a token with more than a limited family's exchange may give is never replaced by a
+                // narrower one (a store that does not read the scopes rotates it, as up to 2.12).
+                if (isset($limits[$session->scopeFamily]) && array_diff($session->scopes ?? [], $limits[$session->scopeFamily]) !== []) {
+                    continue;
+                }
+                $rotated[] = $session;
             }
             if ($rotated !== []) {
                 // @igor-ignore - Request-scoped I/O delegate (repository call); no worker state.

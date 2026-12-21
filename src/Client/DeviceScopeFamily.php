@@ -6,8 +6,12 @@ namespace Nowo\TimeTrackBundle\Client;
 
 use InvalidArgumentException;
 use Nowo\TimeTrackBundle\Enum\ClientScope;
+use Nowo\TimeTrackBundle\Enum\DeviceFamilyExchange;
 
+use function array_intersect;
 use function array_keys;
+use function array_values;
+use function get_debug_type;
 use function is_string;
 use function mb_strlen;
 use function preg_match;
@@ -41,13 +45,17 @@ final readonly class DeviceScopeFamily
      * @param string $key Family key ({@see self::KEY_PATTERN})
      * @param string $label Name shown on the approval page (e.g. "Chat")
      * @param array<string, string> $scopes Scope value => label shown on the approval page, at least one
+     * @param DeviceFamilyExchange $exchange Since 2.13.0: what the device token exchange may give of the family (default: every scope)
+     * @param list<string> $exchangeScopes Since 2.13.0: the scopes it may give when `$exchange` is {@see DeviceFamilyExchange::Limited} (then at least one, all of the family); empty otherwise
      *
-     * @throws InvalidArgumentException On a malformed key, label or scope
+     * @throws InvalidArgumentException On a malformed key, label or scope, or exchange scopes that do not fit `$exchange` or the family
      */
     public function __construct(
         public string $key,
         public string $label,
         public array $scopes,
+        public DeviceFamilyExchange $exchange = DeviceFamilyExchange::Allowed,
+        public array $exchangeScopes = [],
     ) {
         if (preg_match(self::KEY_PATTERN, $key) !== 1) {
             throw new InvalidArgumentException(sprintf('Invalid device scope family key "%s" (expected %s).', $key, self::KEY_PATTERN));
@@ -63,6 +71,31 @@ final readonly class DeviceScopeFamily
             }
             $this->assertLabel($scopeLabel, 'scope "' . $scope . '"');
         }
+        if (($exchange === DeviceFamilyExchange::Limited) === ($exchangeScopes === [])) {
+            throw new InvalidArgumentException(sprintf('The device scope family "%s" names exchange scopes if, and only if, its exchange is "limited".', $key));
+        }
+        foreach ($exchangeScopes as $scope) {
+            // @phpstan-ignore function.alreadyNarrowedType (a host may break the phpdoc)
+            if (!is_string($scope) || !isset($scopes[$scope])) {
+                // @phpstan-ignore function.alreadyNarrowedType
+                throw new InvalidArgumentException(sprintf('The exchange scope "%s" is not a scope of the device scope family "%s".', is_string($scope) ? $scope : get_debug_type($scope), $key));
+            }
+        }
+    }
+
+    /**
+     * Since 2.13.0: the scope values the device token exchange may give, in declaration order: every one, those named
+     * (limited) or none (denied).
+     *
+     * @return list<string>
+     */
+    public function exchangeableScopes(): array
+    {
+        return match ($this->exchange) {
+            DeviceFamilyExchange::Allowed => $this->scopeValues(),
+            DeviceFamilyExchange::Limited => array_values(array_intersect($this->scopeValues(), $this->exchangeScopes)),
+            DeviceFamilyExchange::Denied  => [],
+        };
     }
 
     /**

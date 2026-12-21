@@ -247,7 +247,8 @@ final readonly class TimeTrackPages
 
     /**
      * Since 2.7.0 (Q-BD-6 option B): device verification step 2 of a request offering several families: one checkbox per
-     * family the user may approve inside the Approve form (all ticked; primary action first), Deny in the header (POST,
+     * family the user may approve inside the Approve form (all ticked, since 2.13.0 but those whose device token exchange
+     * is denied; primary action first), Deny in the header (POST,
      * CSRF bound to action and request id, like {@see self::deviceConfirmPage()}).
      *
      * @param FormView $approveForm CSRF form of Approve with the `families` checkboxes

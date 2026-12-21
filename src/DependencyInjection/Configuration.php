@@ -13,12 +13,14 @@ use Nowo\TimeTrackBundle\Client\ConfigDeviceScopeFamilyProvider;
 use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentials;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamily;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyRegistry;
+use Nowo\TimeTrackBundle\Enum\DeviceFamilyExchange;
 use Nowo\TimeTrackBundle\UserRef\UserMapping;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
 use Symfony\Component\Config\Definition\ConfigurationInterface;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 
+use function array_column;
 use function array_key_exists;
 use function array_map;
 use function array_unique;
@@ -1138,6 +1140,14 @@ final class Configuration implements ConfigurationInterface
                                         ->useAttributeAsKey('scope')
                                         ->scalarPrototype()->cannotBeEmpty()->end()
                                     ->end()
+                                    // Since 2.13.0. Neither has a default: a family that sets none keeps its 2.12 shape.
+                                    ->enumNode('exchange')
+                                        ->info('Since 2.13.0: what POST device/exchange (device_flow.exchange) may give of the family from a time token, with no approval by the person: allowed (default, every scope), limited (only exchange_scopes) or denied (nothing: refused approval_required, and its box is not ticked beforehand on the approval page).')
+                                        ->values(array_column(DeviceFamilyExchange::cases(), 'value'))
+                                    ->end()
+                                    ->variableNode('exchange_scopes')
+                                        ->info('Since 2.13.0: the scopes of the family the exchange may give, a non-empty list; required with exchange: limited, refused otherwise. A later configuration file replaces the list.')
+                                    ->end()
                                 ->end()
                             ->end()
                             ->validate()
@@ -1152,6 +1162,7 @@ final class Configuration implements ConfigurationInterface
                                     if (isset($families[DesktopUpdateCredentials::FAMILY])) {
                                         throw new InvalidConfigurationException('client_api.device_flow.scope_families cannot define the "desktop_update" family: TimeTrackBundle reserves it for desktop update credentials.');
                                     }
+                                    // Since 2.13.0 also: an exchange scope the family does not have fails the build.
                                     (new DeviceScopeFamilyRegistry([new ConfigDeviceScopeFamilyProvider($families)]))->all();
 
                                     return $families;

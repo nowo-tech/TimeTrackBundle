@@ -209,14 +209,15 @@ final class TimeTrackDeviceVerificationController extends AbstractController
     private function decisionForm(DeviceAuthorization $authorization, string $decision, UserInterface $user): FormInterface
     {
         // Since 2.7.0: the approve form of a multi-family request has one checkbox per family the user may approve.
-        $families = $decision === 'approve' && $authorization->isMultiFamily()
-            ? $this->pages->familyChoices($this->deviceService->approvableFamilies($authorization, $user), $this->translator?->trans('device.family_time', [], 'NowoTimeTrackBundle'))
-            : [];
+        // Since 2.13.0 a family whose device token exchange is denied is not ticked beforehand.
+        $approvable = $decision === 'approve' && $authorization->isMultiFamily() ? $this->deviceService->approvableFamilies($authorization, $user) : [];
+        $families   = $approvable === [] ? [] : $this->pages->familyChoices($approvable, $this->translator?->trans('device.family_time', [], 'NowoTimeTrackBundle'));
 
         return $this->factory()->createNamed('', DeviceDecisionType::class, ['decision' => $decision, 'request' => $authorization->getId()], [
             'csrf_token_id' => $this->deviceService->csrfTokenId($decision, $authorization),
             'id_suffix'     => $decision,
             'families'      => $families,
+            'ticked'        => $this->deviceService->preselectedFamilies($approvable),
         ]);
     }
 

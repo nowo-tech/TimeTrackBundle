@@ -29,7 +29,8 @@ use function sprintf;
  *
  * Since 2.9.0 (audit ZHK-I1): with the device token exchange on (`client_api.device_flow.exchange.enabled`) and no
  * `client_api.capabilities.provider`, every registered family is granted to every person who holds a time token, with no
- * approval page; the pass writes that to the container compiler log (strongly recommended: configure a provider).
+ * approval page (since 2.13.0 unless the family limits or denies its exchange); the pass writes that to the container
+ * compiler log (strongly recommended: configure a provider).
  *
  * @internal
  */
@@ -62,7 +63,7 @@ final class ScopeFamilyMinterPass implements CompilerPassInterface
             return;
         }
         if ($container->hasDefinition(DeviceFamilyExchangeService::class) && !$container->getDefinition(DeviceFamilyExchangeService::class)->hasTag('container.excluded') && $container->hasDefinition(ClientCapabilitiesResolver::class) && ($container->getDefinition(ClientCapabilitiesResolver::class)->getArguments()['$provider'] ?? null) === null) {
-            $container->log($this, sprintf('nowo_time_track.client_api.device_flow.exchange is on without client_api.capabilities.provider: every registered scope family (%s) is granted to every person who holds a time token, with no approval page. Configure a capabilities provider (strongly recommended).', $sources[0]));
+            $container->log($this, sprintf('nowo_time_track.client_api.device_flow.exchange is on without client_api.capabilities.provider: every registered scope family (%s) is granted to every person who holds a time token, with no approval page, unless the family limits or denies its exchange. Configure a capabilities provider (strongly recommended).', $sources[0]));
         }
 
         $issuer = $parameters->get(self::ISSUER_PARAMETER);

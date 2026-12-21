@@ -24,6 +24,7 @@ use Nowo\TimeTrackBundle\Enum\ClientApiAuditAction;
 use Nowo\TimeTrackBundle\Enum\ClientScope;
 use Nowo\TimeTrackBundle\Enum\ClientType;
 use Nowo\TimeTrackBundle\Enum\DeviceAuthorizationStatus;
+use Nowo\TimeTrackBundle\Enum\DeviceFamilyExchange;
 use Nowo\TimeTrackBundle\Exception\DeviceAuthorizationNotPendingException;
 use Nowo\TimeTrackBundle\Exception\DeviceAuthorizationRefusedException;
 use Nowo\TimeTrackBundle\Exception\DeviceCodeAttemptsExceededException;
@@ -232,6 +233,28 @@ final readonly class DeviceAuthorizationService
     public function approvableFamilies(DeviceAuthorization $authorization, object $user): array
     {
         return array_values(array_filter($authorization->getOfferedFamilies(), fn (DeviceScopeRequest $family): bool => $this->grantRefusal($user, $family) === null));
+    }
+
+    /**
+     * Since 2.13.0: which of the families an approval page shows ({@see self::approvableFamilies()}) it ticks beforehand:
+     * all but those whose device token exchange is denied ({@see DeviceScopeFamily::$exchange}), which the person ticks
+     * themself. A host's own approval page asks the same.
+     *
+     * @param list<DeviceScopeRequest> $families
+     *
+     * @return list<string> Family keys, in the order given
+     */
+    public function preselectedFamilies(array $families): array
+    {
+        $registered = $this->families->all();
+        $keys       = [];
+        foreach ($families as $family) {
+            if (($registered[$family->family] ?? null)?->exchange !== DeviceFamilyExchange::Denied) {
+                $keys[] = $family->family;
+            }
+        }
+
+        return $keys;
     }
 
     /**
