@@ -165,7 +165,6 @@ final readonly class DeviceFamilyExchangeService
         $ownerId = UserIdResolver::getId($user);
         $granted = [];
         $refused = [];
-        $limits  = [];
         foreach ($asked as $family => $request) {
             $reason = $request instanceof DeviceScopeRequest ? $this->refusal($user, $request) : self::UNKNOWN_FAMILY;
             if ($reason !== null || !$request instanceof DeviceScopeRequest) {
@@ -173,22 +172,15 @@ final readonly class DeviceFamilyExchangeService
 
                 continue;
             }
-            // Since 2.13.0: only what the family lets an exchange give, without an approval by the person.
-            $registered = $this->families->get($family);
-            $scopes     = $registered instanceof DeviceScopeFamily ? array_values(array_intersect($request->scopes, $registered->exchangeableScopes())) : [];
-            if (!$registered instanceof DeviceScopeFamily || $scopes === []) {
-                $refused[$family] = $registered instanceof DeviceScopeFamily ? self::APPROVAL_REQUIRED : self::UNKNOWN_FAMILY;
-
-                continue;
-            }
-            $granted[$family] = new DeviceScopeRequest($family, $scopes);
-            if ($registered->exchange === DeviceFamilyExchange::Limited) {
-                $limits[$family] = $registered->exchangeableScopes();
-            }
+            $granted[$family] = $request;
         }
+        // Since 2.13.0: only what each family lets an exchange give, without an approval by the person.
+        ['granted' => $granted, 'refused' => $withheld] = $this->exchangeable($granted);
+        $refused += $withheld;
 
         $minted  = [];
-        $outcome = $granted === [] ? ['rotated' => [], 'tokens' => [], 'deviceKey' => $timeToken->getDeviceKey() ?? $timeToken->getId()] : $this->mint($timeToken, $user, $ownerId, $granted, $limits, $minted);
+        $outcome = $granted === [] ? ['rotated' => [], 'tokens' => [], 'refused' => [], 'deviceKey' => $timeToken->getDeviceKey() ?? $timeToken->getId()] : $this->mint($timeToken, $user, $ownerId, $granted, $minted);
+        $refused += $outcome['refused'];
 
         if ($outcome['rotated'] !== []) {
             $this->cascade->ended($outcome['rotated'], $outcome['deviceKey'], $clientIp, DeviceSessionCascade::REASON_ROTATED);
@@ -261,23 +253,59 @@ final readonly class DeviceFamilyExchangeService
     }
 
     /**
+     * Since 2.13.0: the requests cut down to what their family lets an exchange give now ({@see DeviceScopeFamily::$exchange}),
+     * read from the registry on every call.
+     *
+     * @param array<string, DeviceScopeRequest> $requests
+     *
+     * @return array{granted: array<string, DeviceScopeRequest>, limits: array<string, list<string>>, refused: array<string, string>} `limits`: the scopes an exchange may give, by granted family with a limited exchange
+     */
+    private function exchangeable(array $requests): array
+    {
+        $registered = $this->families->all();
+        $result     = ['granted' => [], 'limits' => [], 'refused' => []];
+        foreach ($requests as $key => $request) {
+            $family = $registered[$key] ?? null;
+            if (!$family instanceof DeviceScopeFamily) {
+                $result['refused'][$key] = self::UNKNOWN_FAMILY;
+
+                continue;
+            }
+            $scopes = array_values(array_intersect($request->scopes, $family->exchangeableScopes()));
+            if ($scopes === []) {
+                $result['refused'][$key] = self::APPROVAL_REQUIRED;
+
+                continue;
+            }
+            $result['granted'][$key] = new DeviceScopeRequest($key, $scopes);
+            if ($family->exchange === DeviceFamilyExchange::Limited) {
+                $result['limits'][$key] = $family->exchangeableScopes();
+            }
+        }
+
+        return $result;
+    }
+
+    /**
      * Under the time token's row lock: the replay claim, the rotation of the device's sessions of the granted families,
      * one credential and one token per granted family. Credentials minted by a unit that then failed are revoked, best
      * effort, before the failure is rethrown.
      *
-     * @param array<string, DeviceScopeRequest> $granted
-     * @param array<string, list<string>> $limits Since 2.13.0: the scopes an exchange may give, by granted family with a limited exchange
+     * Since 2.13.0 (audit ZOD-L2) what each family lets an exchange give is read again under the lock: an exchange that
+     * waited there while a host changed the setting and revoked the device's tokens gives nothing the new one forbids.
+     *
+     * @param array<string, DeviceScopeRequest> $asked
      * @param list<array{0: string, 1: string}> $minted Filled with `[credential id, family]` as credentials are minted
      *
-     * @return array{rotated: list<ClientSessionRecord>, tokens: array<string, array{0: string, 1: array{token: string, expiresAt: string, scopes: list<string>, scopeFamily: string}}>, deviceKey: string}
+     * @return array{rotated: list<ClientSessionRecord>, tokens: array<string, array{0: string, 1: array{token: string, expiresAt: string, scopes: list<string>, scopeFamily: string}}>, refused: array<string, string>, deviceKey: string}
      */
-    private function mint(ClientToken $timeToken, UserInterface $user, string $ownerId, array $granted, array $limits, array &$minted): array
+    private function mint(ClientToken $timeToken, UserInterface $user, string $ownerId, array $asked, array &$minted): array
     {
         $store   = $this->cascade->store();
         $tokenId = $timeToken->getId();
         $hash    = $timeToken->getTokenHash();
         // @igor-ignore - the closure runs once inside this call, it is not stored.
-        $unit = function () use ($store, $tokenId, $hash, $user, $ownerId, $granted, $limits, &$minted): array {
+        $unit = function () use ($store, $tokenId, $hash, $user, $ownerId, $asked, &$minted): array {
             $locked = $store->lockById($tokenId);
             if (!$locked instanceof ClientToken || !hash_equals($hash, $locked->getTokenHash()) || $locked->getScopeFamily() !== DeviceScopeFamily::TIME) {
                 throw new DeviceExchangeRefusedException(DeviceExchangeRefusedException::INVALID_TOKEN);
@@ -286,8 +314,10 @@ final readonly class DeviceFamilyExchangeService
             if ($retry > 0) {
                 throw new DeviceExchangeRefusedException(DeviceExchangeRefusedException::IN_PROGRESS, $retry);
             }
-            $deviceKey = $locked->getDeviceKey() ?? $locked->getId();
-            $rotated   = [];
+            // Before any plain read of this transaction, so nothing older than the lock is seen.
+            ['granted' => $granted, 'limits' => $limits, 'refused' => $refused] = $this->exchangeable($asked);
+            $deviceKey                                                          = $locked->getDeviceKey() ?? $locked->getId();
+            $rotated                                                            = [];
             foreach ($store->findDeviceSessions($ownerId, $deviceKey) as $session) {
                 if ($session->id === $tokenId || !isset($granted[$session->scopeFamily])) {
                     continue;
@@ -315,11 +345,11 @@ final readonly class DeviceFamilyExchangeService
                 $tokens[$family] = [$credentialId, $this->authService->issueFamilyToken($user, $clientType, $credentialId, $family, $request->scopes, $deviceKey, $clientName, $notAfter)];
             }
 
-            return ['rotated' => $rotated, 'tokens' => $tokens, 'deviceKey' => $deviceKey];
+            return ['rotated' => $rotated, 'tokens' => $tokens, 'refused' => $refused, 'deviceKey' => $deviceKey];
         };
 
         try {
-            /* @var array{rotated: list<ClientSessionRecord>, tokens: array<string, array{0: string, 1: array{token: string, expiresAt: string, scopes: list<string>, scopeFamily: string}}>, deviceKey: string} */
+            /* @var array{rotated: list<ClientSessionRecord>, tokens: array<string, array{0: string, 1: array{token: string, expiresAt: string, scopes: list<string>, scopeFamily: string}}>, refused: array<string, string>, deviceKey: string} */
             return $store->inTransaction($unit);
         } catch (Throwable $failure) {
             $this->revokeMinted($minted);

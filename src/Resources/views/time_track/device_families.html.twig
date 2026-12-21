@@ -1,5 +1,6 @@
 {#
-  Device verification, step 2 of a request offering several scope families (since 2.7.0, Q-BD-6 option B): UiKit form
+  Device verification, step 2 of a request offering several scope families (since 2.7.0, Q-BD-6 option B) or, since
+  2.13.0, one family whose device token exchange is denied (its intro is device.confirm_intro_tick): UiKit form
   scaffold. Variable: page (View\FormPage from TimeTrackPages::deviceFamiliesPage(): header page.device +
   device.confirm_intro_families with Deny in the header (POST, CSRF; data-testid time-track-device-deny), form
   DeviceDecisionType with one `families` checkbox per family the user may approve (all ticked, but those whose device token

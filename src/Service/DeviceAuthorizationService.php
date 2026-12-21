@@ -12,13 +12,16 @@ use Nowo\TimeTrackBundle\Client\ClientApiAuditor;
 use Nowo\TimeTrackBundle\Client\ClientApiRateLimiter;
 use Nowo\TimeTrackBundle\Client\ClientCapabilitiesProviderInterface;
 use Nowo\TimeTrackBundle\Client\ClientCapabilitiesResolver;
+use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentials;
 use Nowo\TimeTrackBundle\Client\DeviceCredentialRequest;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamily;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyRegistry;
 use Nowo\TimeTrackBundle\Client\DeviceScopeRequest;
 use Nowo\TimeTrackBundle\Client\OrphanedCredentialRevokerInterface;
+use Nowo\TimeTrackBundle\Dto\ClientSessionRecord;
 use Nowo\TimeTrackBundle\Dto\DeviceCodeGrant;
 use Nowo\TimeTrackBundle\Dto\DevicePollResult;
+use Nowo\TimeTrackBundle\Entity\ClientToken;
 use Nowo\TimeTrackBundle\Entity\DeviceAuthorization;
 use Nowo\TimeTrackBundle\Enum\ClientApiAuditAction;
 use Nowo\TimeTrackBundle\Enum\ClientScope;
@@ -33,9 +36,12 @@ use Nowo\TimeTrackBundle\Integration\PassThroughUserReferenceResolver;
 use Nowo\TimeTrackBundle\Port\Internal\ClientCredentialIssuerInterface;
 use Nowo\TimeTrackBundle\Port\Internal\UserReferenceResolverInterface;
 use Nowo\TimeTrackBundle\Port\TimeTrackUserRefs;
+use Nowo\TimeTrackBundle\Repository\ClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\DeviceAuthorizationRepositoryInterface;
+use Nowo\TimeTrackBundle\Repository\DeviceClientTokenRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmDeviceAuthorizationRepository;
 use Nowo\TimeTrackBundle\Repository\ExpiredDeviceAuthorizationRepositoryInterface;
+use Nowo\TimeTrackBundle\Support\ClientName;
 use Nowo\TimeTrackBundle\Support\IpPrefix;
 use Nowo\TimeTrackBundle\Support\UserIdResolver;
 use Nowo\TimeTrackBundle\ValueObject\Uuid;
@@ -47,14 +53,17 @@ use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\Security\Core\User\UserInterface;
 use Throwable;
 
+use function array_fill_keys;
 use function array_filter;
+use function array_map;
 use function array_values;
 use function base64_encode;
 use function count;
 use function hash;
 use function in_array;
+use function is_array;
+use function is_string;
 use function max;
-use function mb_substr;
 use function preg_replace;
 use function random_bytes;
 use function random_int;
@@ -64,7 +73,6 @@ use function strlen;
 use function strtoupper;
 use function strtr;
 use function substr;
-use function trim;
 
 /**
  * Device flow (contract v0.2 §2, RFC 8628 shape): issues device / user codes, lets the signed-in user look up, approve
@@ -90,10 +98,16 @@ final readonly class DeviceAuthorizationService
 
     public const USER_CODE_LENGTH = 8;
 
-    public const CLIENT_NAME_MAX_LENGTH = 100;
+    public const CLIENT_NAME_MAX_LENGTH = ClientName::MAX_LENGTH;
 
     /** Since 2.7.0 (audit ZFZ-L4): audit reason of a credential revoked because its token was never fetched. */
     public const EXPIRED_UNCLAIMED = 'device_code_expired';
+
+    /**
+     * Since 2.13.0 (audit ZOD-L1): audit reason of a request refused because the device that linked it has no live
+     * session left. The caller is told what an expired request answers.
+     */
+    public const DEVICE_ENDED = 'device_session_ended';
 
     /** Since 2.7.1 (audit ZGC-L2): expired approved requests revoked and removed per batch of {@see self::purgeExpired()}. */
     public const PURGE_BATCH_SIZE = 500;
@@ -116,6 +130,7 @@ final readonly class DeviceAuthorizationService
      * @param ClientAccountChecker|null $accountChecker Since 1.29: refuses the exchange of a refused account (`access_denied`)
      * @param DeviceScopeFamilyRegistry $families Since 2.2.0: the registered families, re-checked at approval and exchange (audit ZBV-L1)
      * @param ClientCapabilitiesResolver|null $capabilities Since 2.4.0: whether the user may be granted the family, asked at approval and exchange (null = always)
+     * @param ClientTokenRepositoryInterface|null $tokens Since 2.13.0 (audit ZOD-L1): the token store, asked whether the device that linked a request still has a session when it implements {@see DeviceClientTokenRepositoryInterface} (otherwise not checked)
      */
     public function __construct(
         private DeviceAuthorizationRepositoryInterface $repository,
@@ -135,6 +150,7 @@ final readonly class DeviceAuthorizationService
         private DeviceScopeFamilyRegistry $families = new DeviceScopeFamilyRegistry(),
         private LoggerInterface $logger = new NullLogger(),
         private ?ClientCapabilitiesResolver $capabilities = null,
+        private ?ClientTokenRepositoryInterface $tokens = null,
     ) {
         $this->clock          = $clock ?? new NativeClock();
         $this->userReferences = $userReferences ?? new PassThroughUserReferenceResolver();
@@ -236,6 +252,16 @@ final readonly class DeviceAuthorizationService
     }
 
     /**
+     * Since 2.13.0 (audit ZOD-M1): whether the person must confirm the family itself before {@see self::approve()} grants
+     * it: its device token exchange is denied ({@see DeviceScopeFamily::$exchange}). An approval page shows such a family
+     * as its own unticked box, also when it is the only one requested.
+     */
+    public function needsConfirmation(string $family): bool
+    {
+        return $this->families->get($family)?->exchange === DeviceFamilyExchange::Denied;
+    }
+
+    /**
      * Since 2.13.0: which of the families an approval page shows ({@see self::approvableFamilies()}) it ticks beforehand:
      * all but those whose device token exchange is denied ({@see DeviceScopeFamily::$exchange}), which the person ticks
      * themself. A host's own approval page asks the same.
@@ -246,15 +272,7 @@ final readonly class DeviceAuthorizationService
      */
     public function preselectedFamilies(array $families): array
     {
-        $registered = $this->families->all();
-        $keys       = [];
-        foreach ($families as $family) {
-            if (($registered[$family->family] ?? null)?->exchange !== DeviceFamilyExchange::Denied) {
-                $keys[] = $family->family;
-            }
-        }
-
-        return $keys;
+        return array_values(array_filter(array_map(static fn (DeviceScopeRequest $family): string => $family->family, $families), fn (string $family): bool => !$this->needsConfirmation($family)));
     }
 
     /**
@@ -315,17 +333,29 @@ final readonly class DeviceAuthorizationService
      * device key, audited `device_approved` with its family; every other offered family is denied (audited
      * `device_denied`). A single-family request behaves as before.
      *
-     * @param list<string>|null $families Since 2.7.0: the ticked family keys (null = the request's own family)
+     * Since 2.13.0 (audit ZOD-M1) a family whose device token exchange is denied ({@see self::needsConfirmation()}) is
+     * granted only when `$confirmed` names it too, whatever `$families` says: without it the family is left out, like one
+     * that was not ticked ({@see DeviceAuthorizationRefusedException::NOT_CONFIRMED}); the others are granted. Put in
+     * `$confirmed` only what the person ticked or answered for that very family — never the list of families they may use
+     * or the list the device asked for.
      *
-     * @throws DeviceAuthorizationNotPendingException When the request was decided, exchanged or expired meanwhile (nothing issued)
+     * Since 2.13.0 (audit ZOD-L1) a request whose linked device has no live session left is refused like an expired one.
+     *
+     * @param list<string>|null $families Since 2.7.0: the ticked family keys (null = the request's own family)
+     * @param list<string> $confirmed Since 2.13.0: the families of denied exchange the person explicitly confirmed (default: none)
+     *
+     * @throws DeviceAuthorizationNotPendingException When the request was decided, exchanged or expired meanwhile, or its device is gone (nothing issued)
      * @throws DeviceAuthorizationRefusedException Since 2.2.0: the device linked another user's token, or no ticked family may be granted (request denied, nothing issued)
      *
      * @return string The credential id the host issued (the first one when several families were approved)
      */
-    public function approve(DeviceAuthorization $authorization, UserInterface $user, ?string $clientIp = null, ?array $families = null): string
+    public function approve(DeviceAuthorization $authorization, UserInterface $user, ?string $clientIp = null, ?array $families = null, array $confirmed = []): string
     {
         // @igor-ignore - the closure runs once inside this call, it is not stored.
-        [$current, $outcome] = $this->decide($authorization, function (DeviceAuthorization $current) use ($user, $families): array {
+        [$current, $outcome] = $this->decide($authorization, function (DeviceAuthorization $current) use ($user, $families, $confirmed): array {
+            if (!$this->isLinkedDeviceAlive($current)) {
+                return ['ended' => true, 'denied' => array_fill_keys(array_map(static fn (DeviceScopeRequest $offered): string => $offered->family, $current->getOfferedFamilies()), self::DEVICE_ENDED)];
+            }
             $ticked  = $families ?? [$current->getScopeFamily()];
             $refusal = null;
             $minted  = [];
@@ -338,6 +368,10 @@ final readonly class DeviceAuthorizationService
                     // Since 2.2.0 (audit ZBV-L1) / 2.4.0 (spec 262): refused under the lock when no longer registered or grantable.
                     // Since 2.9.0 the registry and grant rules are those of grantRefusal() (the device token exchange too).
                     $reason = !in_array($offered->family, $ticked, true) ? DeviceAuthorizationRefusedException::NOTHING_SELECTED : $this->grantRefusal($user, $offered);
+                    // Since 2.13.0 (audit ZOD-M1): asked last, so the person's own refusals keep their reason.
+                    if ($reason === null && $this->needsConfirmation($offered->family) && !in_array($offered->family, $confirmed, true)) {
+                        $reason = DeviceAuthorizationRefusedException::NOT_CONFIRMED;
+                    }
                     if ($reason !== null) {
                         $denied[$offered->family] = $reason;
 
@@ -385,6 +419,9 @@ final readonly class DeviceAuthorizationService
         });
         foreach ($outcome['denied'] as $family => $reason) {
             $this->auditor->record(ClientApiAuditAction::DeviceDenied, $user, null, $current->getClientType(), $clientIp, $reason, $family);
+        }
+        if (isset($outcome['ended'])) {
+            throw new DeviceAuthorizationNotPendingException();
         }
         if (isset($outcome['refused'])) {
             throw new DeviceAuthorizationRefusedException($outcome['refused']);
@@ -517,6 +554,13 @@ final readonly class DeviceAuthorizationService
             // Since 2.7.0 (audit ZFZ-L4): credentials minted for tokens never fetched are revoked, best effort. Since
             // 2.7.1 (audit ZGC-L1) from the request as read again under its row lock, after the removal commits.
             $this->expire($authorization, $clientIp);
+
+            return DevicePollResult::error(DevicePollResult::EXPIRED);
+        }
+        // Since 2.13.0 (audit ZOD-L1): a request does not outlive the device that linked it. Same answer as an expired
+        // one; its credentials are revoked and the request goes.
+        if (!$this->isLinkedDeviceAlive($authorization)) {
+            $this->expire($authorization, $clientIp, true);
 
             return DevicePollResult::error(DevicePollResult::EXPIRED);
         }
@@ -665,22 +709,23 @@ final readonly class DeviceAuthorizationService
      * exchange after finds the row gone (`expired_token`). False when the request is gone or not expired.
      *
      * @param DeviceAuthorization|string $request The request, or its id (the bundle's store)
+     * @param bool $ended Since 2.13.0 (audit ZOD-L1): the device that linked the request is gone: removed before its expiry
      */
-    private function expire(DeviceAuthorization|string $request, ?string $clientIp): bool
+    private function expire(DeviceAuthorization|string $request, ?string $clientIp, bool $ended = false): bool
     {
         $repository = $this->repository;
         // @igor-ignore - the closure runs once inside this call, it is not stored.
-        $unit = function () use ($repository, $request): ?array {
+        $unit = function () use ($repository, $request, $ended): ?array {
             $current = $repository instanceof DoctrineOrmDeviceAuthorizationRepository ? $repository->lockById($request instanceof DeviceAuthorization ? $request->getId() : $request) : $request;
 
-            return $current instanceof DeviceAuthorization && $current->isExpired($this->clock->now()) ? $this->takeExpired($repository, $current) : null;
+            return $current instanceof DeviceAuthorization && ($ended || $current->isExpired($this->clock->now())) ? $this->takeExpired($repository, $current) : null;
         };
         /** @var array{user: object|null, clientType: ClientType, credentials: array<string, string>}|null $taken */
         $taken = $repository instanceof DoctrineOrmDeviceAuthorizationRepository ? $repository->runner()->run($unit) : $unit();
         if ($taken === null) {
             return false;
         }
-        $this->revokeTaken($taken, $clientIp);
+        $this->revokeTaken($taken, $clientIp, $ended ? self::DEVICE_ENDED : self::EXPIRED_UNCLAIMED);
 
         return true;
     }
@@ -705,18 +750,19 @@ final readonly class DeviceAuthorizationService
      * `device_code_expired`, best effort).
      *
      * @param array{user: object|null, clientType: ClientType, credentials: array<string, string>} $taken
+     * @param string $reason Since 2.13.0: {@see self::EXPIRED_UNCLAIMED} or {@see self::DEVICE_ENDED}
      */
-    private function revokeTaken(array $taken, ?string $clientIp): void
+    private function revokeTaken(array $taken, ?string $clientIp, string $reason = self::EXPIRED_UNCLAIMED): void
     {
         foreach ($taken['credentials'] as $family => $credentialId) {
             // Since 2.8.0 (audit ZGG-I1): one failing audit (or revoke) does not leave the other credentials unrevoked.
             try {
-                $this->revokeRefused($taken['user'], $credentialId, $taken['clientType'], $family, $clientIp, self::EXPIRED_UNCLAIMED);
+                $this->revokeRefused($taken['user'], $credentialId, $taken['clientType'], $family, $clientIp, $reason);
             } catch (Throwable $exception) {
                 $this->logger->warning('TimeTrack could not audit or revoke the credential of an expired device request; revoke it in the host.', [
                     'bundle'    => 'time_track',
                     'action'    => 'device_credential_orphaned',
-                    'reason'    => self::EXPIRED_UNCLAIMED,
+                    'reason'    => $reason,
                     'family'    => $family,
                     'exception' => $exception::class,
                 ]);
@@ -802,38 +848,52 @@ final readonly class DeviceAuthorizationService
                 return [null, DevicePollResult::DENIED, null];
             }
             $refusal = $this->familyRefusal($current, $family);
+            if ($refusal === null && !$this->lockLinkedDevice($current)) {
+                // Since 2.13.0 (audit ZOD-L1): the device that linked the request signed out or was revoked meanwhile.
+                return [null, DevicePollResult::EXPIRED, $this->takeExpired($repository, $current), self::DEVICE_ENDED];
+            }
             $this->answerFamily($repository, $current, $family, $refusal === null ? DeviceAuthorization::FAMILY_ISSUED : DeviceAuthorization::FAMILY_CLOSED);
 
-            return [$current, $refusal, null];
+            // Since 2.13.0 the token is issued inside the unit, while the linked device's session is locked.
+            return [$current, $refusal, null, $refusal === null ? $this->issueApproved($current, $family) : null];
         };
-        /** @var array{0: DeviceAuthorization|null, 1: string|null, 2: array{user: object|null, clientType: ClientType, credentials: array<string, string>}|null} $outcome */
+        /** @var array{0: DeviceAuthorization|null, 1: string|null, 2: array{user: object|null, clientType: ClientType, credentials: array<string, string>}|null, 3?: array{token: string, expiresAt: string, scopes: list<string>, scopeFamily: string}|string|null} $outcome */
         $outcome                 = $repository instanceof DoctrineOrmDeviceAuthorizationRepository ? $repository->runner()->run($unit) : $unit();
         [$current, $why, $taken] = $outcome;
+        $last                    = $outcome[3] ?? null;
         if ($taken !== null) {
-            $this->revokeTaken($taken, $clientIp);
+            $this->revokeTaken($taken, $clientIp, is_string($last) ? $last : self::EXPIRED_UNCLAIMED);
         }
         if (!$current instanceof DeviceAuthorization) {
             return DevicePollResult::error((string) $why);
         }
-        if ($why !== null) {
-            $this->revokeRefused($current->getUser(), $current->getFamilyCredentialId($family), $current->getClientType(), $family, $clientIp, $why);
+        if (!is_array($last)) {
+            $this->revokeRefused($current->getUser(), $current->getFamilyCredentialId($family), $current->getClientType(), $family, $clientIp, (string) $why);
 
             return DevicePollResult::error(DevicePollResult::DENIED);
         }
+        $this->auditor->record(ClientApiAuditAction::TokenIssued, $current->getUser(), $current->getFamilyCredentialId($family), $current->getClientType(), $clientIp, null, $family);
 
+        return DevicePollResult::issued($last);
+    }
+
+    /**
+     * The token of an approved family of a multi-family request ({@see self::familyRefusal()} let it through).
+     *
+     * @return array{token: string, expiresAt: string, scopes: list<string>, scopeFamily: string}
+     */
+    private function issueApproved(DeviceAuthorization $current, string $family): array
+    {
         /** @var UserInterface $user checked by familyRefusal() (a security user) */
-        $user         = $current->getUser();
-        $credentialId = $current->getFamilyCredentialId($family);
-        $scopes       = [];
+        $user   = $current->getUser();
+        $scopes = [];
         foreach ($current->getOfferedFamilies() as $offered) {
             if ($offered->family === $family) {
                 $scopes = $offered->scopes;
             }
         }
-        $token = $this->authService->issueFamilyToken($user, $current->getClientType(), $credentialId, $family, $scopes, $current->getDeviceKey(), $current->getClientName());
-        $this->auditor->record(ClientApiAuditAction::TokenIssued, $user, $credentialId, $current->getClientType(), $clientIp, null, $family);
 
-        return DevicePollResult::issued($token);
+        return $this->authService->issueFamilyToken($user, $current->getClientType(), $current->getFamilyCredentialId($family), $family, $scopes, $current->getDeviceKey(), $current->getClientName());
     }
 
     /**
@@ -877,9 +937,73 @@ final readonly class DeviceAuthorizationService
 
     private function cleanClientName(string $clientName, ClientType $clientType): string
     {
-        $clean = trim((string) preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $clientName));
+        // Since 2.13.0 (audit ZOD-L3): invisible and direction characters go too.
+        return ClientName::clean($clientName, $clientType);
+    }
 
-        return $clean === '' ? $clientType->value : mb_substr($clean, 0, self::CLIENT_NAME_MAX_LENGTH);
+    /**
+     * Since 2.13.0 (audit ZOD-L1): whether the device that linked the request still holds a live session (a desktop
+     * update credential is none). True for a request no device linked (a new device, a host's browser sign-in) and for a
+     * token store that cannot list a device's sessions. A plain read: {@see self::lockLinkedDevice()} decides.
+     */
+    private function isLinkedDeviceAlive(DeviceAuthorization $authorization): bool
+    {
+        $store = $this->tokens;
+        if ($authorization->getLinkOwnerId() === null || !$store instanceof DeviceClientTokenRepositoryInterface) {
+            return true;
+        }
+        $now = $this->clock->now();
+        foreach ($this->linkedSessions($store, $authorization) as $session) {
+            if (!$session->expiresAt instanceof DateTimeImmutable || $session->expiresAt > $now) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Since 2.13.0 (audit ZOD-L1): {@see self::isLinkedDeviceAlive()} with one live session of the device locked until
+     * the caller's transaction ends, the `time` session first: the row a revocation of the device locks first. So a
+     * revocation waits for the token about to be issued and then ends it too, or came first and no token is issued.
+     */
+    private function lockLinkedDevice(DeviceAuthorization $authorization): bool
+    {
+        $store = $this->tokens;
+        if ($authorization->getLinkOwnerId() === null || !$store instanceof DeviceClientTokenRepositoryInterface) {
+            return true;
+        }
+
+        // @igor-ignore - the closure runs once inside this call, it is not stored.
+        return $store->inTransaction(function () use ($store, $authorization): bool {
+            foreach ($this->linkedSessions($store, $authorization) as $session) {
+                if ($store->lockById($session->id) instanceof ClientToken) {
+                    return true;
+                }
+            }
+
+            return false;
+        });
+    }
+
+    /**
+     * The sessions of the device that linked the request, `time` first, without its desktop update credential.
+     *
+     * @return list<ClientSessionRecord>
+     */
+    private function linkedSessions(DeviceClientTokenRepositoryInterface $store, DeviceAuthorization $authorization): array
+    {
+        $time  = [];
+        $other = [];
+        foreach ($store->findDeviceSessions((string) $authorization->getLinkOwnerId(), (string) $authorization->getDeviceKey()) as $session) {
+            if ($session->scopeFamily === DeviceScopeFamily::TIME) {
+                $time[] = $session;
+            } elseif ($session->scopeFamily !== DesktopUpdateCredentials::FAMILY) {
+                $other[] = $session;
+            }
+        }
+
+        return [...$time, ...$other];
     }
 
     private function checkCapacity(?string $ipPrefix, int $ttl): void
@@ -1002,25 +1126,46 @@ final readonly class DeviceAuthorizationService
         if (!$user instanceof UserInterface) {
             return DevicePollResult::error(DevicePollResult::EXPIRED);
         }
-        if (!$this->repository->markConsumed($authorization)) {
-            // Since 2.8.0 (audit ZGG-I3): it expired meanwhile: removed and its credentials revoked now, not at a later
-            // purge (a no-op when another request consumed or removed it).
-            $this->expire($authorization, $clientIp);
+        $repository = $this->repository;
+        // Since 2.13.0 (audit ZOD-L1) one unit (the bundle's Doctrine store): the request consumed, the linked device's
+        // session locked, the token issued. A failure leaves the request approved, so the device's next poll can succeed.
+        // @igor-ignore - the closure runs once inside this call, it is not stored.
+        $unit = function () use ($repository, $authorization, $user): array {
+            $unclaimed = $authorization->getUnclaimedCredentials();
+            if (!$repository->markConsumed($authorization)) {
+                return [null, null];
+            }
+            if (!$this->lockLinkedDevice($authorization)) {
+                return [null, ['credentials' => $unclaimed] + $this->takeExpired($repository, $authorization)];
+            }
+            $token = $this->authService->issueFamilyToken(
+                $user,
+                $authorization->getClientType(),
+                $authorization->getCredentialId(),
+                $authorization->getScopeFamily(),
+                $authorization->getScopeValues(),
+                $authorization->getDeviceKey(),
+                $authorization->getClientName(),
+            );
+            // @igor-ignore - Request-scoped value or I/O delegate (response, clock value, repository call); no worker state.
+            $repository->remove($authorization);
+
+            return [$token, null];
+        };
+        /** @var array{0: array{token: string, expiresAt: string, scopes: list<string>, scopeFamily: string}|null, 1: array{user: object|null, clientType: ClientType, credentials: array<string, string>}|null} $outcome */
+        $outcome         = $repository instanceof DoctrineOrmDeviceAuthorizationRepository ? $repository->runner()->run($unit) : $unit();
+        [$token, $taken] = $outcome;
+        if ($token === null) {
+            if ($taken !== null) {
+                $this->revokeTaken($taken, $clientIp, self::DEVICE_ENDED);
+            } else {
+                // Since 2.8.0 (audit ZGG-I3): it expired meanwhile: removed and its credentials revoked now, not at a later
+                // purge (a no-op when another request consumed or removed it).
+                $this->expire($authorization, $clientIp);
+            }
 
             return DevicePollResult::error(DevicePollResult::EXPIRED);
         }
-
-        $token = $this->authService->issueFamilyToken(
-            $user,
-            $authorization->getClientType(),
-            $authorization->getCredentialId(),
-            $authorization->getScopeFamily(),
-            $authorization->getScopeValues(),
-            $authorization->getDeviceKey(),
-            $authorization->getClientName(),
-        );
-        // @igor-ignore - Request-scoped value or I/O delegate (response, clock value, repository call); no worker state.
-        $this->repository->remove($authorization);
         $this->auditor->record(ClientApiAuditAction::TokenIssued, $user, $authorization->getCredentialId(), $authorization->getClientType(), $clientIp, null, $authorization->getScopeFamily());
 
         return DevicePollResult::issued($token);

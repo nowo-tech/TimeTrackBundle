@@ -31,7 +31,13 @@ final class DeviceAuthorizationRefusedException extends RuntimeException
     public const NOTHING_SELECTED = 'scope_family_not_selected';
 
     /**
-     * @param string $reason {@see self::LINK_MISMATCH}, {@see self::FAMILY_UNAVAILABLE}, {@see self::FAMILY_NOT_GRANTED} or (since 2.7.0) {@see self::NOTHING_SELECTED}
+     * Since 2.13.0 (audit ZOD-M1): the family's device token exchange is denied and the approval did not say that the
+     * person confirmed this very family (`$confirmed` of `DeviceAuthorizationService::approve()`).
+     */
+    public const NOT_CONFIRMED = 'scope_family_not_confirmed';
+
+    /**
+     * @param string $reason {@see self::LINK_MISMATCH}, {@see self::FAMILY_UNAVAILABLE}, {@see self::FAMILY_NOT_GRANTED}, (since 2.7.0) {@see self::NOTHING_SELECTED} or (since 2.13.0) {@see self::NOT_CONFIRMED}
      */
     public function __construct(public readonly string $reason)
     {

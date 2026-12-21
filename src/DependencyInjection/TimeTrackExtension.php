@@ -1720,6 +1720,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
                 '$families'            => new Reference(DeviceScopeFamilyRegistry::class),
                 '$logger'              => $loggerRef,
                 '$capabilities'        => new Reference(ClientCapabilitiesResolver::class),
+                '$tokens'              => new Reference(ClientTokenRepositoryInterface::class),
             ])
             ->addTag('monolog.logger', ['channel' => 'time_track']));
 

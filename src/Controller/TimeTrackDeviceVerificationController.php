@@ -139,13 +139,19 @@ final class TimeTrackDeviceVerificationController extends AbstractController
         try {
             if ($decision === 'approve') {
                 // Since 2.7.0 (Q-BD-6 option B): only the ticked families are approved; nothing ticked denies the request.
-                $ticked = $authorization->isMultiFamily() ? $this->tickedFamilies($form) : null;
+                // Since 2.13.0 (audit ZOD-M1) also for the only family of a request, when its exchange is denied. No box left:
+                // the person lost every family of the request since the page was shown.
+                if ($this->hasBoxes($authorization) && !$form->has('families')) {
+                    return $this->notGranted($authorization, $user, $request);
+                }
+                $ticked = $form->has('families') ? $this->tickedFamilies($form) : null;
                 if ($ticked === []) {
                     $this->deviceService->deny($authorization, $user, $request->getClientIp(), DeviceAuthorizationRefusedException::NOTHING_SELECTED);
 
-                    return $this->result('device.denied', 'info');
+                    return $this->result('device.nothing_ticked', 'info');
                 }
-                $this->deviceService->approve($authorization, $user, $request->getClientIp(), $ticked);
+                // What the person ticked is what they confirmed: the page never ticks a family of denied exchange itself.
+                $this->deviceService->approve($authorization, $user, $request->getClientIp(), $ticked, $ticked ?? []);
 
                 return $this->result('device.approved', 'success');
             }
@@ -159,6 +165,7 @@ final class TimeTrackDeviceVerificationController extends AbstractController
             return match ($refused->reason) {
                 DeviceAuthorizationRefusedException::LINK_MISMATCH      => $this->result('device.link_mismatch', 'warning'),
                 DeviceAuthorizationRefusedException::FAMILY_NOT_GRANTED => $this->result('device.not_granted', 'warning'),
+                DeviceAuthorizationRefusedException::NOT_CONFIRMED      => $this->result('device.nothing_ticked', 'info'),
                 default                                                 => $this->result('device.expired', 'warning'),
             };
         }
@@ -191,11 +198,20 @@ final class TimeTrackDeviceVerificationController extends AbstractController
     {
         $approve = $this->decisionForm($authorization, 'approve', $user)->createView();
         $deny    = $this->decisionForm($authorization, 'deny', $user)->createView();
-        if ($authorization->isMultiFamily()) {
-            return $this->render(self::TEMPLATE_FAMILIES, ['page' => $this->pages->deviceFamiliesPage($authorization, $approve, $deny)] + $this->pages->layoutContext());
+        if ($this->hasBoxes($authorization)) {
+            return $this->render(self::TEMPLATE_FAMILIES, ['page' => $this->pages->deviceFamiliesPage($authorization, $approve, $deny, $this->trans('reports.source_' . $authorization->getClientType()->value))] + $this->pages->layoutContext());
         }
 
         return $this->render(self::TEMPLATE_CONFIRM, ['page' => $this->pages->deviceConfirmPage($authorization, $approve, $deny)] + $this->pages->layoutContext());
+    }
+
+    /**
+     * Since 2.13.0 (audit ZOD-M1): whether the approve form has one box per family: several are offered, or the only one
+     * must be confirmed by the person ({@see DeviceAuthorizationService::needsConfirmation()}).
+     */
+    private function hasBoxes(DeviceAuthorization $authorization): bool
+    {
+        return $authorization->isMultiFamily() || $this->deviceService->needsConfirmation($authorization->getScopeFamily());
     }
 
     private function result(string $messageKey, string $tone): Response
@@ -209,8 +225,9 @@ final class TimeTrackDeviceVerificationController extends AbstractController
     private function decisionForm(DeviceAuthorization $authorization, string $decision, UserInterface $user): FormInterface
     {
         // Since 2.7.0: the approve form of a multi-family request has one checkbox per family the user may approve.
-        // Since 2.13.0 a family whose device token exchange is denied is not ticked beforehand.
-        $approvable = $decision === 'approve' && $authorization->isMultiFamily() ? $this->deviceService->approvableFamilies($authorization, $user) : [];
+        // Since 2.13.0 a family whose device token exchange is denied is not ticked beforehand, and has its box also when it
+        // is the only one requested.
+        $approvable = $decision === 'approve' && $this->hasBoxes($authorization) ? $this->deviceService->approvableFamilies($authorization, $user) : [];
         $families   = $approvable === [] ? [] : $this->pages->familyChoices($approvable, $this->translator?->trans('device.family_time', [], 'NowoTimeTrackBundle'));
 
         return $this->factory()->createNamed('', DeviceDecisionType::class, ['decision' => $decision, 'request' => $authorization->getId()], [
@@ -218,6 +235,8 @@ final class TimeTrackDeviceVerificationController extends AbstractController
             'id_suffix'     => $decision,
             'families'      => $families,
             'ticked'        => $this->deviceService->preselectedFamilies($approvable),
+            // A box ticked on a page shown before its family was withdrawn is no forged request: it is answered below.
+            'allow_extra_fields' => $decision === 'approve' && $families === [],
         ]);
     }
 
