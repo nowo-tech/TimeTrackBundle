@@ -185,6 +185,11 @@ name of the app.
   because it signed out, was revoked or expired, its pending or approved requests answer `expired_token`, `approve()`
   throws `DeviceAuthorizationNotPendingException` and credentials already created are revoked. A request that no device
   linked is not affected.
+- **Polls (`POST device/token`, `DeviceAuthorizationService::poll()`)** replay a transient failure once (a deadlock, a lock
+  wait timeout, MariaDB 11.6.2+ error 1020 with `innodb_snapshot_isolation=ON`) when no transaction is open on the bundle's
+  connection, so one poll can wait up to twice your server's lock wait timeout. Inside your transaction the failure
+  reaches you at once. On MariaDB 11.8 a poll that waited for a revocation of its device now answers `expired_token`
+  instead of failing.
 - **Your own sign-in routes** that call `ClientAuthService::issueFamilyToken()` are not covered by the setting.
 - **Custom token stores:** fill the new optional `ClientSessionRecord::$scopes` and `$expiresAt` in
   `findDeviceSessions()`. Without the scopes, an exchange of a `limited` family also replaces a token with more scopes that
