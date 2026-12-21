@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - [[Unreleased]](#unreleased)
   - [Added (2.13.0, unreleased)](#added-2130-unreleased)
+  - [Changed (2.13.0, unreleased)](#changed-2130-unreleased)
   - [Security (2.13.0, unreleased)](#security-2130-unreleased)
   - [Tests (2.13.0, unreleased)](#tests-2130-unreleased)
   - [Dependencies (2.13.0, unreleased)](#dependencies-2130-unreleased)
@@ -360,24 +361,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the person may use the family, but only by approving this device. Audited as `device_denied` with that reason.
 - `DeviceAuthorizationService::preselectedFamilies()`: the families an approval page ticks beforehand, for hosts with
   their own page.
-- `ClientSessionRecord::$scopes` (optional): the scopes of a session, filled by the bundle's store.
+- **`DeviceAuthorizationService::approve(..., array $confirmed = [])`**: the `denied` families the person confirmed one by
+  one, and `needsConfirmation($family)`, which says whether a family needs that. A `denied` family that is not in
+  `$confirmed` is left out, whatever `$families` says (`DeviceAuthorizationRefusedException::NOT_CONFIRMED`,
+  `scope_family_not_confirmed`).
+- `ClientSessionRecord::$scopes` and `$expiresAt` (optional): the scopes and the expiry of a session, filled by the
+  bundle's store.
+
+### Changed (2.13.0, unreleased)
+
+- The approval page shows a request for one `denied` family with its own unticked box. Approve with nothing ticked denies
+  the request, as before, and now says that nothing was ticked.
+- The approval page shows the name the app gave itself in quotes, as the app's own claim ("An app that calls itself …"),
+  in the seven shipped languages.
 
 ### Security (2.13.0, unreleased)
 
-- A host can now make sure that a stolen time-tracking token never becomes a token of a sensitive family: with
-  `exchange: denied` only the person's approval gives one. Opt-in: set it on every family that opens stored secrets.
-- The default approval page does not tick a `denied` family beforehand.
+- A host can now make sure that a stolen time-tracking token never becomes a token of a sensitive family by itself: with
+  `exchange: denied` the bundle's routes give one only after the person confirmed that very family. Opt-in: set it on every
+  family that opens stored secrets. A host's own code that issues tokens or fills `$confirmed` must ask the person itself.
+- The default approval page never ticks a `denied` family beforehand.
 - An exchange of a `limited` family does not revoke a token of the device that holds more scopes than it gives.
+- A device request ends with the device that linked it: after a sign-out, a revocation or the expiry of the device's
+  sessions, a pending request cannot be approved and an approved one gives no token (`expired_token`); credentials created
+  for it are revoked (audit reason `device_session_ended`). Before (since 2.9.0) such a request still connected the device
+  again within its lifetime.
+- An exchange that waited for its lock obeys the setting of that moment, not the one it read before the wait.
+- The name of the requesting app loses invisible and direction characters and line separators, when stored and when shown,
+  and cannot end the quotation the page puts around it. A name with nothing visible left becomes the kind of client.
 
 ### Tests (2.13.0, unreleased)
 
 - Functional: denied, limited and default families from the configuration and from a host's provider, the person's own
   refusals first, approved tokens kept and renewed, the other ways to a token, the approval page, people taking turns in
   one kernel and an approval during an exchange. Unit: every mistake in the options.
+- Functional: the confirmation of a `denied` family on the page and by a host's code, requests of an ended device, a
+  setting that changes during an exchange, the name shown as a claim. Database: another process fetches a token while the
+  device is being revoked.
 
 ### Dependencies (2.13.0, unreleased)
 
-- `twig/twig` 3.32.1 in the root and demo locks (security fixes).
+- `twig/twig` 3.32.1 in the demo lock (security fixes).
 
 ### Documentation (2.13.0, unreleased)
 

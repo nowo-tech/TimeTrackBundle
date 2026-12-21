@@ -154,7 +154,9 @@
 
 ## To 2.13.0
 
-From **2.12.2** (additive: no schema change; with nothing configured every answer is the one of 2.12.2).
+From **2.12.2** (no schema change). With no family set to `limited` or `denied` the exchange and the approvals answer as in
+2.12.2, with two differences for everyone: a request ends with the device that linked it, and the approval page quotes the
+name of the app.
 
 - **Decide per family (recommended with the device token exchange on).** `POST device/exchange` gives a `time` token's
   holder every family its owner may use, with every scope and no approval. For a family that opens stored secrets, set
@@ -163,12 +165,33 @@ From **2.12.2** (additive: no schema change; with nothing configured every answe
   ([USAGE](USAGE.md#what-the-token-exchange-may-give-213)). The upgrade alone protects nothing.
 - **Before you set it on a family already in use:** clients get `refused: "approval_required"` and must send the person
   to the approval page; older clients hide the module. Tokens the exchange gave before stay valid and are renewed by use:
-  revoke those sessions if you do not want that.
-- **Your own approval page** (`default_page: false`): tick only `DeviceAuthorizationService::preselectedFamilies()` of the
-  families you show, so a `denied` family is not ticked beforehand.
+  revoke those sessions if you do not want that. **In this order:** deploy the setting on every server and restart every
+  worker first, then revoke the sessions. A server that still runs the old setting would give a new token after your
+  revocation.
+- **Every place of yours that calls `DeviceAuthorizationService::approve()`** (an approval page, an in-app sign-in): a
+  `denied` family is granted only when the new fifth argument `$confirmed` names it. Without it the family is left out,
+  and when nothing else is approved `approve()` throws `DeviceAuthorizationRefusedException` with the new reason
+  `scope_family_not_confirmed`. Pass only what the person ticked or answered for that very family, never the list of
+  families they may use ([USAGE, with an example](USAGE.md#your-own-approval-code)). With no `denied` family nothing
+  changes.
+- **Your own approval page** (`default_page: false`): show a box per family, also for a single family when
+  `needsConfirmation()` is true for it, and tick only `preselectedFamilies()` of the families you show.
+- **The bundle's approval page** shows a request for one `denied` family with an unticked box (new texts
+  `device.confirm_intro_tick`, `device.nothing_ticked`). Approve with nothing ticked denies the request and says so.
+- **The name of the app** is shown in quotes, as what the app calls itself; invisible and direction characters are removed
+  from it. If you override `device.confirm_intro`, `device.confirm_intro_family` or `device.confirm_intro_families`, put
+  `%client%` in quotes too.
+- **A request linked to a device ends with that device** (since 2.9 it did not): when the device has no live session left,
+  because it signed out, was revoked or expired, its pending or approved requests answer `expired_token`, `approve()`
+  throws `DeviceAuthorizationNotPendingException` and credentials already created are revoked. A request that no device
+  linked is not affected.
 - **Your own sign-in routes** that call `ClientAuthService::issueFamilyToken()` are not covered by the setting.
-- **Custom token stores:** fill the new optional `ClientSessionRecord::$scopes` in `findDeviceSessions()`. Without it, an
-  exchange of a `limited` family also replaces a token with more scopes that the person approved.
+- **Custom token stores:** fill the new optional `ClientSessionRecord::$scopes` and `$expiresAt` in
+  `findDeviceSessions()`. Without the scopes, an exchange of a `limited` family also replaces a token with more scopes that
+  the person approved. Without the expiry, a session that expired and is still stored counts as live. A store that does not
+  implement `DeviceClientTokenRepositoryInterface` is not asked about the linked device.
+- **Configuration in several files:** a later file cannot turn `limited` into `denied`, because `exchange_scopes` of the
+  earlier file stays; the container build fails. Change the earlier file.
 - `DeviceScopeFamilyProviderInterface`, `DeviceClientTokenRepositoryInterface` and every other public interface are
   unchanged.
 

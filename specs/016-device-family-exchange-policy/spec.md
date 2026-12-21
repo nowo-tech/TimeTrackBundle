@@ -48,7 +48,8 @@ existing tests pass unchanged).
   `$exchange` (`Enum\DeviceFamilyExchange`) and `$exchangeScopes`; `exchangeableScopes()` answers what may be given.
 - A mistake never means "everything": an unknown scope, an empty list, a list without `limited` or `limited` without a
   list fails the container build (configuration) or throws `InvalidArgumentException` on construction (provider). A later
-  configuration file replaces the list, it does not add to it.
+  configuration file replaces the list, it does not add to it, and cannot remove it: turning `limited` into `denied` in a
+  later file fails the build (ZOD-I3, documented).
 
 ### FR-DP-002 The exchange
 
@@ -63,25 +64,53 @@ existing tests pass unchanged).
 
 ### FR-DP-003 Every other way to a token
 
-- `device/code` + approval + `device/token` is the only other source of a family token and is unchanged: the person
-  approves each family. A Bearer link token groups devices, it approves nothing.
+- `device/code` + approval + `device/token` is the only other source of a family token: the person approves each family,
+  and confirms a `denied` one by itself (FR-DP-006). A Bearer link token groups devices, it approves nothing.
 - `POST login` issues `time` only; a family token and an update credential exchange nothing.
 - An issued token keeps working and slides on use (`clients.session_sliding`); changing the setting revokes nothing.
 
 ### FR-DP-004 Approval page
 
 - A family with `denied` is offered but not ticked beforehand (default page; `preselectedFamilies()` for a host's own
-  page). `limited` and `allowed` families are ticked as before. A request for one family has no box: its page names the
-  family and the person presses Approve.
+  page). `limited` and `allowed` families are ticked as before.
+- Audit ZOD-M1: a request for one `denied` family has its own unticked box too, whatever scopes it asks, and an intro
+  that names the family, the kind of client, the network and the time. Approve with nothing ticked denies the request with
+  a clear text. A family withdrawn while the page was open answers `not_granted`, not an error page.
 
 ### FR-DP-005 Worker mode and concurrency (REQ-RUNTIME-002, REQ-RUNTIME-003)
 
 - The setting is read from the registry on each call; nothing is kept in a service. It is a rule on the request, asked
-  before any lock, so two parallel calls cannot combine into more than each may get. The rotation filter runs under the
-  time token's row lock of 2.9; an approval committed meanwhile is either not seen or kept.
+  before the lock and again under it (audit ZOD-L2), so two parallel calls cannot combine into more than each may get and
+  a call that waited obeys the setting of now. The rotation filter runs under the time token's row lock of 2.9; an approval
+  committed meanwhile is either not seen or kept.
+
+### FR-DP-006 Explicit confirmation (audit ZOD-M1)
+
+- `approve(DeviceAuthorization $authorization, UserInterface $user, ?string $clientIp = null, ?array $families = null,
+  array $confirmed = []): string`. A `denied` family that `$confirmed` does not name is left out, whatever `$families`
+  says; nothing left: `DeviceAuthorizationRefusedException` with `NOT_CONFIRMED` (`scope_family_not_confirmed`). The
+  person's own refusals come first. `$confirmed` adds nothing that `$families` leaves out.
+- `needsConfirmation(string $family): bool` tells a host's page.
+
+### FR-DP-007 A request ends with the device that linked it (audit ZOD-L1)
+
+- `approve()` and `poll()` refuse a linked request whose device has no live session: `DeviceAuthorizationNotPendingException`
+  and `expired_token`, as for an expired request. The poll removes the request and revokes its credentials; audited
+  `device_session_ended`. A desktop update credential is no session.
+- The poll locks a live session of the device, the `time` one first, in the transaction that issues the token, so a
+  revocation either comes first (no token) or ends the new token.
+- Not checked: a request no device linked, a token store without `DeviceClientTokenRepositoryInterface`.
+
+### FR-DP-008 The requester's name (audit ZOD-L3)
+
+- `\p{C}`, U+2028 and U+2029 are removed from `clientName` when stored and when shown; nothing left: the kind of client,
+  as for an empty name. Every approval page shows it in quotes as what the app calls itself, in every shipped locale;
+  quotation marks inside it are shown as apostrophes.
 
 ## Success criteria
 
 - SC-1: no call of `device/exchange` returns, or makes the host mint, a scope outside `exchangeableScopes()`.
 - SC-2: the existing test suite passes without a change.
 - SC-3: a family from the configuration and one from a provider answer alike.
+- SC-4: no call of `approve()` grants a `denied` family that `$confirmed` does not name.
+- SC-5: after a device's sessions ended, no request it linked gives a token, also when both happen at once.

@@ -223,8 +223,14 @@ person: every scope (the default), some scopes or nothing. No route, field or st
 - **Keep the approved token.** A token the person approved keeps working, and is renewed by use as before, when the
   exchange refuses its family. When the exchange gives fewer scopes than that token holds, it does not revoke it either:
   do not replace it with the narrower one, and do not ask the exchange for that family while it is valid.
-- **Approval page:** a family that the exchange never gives is offered but not ticked beforehand. Expect
-  `access_denied` for it when the person leaves it unticked.
+- **Approval page:** a family that the exchange never gives is offered but not ticked beforehand, also when it is the only
+  one you asked for. Expect `access_denied` for it when the person leaves it unticked. Tell the person in your app that they
+  must tick it.
+- **A request ends with its device.** `device/token` answers `expired_token` for a request started with a Bearer link token
+  once that device has no valid session left (signed out, revoked, expired), also when the person had approved it. Do not
+  sign out while you wait for an approval. A request without a link token is not affected.
+- **`clientName`** is shown to the person in quotes, as what your app calls itself. Control, invisible and direction
+  characters are removed; send a plain name of at most 100 characters.
 - A client written for 2.9–2.12 hides the module on any `refused` value, which stays a safe answer to the new one. Treat a
   value you do not know the same way.
 
@@ -559,7 +565,8 @@ Additive (Beacon Desktop request, Q-BD-6 option B). A 2.6 client changes nothing
 ```
 
 The approval page shows one checkbox per offered family the person may use (the host's capabilities provider decides),
-all ticked (since 2.13 not those the token exchange never gives); only the ticked ones are approved. Nothing ticked, or Deny, denies every family.
+all ticked (since 2.13 not those the token exchange never gives, which have a box also when requested alone); only the
+ticked ones are approved. Nothing ticked, or Deny, denies every family.
 
 `POST device/token {deviceCode, scopeFamily?}` — `scopeFamily` defaults to the request's first family:
 
@@ -567,7 +574,7 @@ all ticked (since 2.13 not those the token exchange never gives); only the ticke
 |--------|------|
 | `400 authorization_pending` / `slow_down` | not decided yet (one polling interval for the whole request) |
 | `200 {token, expiresAt, scopes, scopeFamily}` | the family was ticked: once per family, each a separate revocable credential under one device |
-| `400 expired_token` | unknown or expired code, or that family's token was already fetched (no replay) |
+| `400 expired_token` | unknown or expired code, that family's token was already fetched (no replay) or, since 2.13, the device that linked the request has no valid session left |
 | `400 access_denied` | that family was not ticked, was never offered, the whole request was denied, or it was refused at exchange (account disabled, module lost, family unregistered) — for that family only |
 
 Suggested flow: poll the first family until it answers; then fetch each other offered family once. A scope upgrade

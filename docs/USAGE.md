@@ -13,6 +13,8 @@
 - [Entries without a task (1.36, Beacon spec 250)](#entries-without-a-task-136-beacon-spec-250)
 - [Device-flow scope families (2.2, Beacon Desktop)](#device-flow-scope-families-22-beacon-desktop)
   - [Register a family](#register-a-family)
+  - [What the token exchange may give (2.13)](#what-the-token-exchange-may-give-213)
+  - [Your own approval code](#your-own-approval-code)
   - [Two approvals chained by the app (Q-BD-6)](#two-approvals-chained-by-the-app-q-bd-6)
   - [Authenticate another bundle's API with a family token](#authenticate-another-bundles-api-with-a-family-token)
   - [Tenant context header (Q-BD-7)](#tenant-context-header-q-bd-7)
@@ -257,8 +259,11 @@ $request = $devices->findPending($typedCode, $user);            // null: unknown
 // render $request->getClientName(), ->getClientType(), ->getScopes(), ->getExpiresAt();
 // approve / deny forms with CSRF id $devices->csrfTokenId('approve'|'deny', $request) and the request id
 $request = $devices->findPendingById($postedId);                 // after the CSRF check
-$devices->approve($request, $user, $httpRequest->getClientIp()); // or ->deny(...)
+$devices->approve($request, $user, $httpRequest->getClientIp(), $ticked, $ticked); // or ->deny(...); see "Your own approval code"
 ```
+
+The fourth and fifth argument matter as soon as a request may offer several families, or a family that needs a
+confirmation: see [Your own approval code](#your-own-approval-code).
 
 Also show `->getCreatedAt()` and `->getIpPrefix()` (requesting /24 or /64) so the user can spot a request they did not
 start, and treat `getClientName()` / `getClientType()` as the device's own claims. Send these headers on every answer of
@@ -751,15 +756,56 @@ yield new DeviceScopeFamily('notes', 'Notes', $notesScopes, DeviceFamilyExchange
 - **Tokens already issued** keep working and are still renewed by use (`clients.session_sliding`), whoever gave them;
   the exchange does not rotate them away. A new setting revokes nothing: to end the tokens an exchange gave before,
   revoke those sessions (`ClientTokenRevoker::revokeById()`).
-- **The approval page** offers a `denied` family without ticking it. If you render your own page
-  (`default_page: false`), tick `DeviceAuthorizationService::preselectedFamilies($approvable)`, where `$approvable` is
-  the answer of `approvableFamilies()`.
+  Do it after every server runs the new setting: an old one would give a new token.
+- **The approval page** offers a `denied` family as its own unticked box, also when it is the only family of the request.
+  Nothing ticked denies the request.
+- **Code of your own that approves** must say which `denied` families the person confirmed: next section.
 - **Your own sign-in routes:** the setting covers the bundle's routes. A host application that issues family tokens itself
   (`ClientAuthService::issueFamilyToken()`, for example behind an in-app sign-in form) must ask the person about such a
   family separately before it does.
 - A mistake in the configuration fails the container build. In a provider, `DeviceScopeFamily` throws an
   `InvalidArgumentException` when it is built, so every device request fails until it is fixed: build your families once in
   a test.
+
+### Your own approval code
+
+`approve()` takes two lists. `$families` are the families to connect (null: the request's own family). `$confirmed` (2.13)
+are the families with `exchange: denied` that the person confirmed one by one. A `denied` family that is not in
+`$confirmed` is left out, whatever `$families` says; the others are connected.
+
+An approval page (`default_page: false`) with a box per family:
+
+```php
+$approvable = $devices->approvableFamilies($request, $user);   // what this person may use; empty: denyNotGranted()
+$ticked     = $devices->preselectedFamilies($approvable);      // the boxes to tick beforehand: never a denied family
+$needsBox   = $request->isMultiFamily() || $devices->needsConfirmation($request->getScopeFamily());
+
+// After the post and the CSRF check. $posted: the values of the boxes the person left ticked.
+if ($needsBox && $posted === []) {
+    $devices->deny($request, $user, $ip);                      // tell the person that nothing was ticked
+} else {
+    $devices->approve($request, $user, $ip, $needsBox ? $posted : null, $needsBox ? $posted : []);
+}
+```
+
+A sign-in inside the app that approves the request it has just created:
+
+```php
+$wanted    = ['time', 'chat', 'vault'];                        // what the app asked for: this confirms nothing
+$confirmed = $personAnsweredYesToVault ? ['vault'] : [];       // its own question, with its own answer
+
+$devices->approve($request, $user, $ip, $wanted, $confirmed);  // without the answer: time and chat only
+```
+
+- **`$confirmed` holds only what the person ticked or answered for that very family.** Never pass the list of families
+  they may use, the list the app sent, or `$families` when your page has ticked a box itself.
+- When nothing may be connected, `approve()` throws `DeviceAuthorizationRefusedException` and the request is denied. Its
+  `reason` is `scope_family_not_confirmed` when only the confirmation was missing.
+- When the request expired, was already decided, or the device that linked it signed out or was revoked, it throws
+  `DeviceAuthorizationNotPendingException`. Show the same text for all of them.
+- `$request->getClientName()` is what the app calls itself. Show it in quotes and say so. A linked request comes from
+  someone who holds a token of the person's device, not necessarily from the person: do not write "a device you already
+  use". Show the network, the time and "only if you started this now".
 
 ### Two approvals chained by the app (Q-BD-6)
 
@@ -775,8 +821,10 @@ yield new DeviceScopeFamily('notes', 'Notes', $notesScopes, DeviceFamilyExchange
 The default verification page and a host page built on `DeviceAuthorizationService` read the family with
 `DeviceAuthorization::getScopeFamily()` and its label with `DeviceScopeFamilyRegistry::labelOf()`. A host page also
 skips a request for which `DeviceAuthorizationService::isFamilyAvailable()` is false (its family or a scope is no longer
-registered) and catches `DeviceAuthorizationRefusedException` from `approve()` (`reason`: `device_link_mismatch` or
-`scope_family_unavailable`; the request is already denied, nothing was minted).
+registered) and catches `DeviceAuthorizationRefusedException` from `approve()` (`reason`: `device_link_mismatch`,
+`scope_family_unavailable`, `scope_family_not_granted` or, since 2.13, `scope_family_not_confirmed`; the request is already
+denied, nothing was minted). Since 2.13 a request ends with the device that linked it: when that device has no live session
+left, it can be neither approved nor fetched.
 
 ### Authenticate another bundle's API with a family token
 
