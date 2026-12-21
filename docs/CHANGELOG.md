@@ -374,6 +374,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the request, as before, and now says that nothing was ticked.
 - The approval page shows the name the app gave itself in quotes, as the app's own claim ("An app that calls itself …"),
   in the seven shipped languages.
+- `DeviceAuthorizationService::poll()` (`POST device/token`) replays a transient failure once, from the start and in a
+  fresh transaction, when no transaction is open on the bundle's connection (`DeviceAuthorizationService::POLL_ATTEMPTS`).
+  On MariaDB 11.6.2+ (`innodb_snapshot_isolation=ON`, the 11.8 LTS default) a poll that waited for the lock of a device
+  being revoked failed with error 1020 (`TransientStorageFailure`) instead of answering `expired_token` as MySQL and
+  PostgreSQL do; the replay reads the device again and answers `expired_token`, and never gives a token for the revoked
+  device. A deadlock or lock wait timeout is replayed once too. Inside the caller's transaction the failure is rethrown at
+  once. A failed attempt commits nothing.
 
 ### Security (2.13.0, unreleased)
 
@@ -398,6 +405,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Functional: the confirmation of a `denied` family on the page and by a host's code, requests of an ended device, a
   setting that changes during an exchange, the name shown as a claim. Database: another process fetches a token while the
   device is being revoked.
+- Functional: a transient failure of the poll is replayed once outside the caller's transaction, reaches the caller after
+  the second one with the request still approved, and is rethrown at once inside the caller's transaction. The database
+  test of the poll waiting for a revocation passes on MariaDB 11.8 (it failed there with error 1020).
 
 ### Dependencies (2.13.0, unreleased)
 

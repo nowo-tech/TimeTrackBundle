@@ -73,6 +73,7 @@ use function strlen;
 use function strtoupper;
 use function strtr;
 use function substr;
+use function usleep;
 
 /**
  * Device flow (contract v0.2 §2, RFC 8628 shape): issues device / user codes, lets the signed-in user look up, approve
@@ -114,6 +115,12 @@ final readonly class DeviceAuthorizationService
 
     /** Since 2.8.0 (audit ZGG-L1): most batches one {@see self::purgeExpired()} runs, whatever the store answers. */
     public const PURGE_MAX_BATCHES = 1000;
+
+    /**
+     * Since 2.13.0: attempts in all of {@see self::poll()} outside the caller's transaction (one replay of a transient
+     * failure, in a fresh transaction).
+     */
+    public const POLL_ATTEMPTS = 2;
 
     /** Retry-After (seconds) when the global cap of unexpired requests is reached. */
     public const CAPACITY_RETRY_AFTER = 60;
@@ -541,8 +548,37 @@ final readonly class DeviceAuthorizationService
      * `scopeFamily` of `device/code`). A family the request does not offer, or that was not ticked, answers
      * `access_denied` for that family only; a family whose token was already fetched answers `expired_token` (no
      * replay). A multi-family request goes once every family was answered, or at its expiry.
+     *
+     * Since 2.13.0, with the bundle's Doctrine store and no transaction open on its connection, a transient failure
+     * (deadlock, lock wait timeout, MariaDB error 1020) is replayed once from the start, in a fresh transaction: the
+     * request and the linked device's sessions are read again. On MariaDB 11.6.2+ with `innodb_snapshot_isolation=ON`
+     * (the 11.8 LTS default), the lock on the device's session that a poll waits for while the device is being revoked
+     * fails with error 1020 once the revocation commits, where MySQL and PostgreSQL read the row as committed; the
+     * replay finds the device ended and answers `expired_token`, as they do. Nothing of a failed attempt is committed.
+     * Inside the caller's transaction, or after the second failure, the failure reaches the caller.
+     *
+     * @throws TransientStorageFailure When the storage failed transiently (the failed unit committed nothing): poll again
      */
     public function poll(string $deviceCode, ?string $clientIp = null, ?string $scopeFamily = null): DevicePollResult
+    {
+        $repository = $this->repository;
+        $outermost  = $repository instanceof DoctrineOrmDeviceAuthorizationRepository && !$repository->runner()->isTransactionActive();
+        for ($attempt = 1;; ++$attempt) {
+            try {
+                return $this->pollOnce($deviceCode, $clientIp, $scopeFamily);
+            } catch (TransientStorageFailure $failure) {
+                if (!$outermost || $attempt >= self::POLL_ATTEMPTS) {
+                    throw $failure;
+                }
+                usleep(random_int(1_000, 20_000)); // Full jitter, so two racing polls do not meet again.
+            }
+        }
+    }
+
+    /**
+     * One attempt of {@see self::poll()}.
+     */
+    private function pollOnce(string $deviceCode, ?string $clientIp, ?string $scopeFamily): DevicePollResult
     {
         $authorization = $deviceCode === '' ? null : $this->repository->findByDeviceCodeHash(self::hash($deviceCode));
         $now           = $this->clock->now();
@@ -966,6 +1002,8 @@ final readonly class DeviceAuthorizationService
      * Since 2.13.0 (audit ZOD-L1): {@see self::isLinkedDeviceAlive()} with one live session of the device locked until
      * the caller's transaction ends, the `time` session first: the row a revocation of the device locks first. So a
      * revocation waits for the token about to be issued and then ends it too, or came first and no token is issued.
+     * On MariaDB 11.6.2+ (`innodb_snapshot_isolation=ON`) a lock that waited for a revocation fails with error 1020
+     * instead (the plain read before it opened the read view): {@see self::poll()} replays the poll in a fresh one.
      */
     private function lockLinkedDevice(DeviceAuthorization $authorization): bool
     {

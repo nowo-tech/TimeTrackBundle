@@ -10,6 +10,7 @@ use Nowo\TimeTrackBundle\Client\ClientTokenRevoker;
 use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentials;
 use Nowo\TimeTrackBundle\Client\DeviceScopeRequest;
 use Nowo\TimeTrackBundle\Dto\DeviceCodeGrant;
+use Nowo\TimeTrackBundle\Dto\DevicePollResult;
 use Nowo\TimeTrackBundle\Entity\ClientToken;
 use Nowo\TimeTrackBundle\Entity\DeviceAuthorization;
 use Nowo\TimeTrackBundle\Enum\ClientApiAuditAction;
@@ -19,6 +20,7 @@ use Nowo\TimeTrackBundle\Event\ClientApiEvent;
 use Nowo\TimeTrackBundle\Event\TimeTrackEvents;
 use Nowo\TimeTrackBundle\Exception\DeviceAuthorizationNotPendingException;
 use Nowo\TimeTrackBundle\Exception\DeviceAuthorizationRefusedException;
+use Nowo\TimeTrackBundle\Repository\DoctrineOrmClientTokenRepository;
 use Nowo\TimeTrackBundle\Service\DeviceAuthorizationService;
 use Nowo\TimeTrackBundle\Service\DeviceFamilyExchangeService;
 use Nowo\TimeTrackBundle\Tests\Fixtures\DeviceExchange\ChangingFamilies\ChangingScopeFamilies;
@@ -27,7 +29,9 @@ use Nowo\TimeTrackBundle\Tests\Stub\ExchangeCredentialMinter;
 use Nowo\TimeTrackBundle\Tests\Support\FunctionalKernel;
 use Nowo\TimeTrackBundle\Tests\Support\HookClock;
 use Nowo\TimeTrackBundle\Tests\Support\InMemoryClientTokenRepository;
+use Nowo\TimeTrackBundle\Tests\Support\RecordingCredentialClientTokenStore;
 use Nowo\TimeTrackBundle\Tests\Support\ServiceCopy;
+use Nowo\TransactionContract\TransientStorageFailure;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Cache\CacheItemPoolInterface;
 use Symfony\Component\Clock\MockClock;
@@ -246,6 +250,66 @@ final class DeviceApprovalConfirmationTest extends FunctionalTestCase
     {
         yield 'one family' => [['vault']];
         yield 'several families' => [['chat', 'vault']];
+    }
+
+    /**
+     * 2.13.0 (MariaDB 11.6.2+, `innodb_snapshot_isolation=ON`: the session's lock that waited for a revocation fails with
+     * error 1020): a transient failure of the poll is replayed once, in a fresh transaction, outside the caller's
+     * transaction only; a failed attempt commits nothing, so the request stays approved.
+     *
+     * @param non-empty-list<string> $families
+     */
+    #[DataProvider('oneOrMore')]
+    public function testATransientPollFailureIsReplayedOnceOutsideTheCallersTransaction(array $families): void
+    {
+        $doctrine = self::getContainer()->get(DoctrineOrmClientTokenRepository::class);
+        self::assertInstanceOf(DoctrineOrmClientTokenRepository::class, $doctrine);
+        $store   = new RecordingCredentialClientTokenStore($doctrine);
+        $devices = ServiceCopy::with($this->devices(), ['tokens' => $store]);
+        $this->login();
+        $link = $this->linkOf('time');
+
+        // Fails once: the replay issues the token.
+        [$grant, $request] = $this->started($families, $link);
+        $devices->approve($request, $this->user, null, $families, ['vault']);
+        [$store->calls, $store->failUnits] = [[], 1];
+        self::assertSame('vault', $devices->poll($grant->deviceCode, null, 'vault')->token['scopeFamily'] ?? null);
+        self::assertSame(['inTransaction', 'inTransaction'], $store->calls);
+        self::assertCount(1, $this->tokens('vault'));
+
+        // Fails on both attempts: the failure reaches the caller, the request stays approved for the next poll.
+        $connection        = $this->bundleEntityManager()->getConnection();
+        [$grant, $request] = $this->started($families, $link);
+        $devices->approve($request, $this->user, null, $families, ['vault']);
+        [$store->calls, $store->failUnits] = [[], 5];
+        $this->assertTransient(static fn (): DevicePollResult => $devices->poll($grant->deviceCode, null, 'vault'));
+        self::assertCount(DeviceAuthorizationService::POLL_ATTEMPTS, $store->calls);
+        self::assertCount(1, $this->tokens('vault'), 'nothing committed');
+
+        // Inside the caller's transaction: rethrown at once, nothing replayed.
+        [$store->calls, $store->failUnits] = [[], 1];
+        $connection->beginTransaction();
+        try {
+            $this->assertTransient(static fn (): DevicePollResult => $devices->poll($grant->deviceCode, null, 'vault'));
+        } finally {
+            $connection->rollBack(); // @phpstan-ignore frankenphp.worker.noRollbackAfterNestedBegin (the test plays the host's transaction)
+        }
+        self::assertSame(['inTransaction'], $store->calls);
+        $this->clearEntityManagers();
+        self::assertSame('vault', $devices->poll($grant->deviceCode, null, 'vault')->token['scopeFamily'] ?? null, 'the device polls again');
+        self::assertCount(2, $this->tokens('vault'));
+    }
+
+    /**
+     * @param callable(): DevicePollResult $poll
+     */
+    private function assertTransient(callable $poll): void
+    {
+        try {
+            $poll();
+            self::fail('a transient failure');
+        } catch (TransientStorageFailure) {
+        }
     }
 
     /** ZOD-L1: an expired session and the update credential are no live session; another family's session is one. */
