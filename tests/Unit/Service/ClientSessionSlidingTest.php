@@ -168,7 +168,7 @@ final class ClientSessionSlidingTest extends TestCase
         $plain = 'sliding-family-probe';
         $token = $this->token('-1 day', '+1 hour', $plain);
         self::assertSame('insufficient_scope', $this->guard(new AlwaysActiveClientCredentialState())->check($plain, '203.0.113.5', 'chat')->error);
-        self::assertEquals(new DateTimeImmutable(self::NOW), $token->getLastUsedAt(), 'the last-used touch stays where it was');
+        self::assertNull($token->getLastUsedAt(), 'since 2.15.0 (audit ZPH-2) a refused request does not touch the last use either');
         self::assertEquals(new DateTimeImmutable(self::NOW . ' +1 hour'), $token->getExpiresAt());
 
         $scoped = $this->token('-1 day', '+1 hour', 'sliding-scope-probe');
@@ -181,6 +181,7 @@ final class ClientSessionSlidingTest extends TestCase
         self::assertNull($guard->check('sliding-limit-probe', '203.0.113.5', 'time')->error, 'uses the only request of the window');
         $limited->touch(new DateTimeImmutable(self::NOW . ' -1 hour'));
         self::assertSame('rate_limited', $guard->check('sliding-limit-probe', '203.0.113.5', 'time')->error);
+        self::assertEquals(new DateTimeImmutable(self::NOW . ' -1 hour'), $limited->getLastUsedAt());
         self::assertEquals(new DateTimeImmutable(self::NOW . ' +1 hour'), $limited->getExpiresAt());
     }
 
