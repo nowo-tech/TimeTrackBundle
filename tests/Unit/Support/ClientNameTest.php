@@ -43,6 +43,11 @@ final class ClientNameTest extends TestCase
         yield 'only blank fillers' => ["\u{2800}\u{3164} \u{FFA0}", 'desktop'];
         yield 'the cap leaves no space at the end' => [str_repeat('a', 99) . ' b', str_repeat('a', 99)];
         yield 'apostrophes are kept when stored' => ["Ana''s", "Ana''s"];
+        // Since 2.13.1 (audit ZPF-I3).
+        yield 'composed (NFC), never NFKC' => ["Jose\u{0301} \u{FB01}le ①", "Jos\u{00E9} \u{FB01}le ①"];
+        yield 'at most two combining marks per character' => ['a' . str_repeat("\u{0336}", 90) . "b\u{0301}\u{0308}", "a\u{0336}\u{0336}b\u{0301}\u{0308}"];
+        yield 'runs of spaces become one' => ["Lap\u{3000}\u{3000}\u{2003}top \u{200A} pc", 'Lap top pc'];
+        yield 'musical null notehead goes' => ["Lap\u{1D159}top", 'Laptop'];
     }
 
     public function testTheQuotedNameCannotEndItsQuotation(): void
@@ -52,5 +57,10 @@ final class ClientNameTest extends TestCase
         // Since 2.13.1 (audit ZOD-v-I2): more double-quote look-alikes, and single ones in a row.
         self::assertSame("a' b' c' d' e' f' g' Ana’s", ClientName::quotable("a\u{02BA} b\u{05F4} c'' d\u{2019}\u{2019} e`\u{00B4} f\"' g\u{02DD} Ana’s", ClientType::Desktop));
         self::assertSame("x' (approved)", ClientName::quotable("x\u{2800}\u{FE0F}'' (approved)", ClientType::Desktop), 'a blank between two marks is no gap');
+        // Since 2.13.1 (audit ZPF-I3): more look-alikes of a closing double quote, doubled single ones, and two
+        // apostrophes joined by a hair space (which becomes a plain, visible space).
+        self::assertSame("a' b' c' d' e' f' g' h'", ClientName::quotable("a\u{02EE} b\u{3003} c\u{275D} d\u{275E} e\u{2E42} f\u{1F676} g\u{1F678} h\u{1F677}", ClientType::Desktop));
+        self::assertSame("a' b' c' d' e'", ClientName::quotable("a\u{A78C}\u{A78C} b\u{055A}\u{055A} c\u{1FBF}\u{1FBF} d\u{1FBD}\u{1FBD} e\u{275B}\u{275C}", ClientType::Desktop));
+        self::assertSame("x' ' (approved)", ClientName::quotable("x'\u{200A}' (approved)", ClientType::Desktop));
     }
 }

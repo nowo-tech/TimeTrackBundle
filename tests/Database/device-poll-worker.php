@@ -12,6 +12,7 @@ declare(strict_types=1);
  *
  * Usage: php tests/Database/device-poll-worker.php <deviceCode> <family>
  *        php tests/Database/device-poll-worker.php --revoke <tokenId> <userId>
+ *        php tests/Database/device-poll-worker.php --all <userId>   (since 2.13.1: "sign out everywhere", prints n=<count>)
  */
 
 use Doctrine\Persistence\ManagerRegistry;
@@ -31,6 +32,20 @@ $kernel->boot();
 $container = $kernel->getContainer()->get('test.service_container');
 if (!$container instanceof ContainerInterface) {
     throw new LogicException('The functional kernel lacks the test container.');
+}
+
+if ($first === '--all') {
+    $revoker = $container->get(ClientTokenRevoker::class);
+    if (!$revoker instanceof ClientTokenRevoker) {
+        throw new LogicException('The functional kernel lacks the revoker.');
+    }
+    try {
+        echo 'n=' . $revoker->revokeAllForUser($second);
+    } catch (TransientStorageFailure) {
+        echo 'transient';
+    }
+
+    return;
 }
 
 if ($first === '--revoke') {

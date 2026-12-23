@@ -49,6 +49,9 @@ final readonly class DeviceSessionCascade
     /** Audit reason of a family session replaced by a new exchange of that family. */
     public const REASON_ROTATED = 'exchange_rotated';
 
+    /** Since 2.13.1: how many passes of {@see self::sweepDevice()} may delete sessions before the unit fails as transient. */
+    public const MAX_PASSES = 10;
+
     private LoggerInterface $logger;
 
     /**
@@ -95,26 +98,8 @@ final readonly class DeviceSessionCascade
             // Audit ZHP-L1: on InnoDB REPEATABLE READ (MariaDB innodb_snapshot_isolation=OFF) and PostgreSQL READ COMMITTED a
             // locking read sees the latest committed rows whatever the caller's snapshot. Not on PostgreSQL REPEATABLE
             // READ / SERIALIZABLE; MariaDB snapshot isolation ON fails with 1020 -> TransientStorageFailure (audit ZHT-1).
-            // Since 2.13.1 (audit ZOD-v-L2): read and deleted again until no new session turns up. On PostgreSQL READ
-            // COMMITTED a locking read that waited for a row (another time session of the device, locked by a poll that
-            // writes its token) returns the rows of its own snapshot: the token committed meanwhile is not among them.
-            // The next statement sees it. A store without locking reads is read once, as before.
-            $locking  = $store instanceof LockingDeviceClientTokenRepositoryInterface;
-            $sessions = [];
-            do {
-                $found = [];
-                foreach ($locking ? $store->lockDeviceSessions($ownerId, $deviceKey) : $store->findDeviceSessions($ownerId, $deviceKey) as $session) {
-                    if (!isset($sessions[$session->id]) && $session->id !== $timeTokenId && (!$keepUpdate || $session->scopeFamily !== DesktopUpdateCredentials::FAMILY)) {
-                        $found[$session->id] = $session;
-                    }
-                }
-                if ($found !== []) {
-                    // @igor-ignore - Request-scoped I/O delegate (repository call); no worker state.
-                    $store->removeByIds(array_map(static fn (ClientSessionRecord $s): string => $s->id, array_values($found)));
-                }
-                $sessions += $found;
-            } while ($found !== [] && $locking);
-            $sessions = array_values($sessions);
+            // Since 2.13.1 (audit ZOD-v-L2): read and deleted again until no new session turns up (sweepDevice()).
+            $sessions = self::sweepDevice($store, $ownerId, $deviceKey, static fn (ClientSessionRecord $session): bool => $session->id !== $timeTokenId && (!$keepUpdate || $session->scopeFamily !== DesktopUpdateCredentials::FAMILY));
 
             // @igor-ignore - Request-scoped I/O delegate (repository call); no worker state.
             $timeEnded = $locked && $store->removeByIds([$timeTokenId]) === 1;
@@ -130,6 +115,46 @@ final readonly class DeviceSessionCascade
         }
 
         return $ended;
+    }
+
+    /**
+     * Since 2.13.1 (audits ZOD-v-L2, ZPF-I4, ZPF-I5): inside the caller's unit, deletes the sessions of one device of one
+     * owner that `$ends` selects and returns them. With {@see LockingDeviceClientTokenRepositoryInterface} the locking
+     * read and the deletion are repeated until a read returns no new session: on PostgreSQL READ COMMITTED a locking read
+     * that waited for a row returns the rows of its own snapshot, without a row committed meanwhile; the next statement
+     * sees it. After {@see self::MAX_PASSES} passes that still found new sessions the unit fails as transient (nothing is
+     * committed, retry). A store without locking reads is read once.
+     *
+     * @param callable(ClientSessionRecord): bool $ends Whether this session of the device ends
+     *
+     * @throws TransientStorageFailure When the passes were used up
+     *
+     * @return list<ClientSessionRecord>
+     */
+    public static function sweepDevice(DeviceClientTokenRepositoryInterface $store, string $ownerId, string $deviceKey, callable $ends): array
+    {
+        $locking  = $store instanceof LockingDeviceClientTokenRepositoryInterface;
+        $sessions = [];
+        for ($pass = 1;; ++$pass) {
+            $found = [];
+            foreach ($locking ? $store->lockDeviceSessions($ownerId, $deviceKey) : $store->findDeviceSessions($ownerId, $deviceKey) as $session) {
+                if (!isset($sessions[$session->id]) && $ends($session)) {
+                    $found[$session->id] = $session;
+                }
+            }
+            if ($found === []) {
+                return array_values($sessions);
+            }
+            if ($pass > self::MAX_PASSES) {
+                throw new TransientStorageFailure();
+            }
+            // @igor-ignore - Request-scoped I/O delegate (repository call); no worker state.
+            $store->removeByIds(array_map(static fn (ClientSessionRecord $s): string => $s->id, array_values($found)));
+            $sessions += $found;
+            if (!$locking) {
+                return array_values($sessions);
+            }
+        }
     }
 
     /**

@@ -186,6 +186,64 @@ final class LinkedDevicePollDatabaseTest extends FunctionalTestCase
     }
 
     /**
+     * 2.13.1 (audit ZPF-L1): "sign out everywhere" while a poll writes the token of a request the device linked (the poll
+     * holds the device's time session and waits for the owner's row). On PostgreSQL READ COMMITTED the locking read of
+     * the person's tokens waited for the time session and then did not return the new token: the person was signed out
+     * everywhere and that token stayed valid. Now nothing is left; on MySQL / MariaDB a deadlock may end the call instead,
+     * with nothing deleted.
+     *
+     * @param non-empty-list<string> $families
+     */
+    #[DataProvider('families')]
+    public function testSigningOutEverywhereEndsTheTokenThatAPollIsWriting(array $families): void
+    {
+        $this->login();
+        $connection = $this->entityManager()->getConnection();
+        $timeId     = (string) $connection->fetchOne("SELECT id FROM time_track_client_tokens WHERE scope_family = 'time'");
+        $devices    = self::getContainer()->get(DeviceAuthorizationService::class);
+        self::assertInstanceOf(DeviceAuthorizationService::class, $devices);
+        $owner = (string) $this->user->getId();
+        $asked = array_map(static fn (string $family): DeviceScopeRequest => new DeviceScopeRequest($family, [$family === 'vault' ? 'vault:list' : 'chat:read']), $families);
+        $grant = $devices->startFamilies(ClientType::Desktop, 'Laptop', $asked, null, $timeId, $owner);
+        $devices->approve($this->request($grant->deviceCode), $this->user, null, $families, ['vault']);
+
+        $blocker = $this->otherConnection();
+        $blocker->beginTransaction();
+        try {
+            $table = $this->entityManager()->getClassMetadata($this->user::class)->getTableName();
+            $blocker->fetchOne('SELECT id FROM ' . $table . ' WHERE id = ? FOR UPDATE', [$owner]);
+            $poll = $this->worker([$grant->deviceCode, 'vault']);
+            usleep(3_000_000); // The poll locked the time session and waits to insert the token.
+            $all = $this->worker(['--all', $owner]);
+            usleep(3_000_000); // "Sign out everywhere" waits for the poll's lock.
+        } finally {
+            $blocker->rollBack(); // @phpstan-ignore frankenphp.worker.noRollbackAfterNestedBegin (the test plays another request's transaction)
+            $blocker->close();
+        }
+        [$polled, $pollErrors] = $this->answer($poll);
+        [$signedOut, $errors]  = $this->answer($all);
+        $postgres              = str_starts_with(FunctionalKernel::databaseUrl(), 'postgres');
+
+        self::assertContains($polled, ['issued', 'expired_token'], $pollErrors);
+        self::assertMatchesRegularExpression($postgres ? '/^n=\d+$/' : '/^(n=\d+|transient)$/', $signedOut, $errors);
+        $left = (int) $connection->fetchOne('SELECT COUNT(*) FROM time_track_client_tokens');
+        if ($signedOut === 'transient') {
+            self::assertGreaterThan(0, $left, 'a failed call deleted nothing');
+        } else {
+            self::assertSame(0, $left, 'signed out everywhere: no token of the person is left');
+        }
+    }
+
+    /**
+     * @return iterable<string, array{non-empty-list<string>}>
+     */
+    public static function families(): iterable
+    {
+        yield 'one family' => [['vault']];
+        yield 'several' => [['chat', 'vault']];
+    }
+
+    /**
      * @return iterable<string, array{int}>
      */
     public static function timeSessions(): iterable

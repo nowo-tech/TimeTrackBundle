@@ -21,6 +21,7 @@ use Nowo\TimeTrackBundle\Event\ClientApiEvent;
 use Nowo\TimeTrackBundle\Event\TimeTrackEvents;
 use Nowo\TimeTrackBundle\Exception\DeviceAuthorizationNotPendingException;
 use Nowo\TimeTrackBundle\Exception\DeviceAuthorizationRefusedException;
+use Nowo\TimeTrackBundle\Exception\DeviceConfirmationsChangedException;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmClientTokenRepository;
 use Nowo\TimeTrackBundle\Service\DeviceAuthorizationService;
 use Nowo\TimeTrackBundle\Service\DeviceFamilyExchangeService;
@@ -290,6 +291,76 @@ final class DeviceApprovalConfirmationTest extends FunctionalTestCase
         $this->client->request('POST', $form->getUri(), $values);
         self::assertSelectorTextContains('body', 'The device is connected');
         self::assertSame(['vault:list'], $this->api('POST', '/api/time-track/v1/device/token', ['deviceCode' => $grant['deviceCode'] ?? null, 'scopeFamily' => 'vault'])['scopes'] ?? null);
+    }
+
+    /**
+     * ZPF-I1 (2.13.1): approve() compares the families the page showed as needing a confirmation under the request's
+     * lock; a difference decides nothing and leaves the request pending. In any order; null compares nothing.
+     */
+    public function testApproveComparesTheShownConfirmationsUnderTheLock(): void
+    {
+        [$grant, $request] = $this->started(['chat', 'vault']);
+        self::assertSame(['vault'], $this->devices()->confirmationsOf($request));
+        foreach ([[], ['chat', 'vault'], ['vault', 'vault']] as $shown) {
+            try {
+                $this->devices()->approve($request, $this->user, null, ['chat', 'vault'], ['vault'], $shown);
+                self::fail('decided');
+            } catch (DeviceConfirmationsChangedException) {
+            }
+        }
+        self::assertSame([], $this->minter()->requests);
+        self::assertSame([], $this->audit);
+        self::assertSame('authorization_pending', $this->devices()->poll($grant->deviceCode, null, 'chat')->error);
+
+        $this->families()->vault = DeviceFamilyExchange::Allowed;
+        self::assertSame([], $this->devices()->confirmationsOf($request));
+        $this->families()->vault = DeviceFamilyExchange::Denied;
+        $this->devices()->approve($request, $this->user, null, ['vault', 'chat'], ['vault'], ['vault']);
+        self::assertSame('vault', $this->devices()->poll($grant->deviceCode, null, 'vault')->token['scopeFamily'] ?? null);
+    }
+
+    /** ZPF-I1 (2.13.1): the setting changes after the page's own check, before the lock: the page is shown again. */
+    public function testTheSettingChangingAfterThePagesCheckIsCaughtUnderTheLock(): void
+    {
+        $grant                   = $this->code(['families' => [['family' => 'chat', 'scopes' => ['chat:read']], ['family' => 'vault', 'scopes' => ['vault:list']]]]);
+        $this->families()->vault = DeviceFamilyExchange::Allowed;
+        $page                    = $this->openApproval($grant);
+        // The first read of the families inside the request's unit: the page's own check is behind.
+        $connection               = $this->bundleEntityManager()->getConnection();
+        $this->families()->onRead = function () use ($connection): void {
+            if ($connection->isTransactionActive()) {
+                $this->families()->vault  = DeviceFamilyExchange::Denied;
+                $this->families()->onRead = null;
+            }
+        };
+        $this->client->submit($page->filter('input[name="families[]"]')->closest('form')?->form() ?? self::fail('no form'));
+        $this->families()->onRead = null;
+        self::assertResponseIsSuccessful();
+        self::assertSelectorExists('[data-testid="time-track-device-families"]');
+        self::assertSelectorNotExists('input[name="families[]"][value="vault"][checked]');
+        self::assertSame([], $this->minter()->requests, 'nothing decided');
+    }
+
+    /** ZPF-I6 (2.13.1): another person cannot deny a request linked to someone else's device; it stays for its owner. */
+    public function testAnotherPersonCannotDenyALinkedRequest(): void
+    {
+        $this->login();
+        [$grant, $request] = $this->started(['chat'], $this->linkOf('time'));
+        $other             = $this->createUser('other@example.com');
+        foreach ([null, DeviceAuthorizationRefusedException::NOTHING_SELECTED] as $reason) {
+            try {
+                $this->devices()->deny($request, $other, null, $reason);
+                self::fail('denied');
+            } catch (DeviceAuthorizationRefusedException $refused) {
+                self::assertSame(DeviceAuthorizationRefusedException::LINK_MISMATCH, $refused->reason);
+            }
+        }
+        self::assertFalse($this->devices()->denyNotGranted($request, $other));
+        self::assertSame([], $this->audit);
+        self::assertSame('authorization_pending', $this->devices()->poll($grant->deviceCode)->error);
+
+        $this->devices()->deny($request, $this->user);
+        self::assertSame('access_denied', $this->devices()->poll($grant->deviceCode)->error);
     }
 
     /**
