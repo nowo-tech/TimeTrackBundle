@@ -47,11 +47,11 @@ class ClientToken
     private DateTimeImmutable $createdAt;
 
     #[ORM\Column(name: 'last_used_at', type: 'datetime_immutable', nullable: true)]
-    private ?DateTimeImmutable $lastUsedAt = null;
+    private ?DateTimeImmutable $lastUsedAt;
 
     /** Since 2.15.0 (audit ZPH-1): when the device's session of this family began (null = at this token's issue). */
     #[ORM\Column(name: 'origin_issued_at', type: 'datetime_immutable', nullable: true)]
-    private ?DateTimeImmutable $originIssuedAt = null;
+    private ?DateTimeImmutable $originIssuedAt;
 
     /** @var list<string>|null Scope values; null = issued before 1.9 (the default scopes, {@see ClientScope::defaults()}) */
     #[ORM\Column(type: 'json', nullable: true)]

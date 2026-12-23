@@ -468,16 +468,16 @@ final readonly class ClientAuthService
             $sessionOrigin = $session->originIssuedAt instanceof DateTimeImmutable && $session->originIssuedAt < $session->issuedAt ? $session->originIssuedAt : $session->issuedAt;
             $sessionUse    = $session->lastUsedAt ?? $session->issuedAt;
             $end           = $this->windowEnd($family, $sessionOrigin, $sessionUse);
-            if ($session->expiresAt instanceof DateTimeImmutable && ($end === null || $session->expiresAt < $end)) {
+            if ($session->expiresAt instanceof DateTimeImmutable && (!$end instanceof DateTimeImmutable || $session->expiresAt < $end)) {
                 $end = $session->expiresAt;
             }
             if ($end instanceof DateTimeImmutable && $end <= $now) {
                 continue;
             }
-            $origin   = $origin === null || $sessionOrigin > $origin ? $sessionOrigin : $origin;
-            $lastUsed = $lastUsed === null || $sessionUse > $lastUsed ? $sessionUse : $lastUsed;
+            $origin   = !$origin instanceof DateTimeImmutable || $sessionOrigin > $origin ? $sessionOrigin : $origin;
+            $lastUsed = !$lastUsed instanceof DateTimeImmutable || $sessionUse > $lastUsed ? $sessionUse : $lastUsed;
         }
-        if ($origin === null) {
+        if (!$origin instanceof DateTimeImmutable) {
             if ($known) {
                 return null;
             }
@@ -501,7 +501,7 @@ final readonly class ClientAuthService
         if ($family->sessionIdleTtl !== null) {
             // @igor-ignore - DateTimeImmutable::add() returns a new instance; the argument is not mutated.
             $idle = $lastUsed->add(new DateInterval('PT' . $family->sessionIdleTtl . 'S'));
-            $end  = $end === null || $idle < $end ? $idle : $end;
+            $end  = !$end instanceof DateTimeImmutable || $idle < $end ? $idle : $end;
         }
 
         return $end;
