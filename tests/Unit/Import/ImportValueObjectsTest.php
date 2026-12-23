@@ -33,7 +33,7 @@ final class ImportValueObjectsTest extends TestCase
         self::assertFalse(TimeEntrySource::Web->isReadOnly());
         self::assertFalse(TimeEntrySource::Import->isLive());
         self::assertTrue(TimeEntrySource::Import->isReadOnly());
-        self::assertSame('import', TimeEntrySource::Import->value);
+        self::assertSame(TimeEntrySource::Import, TimeEntrySource::from('import'));
     }
 
     public function testDescriptionSanitizerKeepsLineBreaksAndNeverTruncates(): void
