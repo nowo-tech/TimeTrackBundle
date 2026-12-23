@@ -69,7 +69,7 @@ final class DeviceExchangePolicyClientApiTest extends FunctionalTestCase
                     'scope_families' => [
                         'tasks' => ['label' => 'Tasks', 'scopes' => ['tasks:board' => 'Read your boards'], 'exchange' => 'allowed'],
                         'notes' => ['label' => 'Notes', 'scopes' => ['notes:read' => 'Read your notes', 'notes:list' => 'List your notes', 'notes:write' => 'Edit your notes'], 'exchange' => 'limited', 'exchange_scopes' => ['notes:list', 'notes:read']],
-                        'vault' => ['label' => 'Vault', 'scopes' => ['vault:list' => 'List your items', 'vault:reveal' => 'Reveal a value'], 'exchange' => 'denied'],
+                        'vault' => ['label' => 'Vault', 'scopes' => ['vault:read' => 'List your items', 'vault:reveal' => 'Reveal a value'], 'exchange' => 'denied'],
                     ],
                 ],
                 'credential_issuer' => ExchangeCredentialMinter::class,
@@ -110,7 +110,7 @@ final class DeviceExchangePolicyClientApiTest extends FunctionalTestCase
         self::assertSame([], $this->tokenRows('vault'));
 
         // Asking for its scopes by name changes nothing, and the families around it are answered as before.
-        $answers = $this->exchange($time, ['chat', ['family' => 'vault', 'scopes' => ['vault:list']], 'tasks']);
+        $answers = $this->exchange($time, ['chat', ['family' => 'vault', 'scopes' => ['vault:read']], 'tasks']);
         self::assertSame(['chat:read', 'chat:write'], $answers[0]['scopes'] ?? null);
         self::assertSame(['family' => 'vault', 'refused' => 'approval_required'], $answers[1]);
         self::assertSame(['tasks:board'], $answers[2]['scopes'] ?? null);
@@ -154,20 +154,20 @@ final class DeviceExchangePolicyClientApiTest extends FunctionalTestCase
         self::assertCount(1, $this->tokenRows('notes'), 'the previous exchanged token was rotated');
         self::assertCount(1, $this->tokenRows('wiki'), 'a refused family is left alone');
         $this->clock->sleep(6);
-        self::assertSame([['family' => 'notes', 'refused' => 'unknown_family']], $this->exchange($time, [['family' => 'notes', 'scopes' => ['vault:list']]]));
+        self::assertSame([['family' => 'notes', 'refused' => 'unknown_family']], $this->exchange($time, [['family' => 'notes', 'scopes' => ['vault:read']]]));
     }
 
     /** The person's approval gives what the exchange does not, and an exchange never takes it away. */
     public function testAnApprovedTokenOfTheFamilyIsKeptAndRenewed(): void
     {
         $time  = $this->login();
-        $grant = $this->code([['family' => 'vault', 'scopes' => ['vault:list', 'vault:reveal']], ['family' => 'notes', 'scopes' => ['notes:read', 'notes:write']], ['family' => 'tasks', 'scopes' => ['tasks:board']]], $time);
+        $grant = $this->code([['family' => 'vault', 'scopes' => ['vault:read', 'vault:reveal']], ['family' => 'notes', 'scopes' => ['notes:read', 'notes:write']], ['family' => 'tasks', 'scopes' => ['tasks:board']]], $time);
         self::assertSame('authorization_pending', $this->token($grant, 'vault')['error'] ?? null, 'linking the device mints nothing by itself');
         $this->post($this->approveForm($grant), ['vault', 'notes', 'tasks']);
         $vault = $this->string($this->token($grant, 'vault'), 'token');
         $notes = $this->string($this->token($grant, 'notes'), 'token');
         $tasks = $this->string($this->token($grant, 'tasks'), 'token');
-        self::assertSame(['vault:list', 'vault:reveal'], $this->tokenRows('vault')[0]->getScopeValues());
+        self::assertSame(['vault:read', 'vault:reveal'], $this->tokenRows('vault')[0]->getScopeValues());
 
         $answers = $this->exchange($time, ['vault', 'notes', 'tasks']);
         self::assertSame(['family' => 'vault', 'refused' => 'approval_required'], $answers[0]);
@@ -197,7 +197,7 @@ final class DeviceExchangePolicyClientApiTest extends FunctionalTestCase
     public function testTheOtherWaysToATokenNeedTheApproval(): void
     {
         $time  = $this->login();
-        $grant = $this->code([['family' => 'tasks', 'scopes' => ['tasks:board']], ['family' => 'vault', 'scopes' => ['vault:list']]], $time);
+        $grant = $this->code([['family' => 'tasks', 'scopes' => ['tasks:board']], ['family' => 'vault', 'scopes' => ['vault:read']]], $time);
         $form  = $this->approveForm($grant);
         self::assertSame(['tasks'], $form->getPhpValues()['families'] ?? null, 'the denied family is offered, not ticked');
         self::assertSelectorTextContains('[data-testid="time-track-device-families"]', 'Vault (List your items)');
@@ -209,9 +209,9 @@ final class DeviceExchangePolicyClientApiTest extends FunctionalTestCase
         // Another family's token exchanges nothing; a password login is always the time family.
         $this->api('POST', '/api/time-track/v1/device/exchange', ['families' => ['vault']], $tasks);
         self::assertResponseStatusCodeSame(403);
-        $body = $this->api('POST', '/api/time-track/v1/login', ['username' => 'person@example.com', 'password' => 'secret', 'clientType' => 'desktop', 'family' => 'vault', 'families' => ['vault'], 'scopes' => ['vault:list']]);
+        $body = $this->api('POST', '/api/time-track/v1/login', ['username' => 'person@example.com', 'password' => 'secret', 'clientType' => 'desktop', 'family' => 'vault', 'families' => ['vault'], 'scopes' => ['vault:read']]);
         self::assertResponseIsSuccessful();
-        self::assertNotContains('vault:list', $body['scopes'] ?? []);
+        self::assertNotContains('vault:read', $body['scopes'] ?? []);
         self::assertSame([], $this->tokenRows('vault'));
     }
 
@@ -219,7 +219,7 @@ final class DeviceExchangePolicyClientApiTest extends FunctionalTestCase
     {
         $grant = $this->code([
             ['family' => 'time'],
-            ['family' => 'vault', 'scopes' => ['vault:list']],
+            ['family' => 'vault', 'scopes' => ['vault:read']],
             ['family' => 'chat', 'scopes' => ['chat:read']],
             ['family' => 'files', 'scopes' => ['files:read']],
             ['family' => 'notes', 'scopes' => ['notes:write']],

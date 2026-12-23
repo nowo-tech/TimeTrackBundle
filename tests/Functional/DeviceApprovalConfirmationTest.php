@@ -129,8 +129,8 @@ final class DeviceApprovalConfirmationTest extends FunctionalTestCase
      */
     public static function vaultScopes(): iterable
     {
-        yield 'every scope' => [['vault:list', 'vault:reveal'], 'Vault (List your items, Reveal a value)'];
-        yield 'one scope' => [['vault:list'], 'Vault (List your items)'];
+        yield 'every scope' => [['vault:read', 'vault:reveal'], 'Vault (List your items, Reveal a value)'];
+        yield 'one scope' => [['vault:read'], 'Vault (List your items)'];
     }
 
     /** ZOD-M1: code of a host that names the family, or passes no list, without the person's confirmation. */
@@ -176,14 +176,14 @@ final class DeviceApprovalConfirmationTest extends FunctionalTestCase
     /** The person lost the family, or the family became one to confirm, between the page and the click: a clear answer. */
     public function testWhatChangedSinceThePageWasShownIsToldClearly(): void
     {
-        $page                  = $this->openApproval($this->code(['family' => 'vault', 'scopes' => ['vault:list']]));
+        $page                  = $this->openApproval($this->code(['family' => 'vault', 'scopes' => ['vault:read']]));
         $this->hook()->refused = 'vault';
         $this->submitTicked($page);
         self::assertSelectorTextContains('body', 'Your account cannot use this part of the app');
         $this->hook()->refused = null;
 
         $this->families()->vault = DeviceFamilyExchange::Allowed;
-        $page                    = $this->openApproval($this->code(['family' => 'vault', 'scopes' => ['vault:list']]));
+        $page                    = $this->openApproval($this->code(['family' => 'vault', 'scopes' => ['vault:read']]));
         self::assertSelectorNotExists('input[name="families[]"]');
         // The host answers while the approval is being decided, and the setting changes at that moment.
         $this->hook()->once = function (): void {
@@ -204,7 +204,7 @@ final class DeviceApprovalConfirmationTest extends FunctionalTestCase
     public function testABoxTickedBeforeTheFamilyBecameDeniedConfirmsNothing(DeviceFamilyExchange $shown): void
     {
         $this->families()->vault = $shown;
-        $grant                   = $this->code(['families' => [['family' => 'chat', 'scopes' => ['chat:read']], ['family' => 'vault', 'scopes' => ['vault:list']]]]);
+        $grant                   = $this->code(['families' => [['family' => 'chat', 'scopes' => ['chat:read']], ['family' => 'vault', 'scopes' => ['vault:read']]]]);
         $page                    = $this->openApproval($grant);
         self::assertSelectorCount(2, 'input[name="families[]"][checked]');
         self::assertSame('', $page->filter('input[type="hidden"][name="confirmations"]')->attr('value') ?? '');
@@ -240,7 +240,7 @@ final class DeviceApprovalConfirmationTest extends FunctionalTestCase
      */
     public function testAnEmptyBoxOfAFamilyThatNoLongerNeedsOneApprovesNothing(): void
     {
-        $grant = $this->code(['family' => 'vault', 'scopes' => ['vault:list']]);
+        $grant = $this->code(['family' => 'vault', 'scopes' => ['vault:read']]);
         $page  = $this->openApproval($grant);
         self::assertSame('vault', $page->filter('input[name="confirmations"]')->attr('value'));
 
@@ -255,7 +255,7 @@ final class DeviceApprovalConfirmationTest extends FunctionalTestCase
 
         $this->client->submit($again->filter('[data-testid="time-track-device-approve"]')->form());
         self::assertSelectorTextContains('body', 'The device is connected');
-        self::assertSame(['vault:list'], $this->token($grant)['scopes'] ?? null);
+        self::assertSame(['vault:read'], $this->token($grant)['scopes'] ?? null);
     }
 
     /**
@@ -267,7 +267,7 @@ final class DeviceApprovalConfirmationTest extends FunctionalTestCase
     {
         foreach ([[DeviceFamilyExchange::Denied, null, 200], [DeviceFamilyExchange::Allowed, 'vault', 200], [DeviceFamilyExchange::Allowed, ['x'], 403]] as [$now, $list, $status]) {
             $this->families()->vault = DeviceFamilyExchange::Allowed;
-            $grant                   = $this->code(['families' => [['family' => 'chat', 'scopes' => ['chat:read']], ['family' => 'vault', 'scopes' => ['vault:list']]]]);
+            $grant                   = $this->code(['families' => [['family' => 'chat', 'scopes' => ['chat:read']], ['family' => 'vault', 'scopes' => ['vault:read']]]]);
             $form                    = ($this->openApproval($grant)->filter('input[name="families[]"]')->closest('form')?->form() ?? self::fail('no form'));
             $values                  = $form->getPhpValues();
             unset($values['confirmations']);
@@ -285,13 +285,13 @@ final class DeviceApprovalConfirmationTest extends FunctionalTestCase
 
         // No family to confirm, no list: as in 2.13.0.
         $this->families()->vault = DeviceFamilyExchange::Allowed;
-        $grant                   = $this->code(['families' => [['family' => 'chat', 'scopes' => ['chat:read']], ['family' => 'vault', 'scopes' => ['vault:list']]]]);
+        $grant                   = $this->code(['families' => [['family' => 'chat', 'scopes' => ['chat:read']], ['family' => 'vault', 'scopes' => ['vault:read']]]]);
         $form                    = ($this->openApproval($grant)->filter('input[name="families[]"]')->closest('form')?->form() ?? self::fail('no form'));
         $values                  = $form->getPhpValues();
         unset($values['confirmations']);
         $this->client->request('POST', $form->getUri(), $values);
         self::assertSelectorTextContains('body', 'The device is connected');
-        self::assertSame(['vault:list'], $this->api('POST', '/api/time-track/v1/device/token', ['deviceCode' => $grant['deviceCode'] ?? null, 'scopeFamily' => 'vault'])['scopes'] ?? null);
+        self::assertSame(['vault:read'], $this->api('POST', '/api/time-track/v1/device/token', ['deviceCode' => $grant['deviceCode'] ?? null, 'scopeFamily' => 'vault'])['scopes'] ?? null);
     }
 
     /**
@@ -323,7 +323,7 @@ final class DeviceApprovalConfirmationTest extends FunctionalTestCase
     /** ZPF-I1 (2.14.0): the setting changes after the page's own check, before the lock: the page is shown again. */
     public function testTheSettingChangingAfterThePagesCheckIsCaughtUnderTheLock(): void
     {
-        $grant                   = $this->code(['families' => [['family' => 'chat', 'scopes' => ['chat:read']], ['family' => 'vault', 'scopes' => ['vault:list']]]]);
+        $grant                   = $this->code(['families' => [['family' => 'chat', 'scopes' => ['chat:read']], ['family' => 'vault', 'scopes' => ['vault:read']]]]);
         $this->families()->vault = DeviceFamilyExchange::Allowed;
         $page                    = $this->openApproval($grant);
         // The first read of the families inside the request's unit: the page's own check is behind.
@@ -435,7 +435,7 @@ final class DeviceApprovalConfirmationTest extends FunctionalTestCase
     public function testARequestDoesNotOutliveTheDeviceThatLinkedIt(): void
     {
         $time    = $this->login();
-        $pending = $this->code(['family' => 'vault', 'scopes' => ['vault:list']], $time);
+        $pending = $this->code(['family' => 'vault', 'scopes' => ['vault:read']], $time);
         $page    = $this->openApproval($pending);
         $this->revokeDevice();
         $this->submitTicked($page);
@@ -612,7 +612,7 @@ final class DeviceApprovalConfirmationTest extends FunctionalTestCase
 
         foreach ([
             [DeviceFamilyExchange::Denied, ['family' => 'vault', 'refused' => 'approval_required'], []],
-            [DeviceFamilyExchange::Limited, null, [['vault:list']]],
+            [DeviceFamilyExchange::Limited, null, [['vault:read']]],
         ] as [$setting, $refused, $scopes]) {
             $this->families()->vault = DeviceFamilyExchange::Allowed;
             // The service reads the time twice: the rate limit before the lock, the replay claim under it.
@@ -636,7 +636,7 @@ final class DeviceApprovalConfirmationTest extends FunctionalTestCase
     public function testTheRequestersNameIsShownAsItsOwnClaim(): void
     {
         $name = "Laptop\u{202E}\u{2028}\" (your computer, already approved). \u{200B}Press Approve";
-        foreach ([['family' => 'vault', 'scopes' => ['vault:list']], ['family' => 'chat', 'scopes' => ['chat:read']], [], ['families' => [['family' => 'time'], ['family' => 'chat', 'scopes' => ['chat:read']]]]] as $asked) {
+        foreach ([['family' => 'vault', 'scopes' => ['vault:read']], ['family' => 'chat', 'scopes' => ['chat:read']], [], ['families' => [['family' => 'time'], ['family' => 'chat', 'scopes' => ['chat:read']]]]] as $asked) {
             $grant = $this->code($asked, null, $name);
             self::assertSame('Laptop " (your computer, already approved). Press Approve', $this->requestOf($grant)->getClientName());
             self::assertStringContainsString('An app that calls itself "Laptop \' (your computer, already approved). Press Approve" ', $this->openApproval($grant)->filter('body')->text());
@@ -706,7 +706,7 @@ final class DeviceApprovalConfirmationTest extends FunctionalTestCase
      */
     private function asked(array $families): array
     {
-        return array_map(static fn (string $family): DeviceScopeRequest => new DeviceScopeRequest($family, [['time' => 'timer:read', 'chat' => 'chat:read', 'vault' => 'vault:list'][$family] ?? '']), $families);
+        return array_map(static fn (string $family): DeviceScopeRequest => new DeviceScopeRequest($family, [['time' => 'timer:read', 'chat' => 'chat:read', 'vault' => 'vault:read'][$family] ?? '']), $families);
     }
 
     private function request(DeviceCodeGrant $grant): DeviceAuthorization
