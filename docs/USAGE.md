@@ -732,7 +732,7 @@ with no approval page. For a family that opens something sensitive, say how much
 scope_families:
     vault:
         label: Vault
-        scopes: { 'vault:list': 'List your items', 'vault:reveal': 'Reveal a password' }
+        scopes: { 'vault:read': 'List your items', 'vault:reveal': 'Reveal a password' }
         exchange: denied                    # allowed (default) | limited | denied
     notes:
         label: Notes
@@ -779,8 +779,14 @@ An approval page (`default_page: false`) with a box per family:
 $approvable = $devices->approvableFamilies($request, $user);   // what this person may use; empty: denyNotGranted()
 $ticked     = $devices->preselectedFamilies($approvable);      // the boxes to tick beforehand: never a denied family
 $needsBox   = $request->isMultiFamily() || $devices->needsConfirmation($request->getScopeFamily());
+$toConfirm  = array_values(array_filter(array_map(fn ($f) => $f->family, $request->getOfferedFamilies()), $devices->needsConfirmation(...)));
+// Since 2.13.1: put $toConfirm in the form (a hidden field) next to the request id.
 
-// After the post and the CSRF check. $posted: the values of the boxes the person left ticked.
+// After the post and the CSRF check, with $approvable, $needsBox and $toConfirm computed again as above.
+// $posted: the values of the boxes the person left ticked; $shown: the $toConfirm the page was built with.
+if ($shown !== $toConfirm) {
+    return $this->showAgain($request);                         // the setting changed: decide nothing
+}
 if ($needsBox && $posted === []) {
     $devices->deny($request, $user, $ip);                      // tell the person that nothing was ticked
 } else {
@@ -802,7 +808,13 @@ $devices->approve($request, $user, $ip, $wanted, $confirmed);  // without the an
 - When nothing may be connected, `approve()` throws `DeviceAuthorizationRefusedException` and the request is denied. Its
   `reason` is `scope_family_not_confirmed` when only the confirmation was missing.
 - When the request expired, was already decided, or the device that linked it signed out or was revoked, it throws
-  `DeviceAuthorizationNotPendingException`. Show the same text for all of them.
+  `DeviceAuthorizationNotPendingException`. Show the same text for all of them. Since 2.13.1 a request whose device ended
+  is removed at that moment, and a request linked to another person's token is refused (`device_link_mismatch`) before its
+  device is checked.
+- **Compare the families to confirm (2.13.1).** A page opened before the host changed a family's `exchange` setting still
+  shows the old boxes: a box ticked beforehand (the family was `allowed`) would confirm a family that is `denied` now, and
+  a page without the box would approve it with nothing ticked. Keep the list of families you showed as needing a
+  confirmation and, when it differs from the list of now, show the request again and decide nothing.
 - `$request->getClientName()` is what the app calls itself. Show it in quotes and say so. A linked request comes from
   someone who holds a token of the person's device, not necessarily from the person: do not write "a device you already
   use". Show the network, the time and "only if you started this now".

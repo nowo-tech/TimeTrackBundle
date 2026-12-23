@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+  - [Fixed (2.13.1, unreleased)](#fixed-2131-unreleased)
+  - [Tests (2.13.1, unreleased)](#tests-2131-unreleased)
+  - [Documentation (2.13.1, unreleased)](#documentation-2131-unreleased)
 - [[2.13.0] - 2026-12-21](#2130---2026-12-21)
   - [Added (2.13.0, unreleased)](#added-2130-unreleased)
   - [Changed (2.13.0, unreleased)](#changed-2130-unreleased)
@@ -350,6 +353,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Documentation](#documentation-12)
 
 ## [Unreleased]
+
+### Fixed (2.13.1, unreleased)
+
+- **Device approval page and changed family settings.** When the exchange setting of a scope family changes while an
+  approval page is open, the page is shown again with the current boxes instead of deciding. The approve form carries a
+  new hidden field, `confirmations`.
+- **Device revocation on PostgreSQL.** Ending a device with more than one `time` session now also ends the family tokens
+  issued at the same moment.
+- **Approving a request whose device ended** removes the request at once; the link to another user's token is checked
+  first.
+- **Client names.** More characters that render blank are removed, more quotation look-alikes are neutralised on the
+  approval page, the length cap leaves no trailing space, and names stored by older versions are cleaned before they
+  reach the credential minter and the token row.
+
+### Tests (2.13.1, unreleased)
+
+- Approval page with the setting changed between showing and sending the form, in both directions and for pages without
+  the new field; device revocation with two `time` sessions against a token being written, with real processes on
+  MySQL, MariaDB and PostgreSQL; approval of a request whose device ended; more client names.
+
+### Documentation (2.13.1, unreleased)
+
+- UPGRADING "To 2.13.1"; UPGRADING "To 2.13.0" names the token saved inside the request's transaction and what it means
+  for custom token stores. SECURITY: when to revoke after changing a family setting (the request lifetime), the page and
+  changed settings, client names. CONCURRENCY: the device cascade with two `time` sessions. USAGE: comparing the families
+  to confirm on your own approval page.
+- The Vault scope in the USAGE and CONFIGURATION examples is `vault:read`.
 
 ## [2.13.0] - 2026-12-21
 

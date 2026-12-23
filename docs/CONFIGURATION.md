@@ -331,7 +331,7 @@ nowo_time_track:
                 vault:
                     label: Vault
                     scopes:
-                        'vault:list': 'List your items'
+                        'vault:read': 'List your items'
                         'vault:reveal': 'Reveal a password'
                     exchange: denied          # since 2.13.0: every device needs an approval
                 notes:
