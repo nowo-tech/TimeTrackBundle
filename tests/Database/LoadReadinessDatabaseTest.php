@@ -340,7 +340,7 @@ final class LoadReadinessDatabaseTest extends FunctionalTestCase
         self::assertFalse(StorageFailureSubscriber::committed($failure), 'a bundle route would answer 409 + Retry-After');
         self::assertFalse($this->entityManager()->getConnection()->isTransactionActive(), 'the connection is back at its entry level');
         self::assertSame(ConflictCode::RetrySafe, ConflictCode::forFailure($failure));
-        self::assertSame('CONFLICT_001', ConflictCode::forFailure($failure)->value);
+        self::assertSame(ConflictCode::from('CONFLICT_001'), ConflictCode::forFailure($failure));
         self::assertTrue($this->entityManager()->isOpen(), 'the application\'s manager is left open');
         $this->api('GET', '/api/time-track/me', null, $token);
         self::assertResponseStatusCodeSame(200, 'nothing was committed: the session still works');

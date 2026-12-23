@@ -12,12 +12,12 @@ final class EnumTest extends TestCase
 {
     public function testClientTypeValues(): void
     {
-        self::assertSame('extension', ClientType::Extension->value);
-        self::assertSame('desktop', ClientType::Desktop->value);
+        self::assertSame(ClientType::Extension, ClientType::from('extension'));
+        self::assertSame(ClientType::Desktop, ClientType::from('desktop'));
     }
 
     public function testTimeEntrySourceValues(): void
     {
-        self::assertSame('web', TimeEntrySource::Web->value);
+        self::assertSame(TimeEntrySource::Web, TimeEntrySource::from('web'));
     }
 }
