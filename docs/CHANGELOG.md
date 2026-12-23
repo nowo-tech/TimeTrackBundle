@@ -370,7 +370,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **"Sign out everywhere" on PostgreSQL** (`ClientTokenRevoker::revokeAllForUser()`) now also ends a token issued at the
   same moment, and a transient failure is replayed outside the caller's transaction.
 - **Desktop update credentials of a device** are ended with the same repeated read as the device's other sessions.
-- **Denying a linked device request** is reserved to the owner of the token that linked it, as approving is.
+- **Deciding a linked device request** is reserved to the owner of the token that linked it: an approval or denial by
+  another user is refused (`device_link_mismatch`) and the request stays pending for its owner instead of being denied.
 - **The approval page's comparison** of the families to confirm is made again inside `approve()`, under the request's
   lock: new optional sixth argument `$shownConfirmations`, new `DeviceAuthorizationService::confirmationsOf()` and
   `DeviceConfirmationsChangedException`.

@@ -257,8 +257,8 @@ protects nothing by itself. Every way to a token of such a family:
   family became `allowed`, still approves it: the person saw it and pressed Approve). Host pages pass the list to
   `approve()` themselves ([USAGE](USAGE.md#your-own-approval-code)).
 - **Only the owner decides a linked request (2.13.1).** A request that a device linked with a token can be approved or
-  denied only by that token's owner; another signed-in person who has the code gets `device_link_mismatch`, and a denial
-  by them changes nothing.
+  denied only by that token's owner; another signed-in person who has the code gets `device_link_mismatch`, and their
+  approval or denial changes nothing (up to 2.13.0 either denied the request).
 - **The confirmation is the host's word.** `approve()` cannot see what the person did: whoever fills `$confirmed` answers
   for it. Fill it with what the person ticked or answered for that family, never with the families they may use or the
   ones the app asked for ([USAGE](USAGE.md#your-own-approval-code)).
@@ -408,7 +408,8 @@ Since 2.2.0 (Beacon Desktop BD-2, Beacon constraints R3, R4, R7):
 - **Device key linking.** `device/code` may carry the Bearer token of the same device so the new family token joins its
   device row. The presented token must pass the full token checks (`401 invalid_token` otherwise), and the request
   stores the **owner** of that token (`link_owner_id`): only that user may approve it. Another user's approval is
-  refused under the request lock, the request is denied, nothing is minted and the refusal is audited
+  refused under the request lock (up to 2.13.0 the request was denied; since 2.13.1 it stays pending for its owner),
+  nothing is minted and the refusal is audited
   (`device_denied`, reason `device_link_mismatch`; audit ZBV-M1, unreleased code). So a device key only ever groups
   the sessions of the user who owns it.
 - **Credential minting.** A credential minter that does not know families can never mint a non-`time` credential (the

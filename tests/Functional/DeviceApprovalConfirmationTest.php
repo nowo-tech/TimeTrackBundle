@@ -16,6 +16,7 @@ use Nowo\TimeTrackBundle\Entity\ClientToken;
 use Nowo\TimeTrackBundle\Entity\DeviceAuthorization;
 use Nowo\TimeTrackBundle\Enum\ClientApiAuditAction;
 use Nowo\TimeTrackBundle\Enum\ClientType;
+use Nowo\TimeTrackBundle\Enum\DeviceAuthorizationStatus;
 use Nowo\TimeTrackBundle\Enum\DeviceFamilyExchange;
 use Nowo\TimeTrackBundle\Event\ClientApiEvent;
 use Nowo\TimeTrackBundle\Event\TimeTrackEvents;
@@ -341,7 +342,7 @@ final class DeviceApprovalConfirmationTest extends FunctionalTestCase
         self::assertSame([], $this->minter()->requests, 'nothing decided');
     }
 
-    /** ZPF-I6 (2.13.1): another person cannot deny a request linked to someone else's device; it stays for its owner. */
+    /** ZPF-I6 (2.13.1): another person can neither deny nor approve a request linked to someone else's device; it stays for its owner. */
     public function testAnotherPersonCannotDenyALinkedRequest(): void
     {
         $this->login();
@@ -359,7 +360,19 @@ final class DeviceApprovalConfirmationTest extends FunctionalTestCase
         self::assertSame([], $this->audit);
         self::assertSame('authorization_pending', $this->devices()->poll($grant->deviceCode)->error);
 
-        $this->devices()->deny($request, $this->user);
+        // Nor approve it: refused and audited as before, but the request is not denied (up to 2.13.0 it was).
+        try {
+            $this->devices()->approve($request, $other, null, ['chat']);
+            self::fail('approved');
+        } catch (DeviceAuthorizationRefusedException $refused) {
+            self::assertSame(DeviceAuthorizationRefusedException::LINK_MISMATCH, $refused->reason);
+        }
+        self::assertSame(['chat::' . DeviceAuthorizationRefusedException::LINK_MISMATCH], $this->audit);
+        self::assertSame([], $this->minter()->requests);
+        $this->clearEntityManagers();
+        self::assertSame(DeviceAuthorizationStatus::Pending, $this->request($grant)->getStatus(), 'still pending for its owner');
+
+        $this->devices()->deny($this->request($grant), $this->user);
         self::assertSame('access_denied', $this->devices()->poll($grant->deviceCode)->error);
     }
 

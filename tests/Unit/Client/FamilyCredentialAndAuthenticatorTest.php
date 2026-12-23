@@ -237,7 +237,14 @@ final class FamilyCredentialAndAuthenticatorTest extends TestCase
             self::assertSame(DeviceAuthorizationRefusedException::LINK_MISMATCH, $e->reason);
         }
         self::assertSame([], $minter->requests);
-        self::assertSame('access_denied', $devices->poll($grant->deviceCode)->error);
+        // Since 2.13.1 the request stays pending for its owner (up to 2.13.0 it was denied).
+        self::assertSame('authorization_pending', $devices->poll($grant->deviceCode)->error);
+        $owned = $devices->findPending($grant->userCode, $owner);
+        self::assertInstanceOf(DeviceAuthorization::class, $owned);
+        $devices->approve($owned, $owner);
+        self::assertCount(1, $minter->requests);
+        self::assertNull($devices->poll($grant->deviceCode)->error);
+        $minter->requests = [];
 
         // A link owner without a device key is ignored (no link).
         $grant = $devices->startFamily(ClientType::Desktop, 'L', new DeviceScopeRequest('chat', ['chat:read']), null, null, 'u-1');

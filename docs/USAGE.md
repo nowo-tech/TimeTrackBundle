@@ -831,7 +831,7 @@ $devices->approve($request, $user, $ip, $wanted, $confirmed);  // without the an
    `POST /api/time-track/v1/device/code {clientType, clientName, family: "chat", scopes: ["chat:read"]}` with
    `Authorization: Bearer <time token>`. The new request gets that token's device key (`401 invalid_token` when the token
    is not valid) and **only that token's owner may approve it**: another user's approval is refused
-   (`DeviceAuthorizationRefusedException::LINK_MISMATCH`, the request is denied, nothing is minted). The approval page
+   (`DeviceAuthorizationRefusedException::LINK_MISMATCH`, nothing is minted; since 2.13.1 the request stays pending for its owner, up to 2.13.0 it was denied). The approval page
    names the family ("… asks for access to: Chat"), one family per approval.
 3. `POST device/token` answers `{token, expiresAt, scopes, scopeFamily: "chat"}`.
 
@@ -840,7 +840,7 @@ The default verification page and a host page built on `DeviceAuthorizationServi
 skips a request for which `DeviceAuthorizationService::isFamilyAvailable()` is false (its family or a scope is no longer
 registered) and catches `DeviceAuthorizationRefusedException` from `approve()` (`reason`: `device_link_mismatch`,
 `scope_family_unavailable`, `scope_family_not_granted` or, since 2.13, `scope_family_not_confirmed`; the request is already
-denied, nothing was minted). Since 2.13 a request ends with the device that linked it: when that device has no live session
+denied, except since 2.13.1 for `device_link_mismatch`, where it stays pending for its owner; nothing was minted). Since 2.13 a request ends with the device that linked it: when that device has no live session
 left, it can be neither approved nor fetched.
 
 ### Authenticate another bundle's API with a family token

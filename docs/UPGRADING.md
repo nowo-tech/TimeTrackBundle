@@ -167,9 +167,11 @@ changed.
   in the form, pass it back as the sixth argument of `approve()` and show the request again on
   `DeviceConfirmationsChangedException` (nothing was decided). Never fill `$confirmed` from a box that you ticked
   beforehand ([USAGE](USAGE.md#your-own-approval-code)).
-- **`deny()` on a request linked to another user's token** throws `DeviceAuthorizationRefusedException`
-  (`device_link_mismatch`) and leaves the request pending for its owner (it denied it). `denyNotGranted()` returns false
-  there.
+- **`deny()` and `approve()` on a request linked to another user's token** throw `DeviceAuthorizationRefusedException`
+  (`device_link_mismatch`) and leave the request pending for its owner: nothing is saved. Up to 2.13.0 both denied it,
+  and the device got `access_denied`; now it keeps getting `authorization_pending` until its owner decides or it expires.
+  `approve()` still audits `device_denied` with that reason per offered family; `deny()` audits nothing.
+  `denyNotGranted()` returns false there.
 - **`approve()` on a request whose device ended** removes the request at once (it threw
   `DeviceAuthorizationNotPendingException` and left the request pending until the device polled or it expired). A request
   linked to another user's token is refused with `device_link_mismatch` before the device is checked.
