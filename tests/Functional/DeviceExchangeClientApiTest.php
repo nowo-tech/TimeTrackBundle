@@ -30,6 +30,7 @@ use Nowo\TimeTrackBundle\Service\DeviceFamilyExchangeService;
 use Nowo\TimeTrackBundle\Tests\Stub\ExchangeCredentialMinter;
 use Nowo\TimeTrackBundle\Tests\Stub\ReasonedClientCapabilitiesProvider;
 use Nowo\TimeTrackBundle\Tests\Support\HookClock;
+use Nowo\TimeTrackBundle\Tests\Support\HookedDeviceLockStore;
 use Nowo\TimeTrackBundle\Tests\Support\InMemoryClientTokenRepository;
 use Nowo\TimeTrackBundle\Tests\Support\PlainDeviceClientTokenStore;
 use Nowo\TimeTrackBundle\Tests\Support\ServiceCopy;
@@ -39,6 +40,7 @@ use Symfony\Component\Clock\MockClock;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
 use function array_fill;
+use function array_filter;
 use function array_keys;
 use function array_map;
 use function array_values;
@@ -510,6 +512,35 @@ final class DeviceExchangeClientApiTest extends FunctionalTestCase
 
         self::assertTrue(ServiceCopy::with($cascade, ['tokens' => $plain])->endDevice((string) $this->user->getId(), $timeId, $timeId, null, DeviceSessionCascade::REASON_LOGOUT));
         self::assertSame(1, $plain->plainReads);
+        self::assertSame(0, $this->countRows('SELECT COUNT(*) FROM time_track_client_tokens'));
+    }
+
+    /**
+     * Audit ZOD-v-L2 (2.13.1): a token of the device that the first locking read did not return (committed after that
+     * read's snapshot, PostgreSQL READ COMMITTED) is found by the next read and ended too; the reads stop at the first
+     * one with nothing new.
+     */
+    public function testTheCascadeReadsTheDeviceAgainUntilNothingIsNew(): void
+    {
+        $time = $this->login();
+        $this->exchange($time, ['chat']);
+        $timeId  = $this->tokenRow('time')->getId();
+        $cascade = self::getContainer()->get(DeviceSessionCascade::class);
+        self::assertInstanceOf(DeviceSessionCascade::class, $cascade);
+        $doctrine = self::getContainer()->get(DoctrineOrmClientTokenRepository::class);
+        self::assertInstanceOf(DoctrineOrmClientTokenRepository::class, $doctrine);
+        $auth = self::getContainer()->get(ClientAuthService::class);
+        self::assertInstanceOf(ClientAuthService::class, $auth);
+        $store                 = new HookedDeviceLockStore($doctrine);
+        $store->afterFirstLock = function () use ($auth, $timeId): void {
+            $auth->issueFamilyToken($this->user, ClientType::Desktop, 'tasks-late', 'tasks', ['tasks:board'], $timeId);
+        };
+        $this->events = [];
+
+        self::assertTrue(ServiceCopy::with($cascade, ['tokens' => $store])->endDevice((string) $this->user->getId(), $timeId, $timeId, null, DeviceSessionCascade::REASON_REVOKED));
+        self::assertSame([2, 2, 1], $store->lockedReads, 'time and chat, then time and the late token, then the time session only');
+        $ended = array_values(array_filter($this->events, static fn (ClientApiEvent $event): bool => $event->action === ClientApiAuditAction::TokenRevoked));
+        self::assertSame(['chat', 'tasks'], array_map(static fn (ClientApiEvent $event): ?string => $event->scopeFamily, $ended));
         self::assertSame(0, $this->countRows('SELECT COUNT(*) FROM time_track_client_tokens'));
     }
 

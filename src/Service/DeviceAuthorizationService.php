@@ -346,7 +346,8 @@ final readonly class DeviceAuthorizationService
      * `$confirmed` only what the person ticked or answered for that very family — never the list of families they may use
      * or the list the device asked for.
      *
-     * Since 2.13.0 (audit ZOD-L1) a request whose linked device has no live session left is refused like an expired one.
+     * Since 2.13.0 (audit ZOD-L1) a request whose linked device has no live session left is refused like an expired one;
+     * since 2.13.1 it is removed at once, and the link to another user's token is refused first.
      *
      * @param list<string>|null $families Since 2.7.0: the ticked family keys (null = the request's own family)
      * @param list<string> $confirmed Since 2.13.0: the families of denied exchange the person explicitly confirmed (default: none)
@@ -360,16 +361,21 @@ final readonly class DeviceAuthorizationService
     {
         // @igor-ignore - the closure runs once inside this call, it is not stored.
         [$current, $outcome] = $this->decide($authorization, function (DeviceAuthorization $current) use ($user, $families, $confirmed): array {
-            if (!$this->isLinkedDeviceAlive($current)) {
-                return ['ended' => true, 'denied' => array_fill_keys(array_map(static fn (DeviceScopeRequest $offered): string => $offered->family, $current->getOfferedFamilies()), self::DEVICE_ENDED)];
-            }
             $ticked  = $families ?? [$current->getScopeFamily()];
             $refusal = null;
             $minted  = [];
             $denied  = [];
             if ($current->getLinkOwnerId() !== null && $current->getLinkOwnerId() !== UserIdResolver::getId($user)) {
-                // Since 2.2.0 (audit ZBV-M1): the device linked another user's token.
+                // Since 2.2.0 (audit ZBV-M1): the device linked another user's token. Since 2.13.1 (audit ZOD-v-I5) asked
+                // before the device: whether another person's device still has a session is not this person's to learn.
                 $refusal = DeviceAuthorizationRefusedException::LINK_MISMATCH;
+            } elseif (!$this->isLinkedDeviceAlive($current)) {
+                // Since 2.13.1 (audit ZOD-v-I5): removed at once (a pending request holds no credential), so it is not left
+                // pending until the device polls or it expires, and a second Approve is audited no more.
+                // @igor-ignore - Request-scoped value or I/O delegate (response, clock value, repository call); no worker state.
+                $this->repository->remove($current);
+
+                return ['ended' => true, 'removed' => true, 'denied' => array_fill_keys(array_map(static fn (DeviceScopeRequest $offered): string => $offered->family, $current->getOfferedFamilies()), self::DEVICE_ENDED)];
             } else {
                 foreach ($current->getOfferedFamilies() as $offered) {
                     // Since 2.2.0 (audit ZBV-L1) / 2.4.0 (spec 262): refused under the lock when no longer registered or grantable.
@@ -408,7 +414,8 @@ final readonly class DeviceAuthorizationService
                     $minted[$offered->family] = $this->credentialIssuer->issueForFamily($user, new DeviceCredentialRequest(
                         TimeTrackUserRefs::fromUser($user),
                         $current->getClientType(),
-                        $current->getClientName(),
+                        // Since 2.13.1 (audit ZOD-v-I2): a name stored by an older version is cleaned like a new one.
+                        $this->cleanClientName($current->getClientName(), $current->getClientType()),
                         $offered->family,
                         $offered->scopes,
                         $deviceKey,
@@ -533,7 +540,10 @@ final readonly class DeviceAuthorizationService
                 throw new DeviceAuthorizationNotPendingException();
             }
             $result = $decision($current);
-            $repository->save($current);
+            // Since 2.13.1: a decision that removed the request (its device ended) saves nothing.
+            if (!is_array($result) || !isset($result['removed'])) {
+                $repository->save($current);
+            }
 
             return [$current, $result];
         };
@@ -929,7 +939,7 @@ final readonly class DeviceAuthorizationService
             }
         }
 
-        return $this->authService->issueFamilyToken($user, $current->getClientType(), $current->getFamilyCredentialId($family), $family, $scopes, $current->getDeviceKey(), $current->getClientName());
+        return $this->authService->issueFamilyToken($user, $current->getClientType(), $current->getFamilyCredentialId($family), $family, $scopes, $current->getDeviceKey(), $this->cleanClientName($current->getClientName(), $current->getClientType()));
     }
 
     /**
@@ -973,7 +983,8 @@ final readonly class DeviceAuthorizationService
 
     private function cleanClientName(string $clientName, ClientType $clientType): string
     {
-        // Since 2.13.0 (audit ZOD-L3): invisible and direction characters go too.
+        // Since 2.13.0 (audit ZOD-L3): invisible and direction characters go too. Since 2.13.1 also on the way to the host's
+        // minter and the token row, for a request stored before.
         return ClientName::clean($clientName, $clientType);
     }
 
@@ -1183,7 +1194,7 @@ final readonly class DeviceAuthorizationService
                 $authorization->getScopeFamily(),
                 $authorization->getScopeValues(),
                 $authorization->getDeviceKey(),
-                $authorization->getClientName(),
+                $this->cleanClientName($authorization->getClientName(), $authorization->getClientType()),
             );
             // @igor-ignore - Request-scoped value or I/O delegate (response, clock value, repository call); no worker state.
             $repository->remove($authorization);

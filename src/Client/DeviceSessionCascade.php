@@ -95,17 +95,26 @@ final readonly class DeviceSessionCascade
             // Audit ZHP-L1: on InnoDB REPEATABLE READ (MariaDB innodb_snapshot_isolation=OFF) and PostgreSQL READ COMMITTED a
             // locking read sees the latest committed rows whatever the caller's snapshot. Not on PostgreSQL REPEATABLE
             // READ / SERIALIZABLE; MariaDB snapshot isolation ON fails with 1020 -> TransientStorageFailure (audit ZHT-1).
-            $device   = $store instanceof LockingDeviceClientTokenRepositoryInterface ? $store->lockDeviceSessions($ownerId, $deviceKey) : $store->findDeviceSessions($ownerId, $deviceKey);
+            // Since 2.13.1 (audit ZOD-v-L2): read and deleted again until no new session turns up. On PostgreSQL READ
+            // COMMITTED a locking read that waited for a row (another time session of the device, locked by a poll that
+            // writes its token) returns the rows of its own snapshot: the token committed meanwhile is not among them.
+            // The next statement sees it. A store without locking reads is read once, as before.
+            $locking  = $store instanceof LockingDeviceClientTokenRepositoryInterface;
             $sessions = [];
-            foreach ($device as $session) {
-                if ($session->id !== $timeTokenId && (!$keepUpdate || $session->scopeFamily !== DesktopUpdateCredentials::FAMILY)) {
-                    $sessions[] = $session;
+            do {
+                $found = [];
+                foreach ($locking ? $store->lockDeviceSessions($ownerId, $deviceKey) : $store->findDeviceSessions($ownerId, $deviceKey) as $session) {
+                    if (!isset($sessions[$session->id]) && $session->id !== $timeTokenId && (!$keepUpdate || $session->scopeFamily !== DesktopUpdateCredentials::FAMILY)) {
+                        $found[$session->id] = $session;
+                    }
                 }
-            }
-            if ($sessions !== []) {
-                // @igor-ignore - Request-scoped I/O delegate (repository call); no worker state.
-                $store->removeByIds(array_map(static fn (ClientSessionRecord $s): string => $s->id, $sessions));
-            }
+                if ($found !== []) {
+                    // @igor-ignore - Request-scoped I/O delegate (repository call); no worker state.
+                    $store->removeByIds(array_map(static fn (ClientSessionRecord $s): string => $s->id, array_values($found)));
+                }
+                $sessions += $found;
+            } while ($found !== [] && $locking);
+            $sessions = array_values($sessions);
 
             // @igor-ignore - Request-scoped I/O delegate (repository call); no worker state.
             $timeEnded = $locked && $store->removeByIds([$timeTokenId]) === 1;

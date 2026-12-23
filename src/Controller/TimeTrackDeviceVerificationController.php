@@ -25,9 +25,14 @@ use Symfony\Component\Security\Core\User\UserInterface;
 use Symfony\Contracts\Translation\TranslatorInterface;
 
 use function array_filter;
+use function array_key_exists;
 use function array_values;
+use function implode;
 use function in_array;
 use function is_array;
+use function sort;
+
+use const SORT_STRING;
 
 /**
  * Optional default device verification page (contract v0.2 §2/§6; route `client_api.device_flow.default_page`, on by
@@ -135,6 +140,12 @@ final class TimeTrackDeviceVerificationController extends AbstractController
         if (!$form->isSubmitted() || !$form->isValid()) {
             throw new AccessDeniedException('Invalid CSRF token.');
         }
+        // Since 2.13.1 (audit ZOD-v-L1): the families to confirm changed since the page was shown (the host changed a
+        // family's exchange setting): a box ticked beforehand would confirm a family nobody ticked, an empty one would
+        // approve without its box. The request is shown again as it is now; nothing is decided.
+        if ($decision === 'approve' && $this->confirmationsChanged($request, $authorization)) {
+            return $this->confirm($authorization, $user);
+        }
 
         try {
             if ($decision === 'approve') {
@@ -214,6 +225,38 @@ final class TimeTrackDeviceVerificationController extends AbstractController
         return $authorization->isMultiFamily() || $this->deviceService->needsConfirmation($authorization->getScopeFamily());
     }
 
+    /**
+     * Since 2.13.1 (audit ZOD-v-L1): whether the families of the request that needed a confirmation when the page was
+     * shown (the approve form's hidden field) differ from those that need one now. A form without the field (a page
+     * shown before 2.13.1) differs when any family needs one now.
+     */
+    private function confirmationsChanged(Request $request, DeviceAuthorization $authorization): bool
+    {
+        $posted = $request->request->all();
+        if (!array_key_exists(DeviceDecisionType::CONFIRMATIONS, $posted)) {
+            return $this->confirmations($authorization) !== '';
+        }
+
+        return $posted[DeviceDecisionType::CONFIRMATIONS] !== $this->confirmations($authorization);
+    }
+
+    /**
+     * Since 2.13.1: the families of the request that need a confirmation now, sorted, comma-separated. Whether the person
+     * may still use them is answered elsewhere (the boxes' choices, {@see self::notGranted()}).
+     */
+    private function confirmations(DeviceAuthorization $authorization): string
+    {
+        $keys = [];
+        foreach ($authorization->getOfferedFamilies() as $family) {
+            if ($this->deviceService->needsConfirmation($family->family)) {
+                $keys[] = $family->family;
+            }
+        }
+        sort($keys, SORT_STRING);
+
+        return implode(',', $keys);
+    }
+
     private function result(string $messageKey, string $tone): Response
     {
         return $this->render(self::TEMPLATE_CONFIRM, ['page' => $this->pages->deviceResultPage($messageKey, $tone)] + $this->pages->layoutContext());
@@ -235,6 +278,8 @@ final class TimeTrackDeviceVerificationController extends AbstractController
             'id_suffix'     => $decision,
             'families'      => $families,
             'ticked'        => $this->deviceService->preselectedFamilies($approvable),
+            // Since 2.13.1 (audit ZOD-v-L1): compared with the families to confirm when the form is sent.
+            'confirmations' => $decision === 'approve' ? $this->confirmations($authorization) : null,
             // A box ticked on a page shown before its family was withdrawn is no forged request: it is answered below.
             'allow_extra_fields' => $decision === 'approve' && $families === [],
         ]);
