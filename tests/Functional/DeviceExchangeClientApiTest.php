@@ -29,19 +29,24 @@ use Nowo\TimeTrackBundle\Service\DeviceAuthorizationService;
 use Nowo\TimeTrackBundle\Service\DeviceFamilyExchangeService;
 use Nowo\TimeTrackBundle\Tests\Stub\ExchangeCredentialMinter;
 use Nowo\TimeTrackBundle\Tests\Stub\ReasonedClientCapabilitiesProvider;
+use Nowo\TimeTrackBundle\Tests\Support\FunctionalKernel;
 use Nowo\TimeTrackBundle\Tests\Support\HookClock;
+use Nowo\TimeTrackBundle\Tests\Support\HookedDeviceLockStore;
 use Nowo\TimeTrackBundle\Tests\Support\InMemoryClientTokenRepository;
 use Nowo\TimeTrackBundle\Tests\Support\PlainDeviceClientTokenStore;
 use Nowo\TimeTrackBundle\Tests\Support\ServiceCopy;
+use Nowo\TransactionContract\TransientStorageFailure;
 use Psr\Cache\CacheItemPoolInterface;
 use RuntimeException;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
 use function array_fill;
+use function array_filter;
 use function array_keys;
 use function array_map;
 use function array_values;
+use function implode;
 use function in_array;
 use function sort;
 use function str_repeat;
@@ -510,6 +515,68 @@ final class DeviceExchangeClientApiTest extends FunctionalTestCase
 
         self::assertTrue(ServiceCopy::with($cascade, ['tokens' => $plain])->endDevice((string) $this->user->getId(), $timeId, $timeId, null, DeviceSessionCascade::REASON_LOGOUT));
         self::assertSame(1, $plain->plainReads);
+        self::assertSame(0, $this->countRows('SELECT COUNT(*) FROM time_track_client_tokens'));
+    }
+
+    /**
+     * Audit ZPF-L1 (2.14.0): "sign out everywhere" reads the person's tokens again until none is left, and gives up as
+     * transient, with nothing deleted, when tokens keep appearing (a trigger plays the writers); outside a transaction of
+     * the caller each attempt is replayed in a fresh one. SQLite only (the trigger's syntax).
+     */
+    public function testSigningOutEverywhereReadsAgainAndGivesUpAsTransient(): void
+    {
+        if (FunctionalKernel::databaseUrl() !== 'sqlite:///:memory:') {
+            self::markTestSkipped('The trigger is written for SQLite.');
+        }
+        $time = $this->login();
+        $this->exchange($time, ['chat']);
+        $connection = $this->bundleEntityManager()->getConnection();
+        $revoker    = self::getContainer()->get(ClientTokenRevoker::class);
+        self::assertInstanceOf(ClientTokenRevoker::class, $revoker);
+        /** @var list<string> $columns */
+        $columns = $connection->fetchFirstColumn("SELECT name FROM pragma_table_info('time_track_client_tokens')");
+        $values  = array_map(static fn (string $column): string => in_array($column, ['id', 'token_hash'], true) ? 'OLD.' . $column . " || 'x'" : 'OLD.' . $column, $columns);
+        $connection->executeStatement('CREATE TRIGGER tt_reappear AFTER DELETE ON time_track_client_tokens BEGIN INSERT INTO time_track_client_tokens (' . implode(', ', $columns) . ') VALUES (' . implode(', ', $values) . '); END');
+        try {
+            $revoker->revokeAllForUser((string) $this->user->getId());
+            self::fail('no transient failure');
+        } catch (TransientStorageFailure) {
+        } finally {
+            $connection->executeStatement('DROP TRIGGER tt_reappear');
+        }
+        self::assertSame(2, $this->countRows('SELECT COUNT(*) FROM time_track_client_tokens'), 'nothing deleted');
+
+        // Without the trigger: everything goes, in one call.
+        self::assertSame(2, $revoker->revokeAllForUser((string) $this->user->getId()));
+        self::assertSame(0, $this->countRows('SELECT COUNT(*) FROM time_track_client_tokens'));
+    }
+
+    /**
+     * Audit ZOD-v-L2 (2.14.0): a token of the device that the first locking read did not return (committed after that
+     * read's snapshot, PostgreSQL READ COMMITTED) is found by the next read and ended too; the reads stop at the first
+     * one with nothing new.
+     */
+    public function testTheCascadeReadsTheDeviceAgainUntilNothingIsNew(): void
+    {
+        $time = $this->login();
+        $this->exchange($time, ['chat']);
+        $timeId  = $this->tokenRow('time')->getId();
+        $cascade = self::getContainer()->get(DeviceSessionCascade::class);
+        self::assertInstanceOf(DeviceSessionCascade::class, $cascade);
+        $doctrine = self::getContainer()->get(DoctrineOrmClientTokenRepository::class);
+        self::assertInstanceOf(DoctrineOrmClientTokenRepository::class, $doctrine);
+        $auth = self::getContainer()->get(ClientAuthService::class);
+        self::assertInstanceOf(ClientAuthService::class, $auth);
+        $store                 = new HookedDeviceLockStore($doctrine);
+        $store->afterFirstLock = function () use ($auth, $timeId): void {
+            $auth->issueFamilyToken($this->user, ClientType::Desktop, 'tasks-late', 'tasks', ['tasks:board'], $timeId);
+        };
+        $this->events = [];
+
+        self::assertTrue(ServiceCopy::with($cascade, ['tokens' => $store])->endDevice((string) $this->user->getId(), $timeId, $timeId, null, DeviceSessionCascade::REASON_REVOKED));
+        self::assertSame([2, 2, 1], $store->lockedReads, 'time and chat, then time and the late token, then the time session only');
+        $ended = array_values(array_filter($this->events, static fn (ClientApiEvent $event): bool => $event->action === ClientApiAuditAction::TokenRevoked));
+        self::assertSame(['chat', 'tasks'], array_map(static fn (ClientApiEvent $event): ?string => $event->scopeFamily, $ended));
         self::assertSame(0, $this->countRows('SELECT COUNT(*) FROM time_track_client_tokens'));
     }
 

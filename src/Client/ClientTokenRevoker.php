@@ -217,6 +217,8 @@ final readonly class ClientTokenRevoker implements ClientSessionRevokerInterface
      * Since 1.35.0: ends every client session of a user ("sign out everywhere": every app must sign in again) and returns
      * how many were ended. The host authorises the call, as for {@see self::revokeByCredential()}. One `DELETE` statement
      * (nothing is flushed, cleared or reset); a lock conflict propagates as `TransientStorageFailure` with nothing committed.
+     * Since 2.14.0 the bundle's Doctrine store reads and deletes again until no token of the user is left (so a token
+     * committed while the call waited is ended too), and replays a transient failure outside the caller's transaction.
      *
      * @param string $userId The user id (as `TimeTrackUserRef::$id`), compared byte for byte
      *

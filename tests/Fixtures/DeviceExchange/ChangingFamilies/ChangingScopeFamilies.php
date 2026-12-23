@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\TimeTrackBundle\Tests\Fixtures\DeviceExchange\ChangingFamilies;
 
+use Closure;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamily;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyProviderInterface;
 use Nowo\TimeTrackBundle\Enum\DeviceFamilyExchange;
@@ -17,8 +18,14 @@ final class ChangingScopeFamilies implements DeviceScopeFamilyProviderInterface
 {
     public DeviceFamilyExchange $vault = DeviceFamilyExchange::Denied;
 
+    /** Since 2.14.0: runs before each read of the families (a test changes the setting at a chosen moment). */
+    public ?Closure $onRead = null;
+
     public function scopeFamilies(): iterable
     {
+        if ($this->onRead instanceof Closure) {
+            ($this->onRead)();
+        }
         yield new DeviceScopeFamily('chat', 'Chat', ['chat:read' => 'Read your conversations']);
         yield new DeviceScopeFamily('vault', 'Vault', ['vault:list' => 'List your items', 'vault:reveal' => 'Reveal a value'], $this->vault, $this->vault === DeviceFamilyExchange::Limited ? ['vault:list'] : []);
     }

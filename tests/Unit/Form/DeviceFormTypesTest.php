@@ -42,6 +42,19 @@ final class DeviceFormTypesTest extends TestCase
         self::assertSame(['chat'], array_values((array) $form->get('families')->getData()));
     }
 
+    /** Since 2.14.0 (audit ZOD-v-L1): the families shown as needing a confirmation, in a flat hidden field. */
+    public function testDecisionFormWithTheConfirmationsWithoutFormKit(): void
+    {
+        $form = Forms::createFormFactory()->createNamed('', DeviceDecisionType::class, ['decision' => 'approve', 'request' => 'r-1'], ['csrf_token_id' => 'x', 'id_suffix' => 'approve', 'confirmations' => 'vault', 'csrf_protection' => false]);
+        $view = $form->createView();
+
+        self::assertSame(DeviceDecisionType::CONFIRMATIONS, $view->children[DeviceDecisionType::CONFIRMATIONS]->vars['full_name']);
+        self::assertSame('vault', $view->children[DeviceDecisionType::CONFIRMATIONS]->vars['value']);
+        $form->submit(['decision' => 'approve', 'request' => 'r-1', DeviceDecisionType::CONFIRMATIONS => '']);
+        self::assertTrue($form->isValid());
+        self::assertFalse(Forms::createFormFactory()->createNamed('', DeviceDecisionType::class, null, ['csrf_token_id' => 'x'])->has(DeviceDecisionType::CONFIRMATIONS), 'no field without the option');
+    }
+
     public function testUserCodeForm(): void
     {
         $form = Forms::createFormFactoryBuilder()->addExtension(new ValidatorExtension(Validation::createValidator()))->getFormFactory()->create(DeviceUserCodeType::class, ['user_code' => 'BCDF-GHJK']);

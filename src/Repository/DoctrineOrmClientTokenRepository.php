@@ -39,6 +39,9 @@ use const SORT_STRING;
  */
 final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepositoryInterface, CredentialClientTokenRepositoryInterface, ClientSessionRepositoryInterface, UserClientTokenRepositoryInterface, SlidingClientTokenRepositoryInterface, LockingDeviceClientTokenRepositoryInterface, LockingCredentialClientTokenRepositoryInterface, UpdateCredentialClientTokenRepositoryInterface, TransactionStateClientTokenRepositoryInterface
 {
+    /** Since 2.14.0: how many passes of {@see self::removeByUserId()} may delete tokens before the unit fails as transient. */
+    public const REMOVE_PASSES = 10;
+
     /** Since 2.10.0: the scalar columns of a session read (never the token hash). */
     private const SESSION_COLUMNS = ['t.id AS id', 'IDENTITY(t.user) AS ownerId', 't.credentialId AS credentialId', 't.clientType AS clientType', 't.scopeFamily AS scopeFamily', 't.deviceKey AS deviceKey', 't.scopes AS scopes', 't.expiresAt AS expiresAt'];
 
@@ -153,7 +156,15 @@ final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepo
      * id (audit YI L1: a case-insensitive collation of a host's string ids never reaches a look-alike's sessions). An id
      * with a leading or trailing blank or an invisible character deletes nothing.
      *
-     * @throws TransientStorageFailure When the storage failed transiently (deadlock, lock wait timeout)
+     * Since 2.14.0 (audit ZPF-L1) the locking read and the deletion are repeated until a read returns nothing: on
+     * PostgreSQL READ COMMITTED a locking read that waited for a row (a session locked by a request that writes a new
+     * token of the user) returns the rows of its own snapshot, without the token committed meanwhile; the next statement
+     * sees it. After {@see self::REMOVE_PASSES} passes that still found tokens the unit fails as transient.
+     * Outside a transaction of the caller a transient failure is replayed, up to
+     * {@see TimeTrackTransactionRunner::RETRY_ATTEMPTS} attempts in all, each in a fresh transaction.
+     *
+     * @throws TransientStorageFailure When the storage failed transiently on the last attempt, or once inside the
+     *                                 caller's transaction (deadlock, lock wait timeout): nothing was deleted, retry
      */
     public function removeByUserId(string $userId): int
     {
@@ -162,7 +173,19 @@ final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepo
         }
         $runner = $this->runner ?? new TimeTrackTransactionRunner($this->entityManager, $this->managerRegistry);
 
-        return (int) $runner->runStatements(fn (): int => OwnedRows::delete($this->entityManager, ClientToken::class, OwnedRows::ids($this->entityManager, ClientToken::class, $userId, true)));
+        return (int) $runner->runRetrying(function () use ($userId): int {
+            $deleted = 0;
+            for ($pass = 1;; ++$pass) {
+                $ids = OwnedRows::ids($this->entityManager, ClientToken::class, $userId, true);
+                if ($ids === []) {
+                    return $deleted;
+                }
+                if ($pass > self::REMOVE_PASSES) {
+                    throw new TransientStorageFailure();
+                }
+                $deleted += OwnedRows::delete($this->entityManager, ClientToken::class, $ids);
+            }
+        }, TimeTrackTransactionRunner::RETRY_ATTEMPTS, true);
     }
 
     /**

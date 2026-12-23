@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use Nowo\TimeTrackBundle\Client\ClientApiRateLimiter;
 use Nowo\TimeTrackBundle\Client\ClientTokenRevoker;
 use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentials;
+use Nowo\TimeTrackBundle\Client\DeviceCredentialRequest;
 use Nowo\TimeTrackBundle\Client\DeviceScopeRequest;
 use Nowo\TimeTrackBundle\Dto\DeviceCodeGrant;
 use Nowo\TimeTrackBundle\Dto\DevicePollResult;
@@ -15,11 +16,13 @@ use Nowo\TimeTrackBundle\Entity\ClientToken;
 use Nowo\TimeTrackBundle\Entity\DeviceAuthorization;
 use Nowo\TimeTrackBundle\Enum\ClientApiAuditAction;
 use Nowo\TimeTrackBundle\Enum\ClientType;
+use Nowo\TimeTrackBundle\Enum\DeviceAuthorizationStatus;
 use Nowo\TimeTrackBundle\Enum\DeviceFamilyExchange;
 use Nowo\TimeTrackBundle\Event\ClientApiEvent;
 use Nowo\TimeTrackBundle\Event\TimeTrackEvents;
 use Nowo\TimeTrackBundle\Exception\DeviceAuthorizationNotPendingException;
 use Nowo\TimeTrackBundle\Exception\DeviceAuthorizationRefusedException;
+use Nowo\TimeTrackBundle\Exception\DeviceConfirmationsChangedException;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmClientTokenRepository;
 use Nowo\TimeTrackBundle\Service\DeviceAuthorizationService;
 use Nowo\TimeTrackBundle\Service\DeviceFamilyExchangeService;
@@ -39,6 +42,7 @@ use Symfony\Component\DomCrawler\Crawler;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\HttpKernel\KernelInterface;
 
+use function array_fill;
 use function array_filter;
 use function array_map;
 use function array_values;
@@ -189,6 +193,242 @@ final class DeviceApprovalConfirmationTest extends FunctionalTestCase
         self::assertResponseIsSuccessful();
         self::assertSelectorTextContains('body', 'Nothing was ticked');
         self::assertSame([], $this->minter()->requests);
+    }
+
+    /**
+     * ZOD-v-L1 (2.14.0) (a): several families, the vault `allowed` (or `limited`) when the page was shown, so its box was
+     * ticked beforehand; the host sets `denied`; the person sends the page untouched. Nothing is decided: the page is shown
+     * again, the vault's box unticked, and sending that one connects chat only.
+     */
+    #[DataProvider('shownAs')]
+    public function testABoxTickedBeforeTheFamilyBecameDeniedConfirmsNothing(DeviceFamilyExchange $shown): void
+    {
+        $this->families()->vault = $shown;
+        $grant                   = $this->code(['families' => [['family' => 'chat', 'scopes' => ['chat:read']], ['family' => 'vault', 'scopes' => ['vault:list']]]]);
+        $page                    = $this->openApproval($grant);
+        self::assertSelectorCount(2, 'input[name="families[]"][checked]');
+        self::assertSame('', $page->filter('input[type="hidden"][name="confirmations"]')->attr('value') ?? '');
+
+        $this->families()->vault = DeviceFamilyExchange::Denied;
+        $again                   = $this->client->submit($page->filter('input[name="families[]"]')->closest('form')?->form() ?? self::fail('no form'));
+        self::assertResponseIsSuccessful();
+        self::assertSelectorExists('[data-testid="time-track-device-families"]');
+        self::assertSelectorCount(1, 'input[name="families[]"][checked]');
+        self::assertSelectorNotExists('input[name="families[]"][value="vault"][checked]');
+        self::assertSame('vault', $again->filter('input[name="confirmations"]')->attr('value'));
+        self::assertSame([], $this->minter()->requests, 'nothing decided');
+        self::assertSame([], $this->audit);
+
+        $this->client->submit($again->filter('input[name="families[]"]')->closest('form')?->form() ?? self::fail('no form'));
+        self::assertSelectorTextContains('body', 'The device is connected');
+        self::assertSame(['chat:read'], $this->token($grant)['scopes'] ?? null);
+        self::assertSame(['vault::' . DeviceAuthorizationRefusedException::NOTHING_SELECTED], $this->audit);
+    }
+
+    /**
+     * @return iterable<string, array{DeviceFamilyExchange}>
+     */
+    public static function shownAs(): iterable
+    {
+        yield 'allowed' => [DeviceFamilyExchange::Allowed];
+        yield 'limited' => [DeviceFamilyExchange::Limited];
+    }
+
+    /**
+     * ZOD-v-L1 (2.14.0) (b): one family, `denied` when the page was shown, so it had its own box; the host sets `allowed`;
+     * the person approves with the box left empty. Nothing is decided: the page of now has no box, and its Approve connects.
+     */
+    public function testAnEmptyBoxOfAFamilyThatNoLongerNeedsOneApprovesNothing(): void
+    {
+        $grant = $this->code(['family' => 'vault', 'scopes' => ['vault:list']]);
+        $page  = $this->openApproval($grant);
+        self::assertSame('vault', $page->filter('input[name="confirmations"]')->attr('value'));
+
+        $this->families()->vault = DeviceFamilyExchange::Allowed;
+        $again                   = $this->client->submit($page->filter('input[name="families[]"]')->closest('form')?->form() ?? self::fail('no form'));
+        self::assertResponseIsSuccessful();
+        self::assertSelectorExists('[data-testid="time-track-device-confirm"]');
+        self::assertSelectorNotExists('input[name="families[]"]');
+        self::assertSame([], $this->minter()->requests, 'nothing decided');
+        self::assertSame([], $this->audit);
+        self::assertSame('authorization_pending', $this->token($grant)['error'] ?? null);
+
+        $this->client->submit($again->filter('[data-testid="time-track-device-approve"]')->form());
+        self::assertSelectorTextContains('body', 'The device is connected');
+        self::assertSame(['vault:list'], $this->token($grant)['scopes'] ?? null);
+    }
+
+    /**
+     * ZOD-v-L1 (2.14.0): a form without the list (a page shown before 2.14.0) is shown again when a family needs a
+     * confirmation now, and decides as before when none does; a list that differs is shown again, one that is not text
+     * is a forged form (403).
+     */
+    public function testAFormWithoutTheListOrWithAForgedOne(): void
+    {
+        foreach ([[DeviceFamilyExchange::Denied, null, 200], [DeviceFamilyExchange::Allowed, 'vault', 200], [DeviceFamilyExchange::Allowed, ['x'], 403]] as [$now, $list, $status]) {
+            $this->families()->vault = DeviceFamilyExchange::Allowed;
+            $grant                   = $this->code(['families' => [['family' => 'chat', 'scopes' => ['chat:read']], ['family' => 'vault', 'scopes' => ['vault:list']]]]);
+            $form                    = ($this->openApproval($grant)->filter('input[name="families[]"]')->closest('form')?->form() ?? self::fail('no form'));
+            $values                  = $form->getPhpValues();
+            unset($values['confirmations']);
+            if ($list !== null) {
+                $values['confirmations'] = $list;
+            }
+            $this->families()->vault = $now;
+            $this->client->request('POST', $form->getUri(), $values);
+            self::assertResponseStatusCodeSame($status, 'shown again, or refused as a forged form');
+            if ($status === 200) {
+                self::assertSelectorExists('[data-testid="time-track-device-families"]');
+            }
+            self::assertSame([], $this->minter()->requests, 'nothing decided');
+        }
+
+        // No family to confirm, no list: as in 2.13.0.
+        $this->families()->vault = DeviceFamilyExchange::Allowed;
+        $grant                   = $this->code(['families' => [['family' => 'chat', 'scopes' => ['chat:read']], ['family' => 'vault', 'scopes' => ['vault:list']]]]);
+        $form                    = ($this->openApproval($grant)->filter('input[name="families[]"]')->closest('form')?->form() ?? self::fail('no form'));
+        $values                  = $form->getPhpValues();
+        unset($values['confirmations']);
+        $this->client->request('POST', $form->getUri(), $values);
+        self::assertSelectorTextContains('body', 'The device is connected');
+        self::assertSame(['vault:list'], $this->api('POST', '/api/time-track/v1/device/token', ['deviceCode' => $grant['deviceCode'] ?? null, 'scopeFamily' => 'vault'])['scopes'] ?? null);
+    }
+
+    /**
+     * ZPF-I1 (2.14.0): approve() compares the families the page showed as needing a confirmation under the request's
+     * lock; a difference decides nothing and leaves the request pending. In any order; null compares nothing.
+     */
+    public function testApproveComparesTheShownConfirmationsUnderTheLock(): void
+    {
+        [$grant, $request] = $this->started(['chat', 'vault']);
+        self::assertSame(['vault'], $this->devices()->confirmationsOf($request));
+        foreach ([[], ['chat', 'vault'], ['vault', 'vault']] as $shown) {
+            try {
+                $this->devices()->approve($request, $this->user, null, ['chat', 'vault'], ['vault'], $shown);
+                self::fail('decided');
+            } catch (DeviceConfirmationsChangedException) {
+            }
+        }
+        self::assertSame([], $this->minter()->requests);
+        self::assertSame([], $this->audit);
+        self::assertSame('authorization_pending', $this->devices()->poll($grant->deviceCode, null, 'chat')->error);
+
+        $this->families()->vault = DeviceFamilyExchange::Allowed;
+        self::assertSame([], $this->devices()->confirmationsOf($request));
+        $this->families()->vault = DeviceFamilyExchange::Denied;
+        $this->devices()->approve($request, $this->user, null, ['vault', 'chat'], ['vault'], ['vault']);
+        self::assertSame('vault', $this->devices()->poll($grant->deviceCode, null, 'vault')->token['scopeFamily'] ?? null);
+    }
+
+    /** ZPF-I1 (2.14.0): the setting changes after the page's own check, before the lock: the page is shown again. */
+    public function testTheSettingChangingAfterThePagesCheckIsCaughtUnderTheLock(): void
+    {
+        $grant                   = $this->code(['families' => [['family' => 'chat', 'scopes' => ['chat:read']], ['family' => 'vault', 'scopes' => ['vault:list']]]]);
+        $this->families()->vault = DeviceFamilyExchange::Allowed;
+        $page                    = $this->openApproval($grant);
+        // The first read of the families inside the request's unit: the page's own check is behind.
+        $connection               = $this->bundleEntityManager()->getConnection();
+        $this->families()->onRead = function () use ($connection): void {
+            if ($connection->isTransactionActive()) {
+                $this->families()->vault  = DeviceFamilyExchange::Denied;
+                $this->families()->onRead = null;
+            }
+        };
+        $this->client->submit($page->filter('input[name="families[]"]')->closest('form')?->form() ?? self::fail('no form'));
+        $this->families()->onRead = null;
+        self::assertResponseIsSuccessful();
+        self::assertSelectorExists('[data-testid="time-track-device-families"]');
+        self::assertSelectorNotExists('input[name="families[]"][value="vault"][checked]');
+        self::assertSame([], $this->minter()->requests, 'nothing decided');
+    }
+
+    /** ZPF-I6 (2.14.0): another person can neither deny nor approve a request linked to someone else's device; it stays for its owner. */
+    public function testAnotherPersonCannotDenyALinkedRequest(): void
+    {
+        $this->login();
+        [$grant, $request] = $this->started(['chat'], $this->linkOf('time'));
+        $other             = $this->createUser('other@example.com');
+        foreach ([null, DeviceAuthorizationRefusedException::NOTHING_SELECTED] as $reason) {
+            try {
+                $this->devices()->deny($request, $other, null, $reason);
+                self::fail('denied');
+            } catch (DeviceAuthorizationRefusedException $refused) {
+                self::assertSame(DeviceAuthorizationRefusedException::LINK_MISMATCH, $refused->reason);
+            }
+        }
+        self::assertFalse($this->devices()->denyNotGranted($request, $other));
+        self::assertSame([], $this->audit);
+        self::assertSame('authorization_pending', $this->devices()->poll($grant->deviceCode)->error);
+
+        // Nor approve it: refused and audited as before, but the request is not denied (up to 2.13.0 it was).
+        try {
+            $this->devices()->approve($request, $other, null, ['chat']);
+            self::fail('approved');
+        } catch (DeviceAuthorizationRefusedException $refused) {
+            self::assertSame(DeviceAuthorizationRefusedException::LINK_MISMATCH, $refused->reason);
+        }
+        self::assertSame(['chat::' . DeviceAuthorizationRefusedException::LINK_MISMATCH], $this->audit);
+        self::assertSame([], $this->minter()->requests);
+        $this->clearEntityManagers();
+        self::assertSame(DeviceAuthorizationStatus::Pending, $this->request($grant)->getStatus(), 'still pending for its owner');
+
+        $this->devices()->deny($this->request($grant), $this->user);
+        self::assertSame('access_denied', $this->devices()->poll($grant->deviceCode)->error);
+    }
+
+    /**
+     * ZOD-v-I5 (2.14.0): an Approve that finds the device ended removes the request, so a second Approve is not audited
+     * again; the link to another person's token is refused before the device is looked at.
+     */
+    public function testAnApprovalOfARequestWhoseDeviceEndedRemovesIt(): void
+    {
+        $this->login();
+        [$grant, $request] = $this->started(['vault'], $this->linkOf('time'));
+        $this->revokeDevice();
+        $this->audit = [];
+        try {
+            $this->devices()->approve($request, $this->user, null, null, ['vault']);
+            self::fail('approved');
+        } catch (DeviceAuthorizationNotPendingException) {
+        }
+        self::assertSame(['vault::' . DeviceAuthorizationService::DEVICE_ENDED], $this->audit);
+        self::assertSame(0, $this->requests(), 'removed at once');
+        try {
+            $this->devices()->approve($request, $this->user, null, null, ['vault']);
+            self::fail('approved');
+        } catch (DeviceAuthorizationNotPendingException) {
+        }
+        self::assertSame(['vault::' . DeviceAuthorizationService::DEVICE_ENDED], $this->audit, 'audited once');
+        self::assertSame('expired_token', $this->devices()->poll($grant->deviceCode)->error);
+
+        // Another person, on a request linked to a device that ended: the link is refused first.
+        $this->login();
+        [, $request] = $this->started(['vault'], $this->linkOf('time'));
+        $this->revokeDevice();
+        $this->audit = [];
+        try {
+            $this->devices()->approve($request, $this->createUser('other@example.com'), null, null, ['vault']);
+            self::fail('approved');
+        } catch (DeviceAuthorizationRefusedException $refused) {
+            self::assertSame(DeviceAuthorizationRefusedException::LINK_MISMATCH, $refused->reason);
+        }
+        self::assertSame(['vault::' . DeviceAuthorizationRefusedException::LINK_MISMATCH], $this->audit);
+    }
+
+    /** ZOD-v-I2 (2.14.0): a name stored by an older version reaches the minter and the token row cleaned. */
+    public function testAStoredNameIsCleanedBeforeTheMinterAndTheTokenRow(): void
+    {
+        foreach ([['vault'], ['chat', 'vault']] as $families) {
+            [$grant] = $this->started($families);
+            $this->entityManager()->getConnection()->executeStatement('UPDATE time_track_device_codes SET client_name = ?', ["Lap\u{202E}top\u{3164}\u{2800} "]);
+            $this->clearEntityManagers();
+            $this->minter()->reset();
+            $this->devices()->approve($this->request($grant), $this->user, null, $families, ['vault']);
+            self::assertSame(array_fill(0, count($families), 'Laptop'), array_map(static fn (DeviceCredentialRequest $asked): string => $asked->clientName, $this->minter()->requests));
+            self::assertSame('vault', $this->devices()->poll($grant->deviceCode, null, 'vault')->token['scopeFamily'] ?? null);
+            self::assertSame('Laptop', $this->tokens('vault')[0]->getClientName());
+            $this->entityManager()->getConnection()->executeStatement('DELETE FROM time_track_client_tokens');
+        }
     }
 
     /** ZOD-L1: the person revoked the device; the request it had linked can be neither approved nor fetched. */

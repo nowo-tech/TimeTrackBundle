@@ -2,6 +2,7 @@
 
 ## Table of contents
 
+- [To 2.14.0](#to-2140)
 - [To 2.13.0](#to-2130)
 - [To 2.12.2](#to-2122)
 - [To 2.12.1](#to-2121)
@@ -152,11 +153,45 @@
   - [Twig Extra Bundle (REQ-TWIG-004)](#twig-extra-bundle-req-twig-004)
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
 
+## To 2.14.0
+
+From **2.13.0** (no schema change, no configuration change). `DeviceAuthorizationService::approve()` gains an optional
+sixth argument, `confirmationsOf()` and `DeviceConfirmationsChangedException` are new; nothing else of the public API
+changed.
+
+- **The bundle's approval page** carries a new hidden field, `confirmations`: the families it showed as needing a
+  confirmation. When that list differs from the one of now (the exchange setting of a family changed while the page was
+  open), the request is shown again and nothing is decided. A page shown before the upgrade, sent after it, is shown again
+  when a family of the request needs a confirmation. If you override the page's templates, keep printing the whole form.
+- **Your own approval page** (`default_page: false`): do the same. Put `confirmationsOf()` (sorted, joined with commas)
+  in the form, pass it back as the sixth argument of `approve()` and show the request again on
+  `DeviceConfirmationsChangedException` (nothing was decided). Never fill `$confirmed` from a box that you ticked
+  beforehand ([USAGE](USAGE.md#your-own-approval-code)).
+- **`deny()` and `approve()` on a request linked to another user's token** throw `DeviceAuthorizationRefusedException`
+  (`device_link_mismatch`) and leave the request pending for its owner: nothing is saved. Up to 2.13.0 both denied it,
+  and the device got `access_denied`; now it keeps getting `authorization_pending` until its owner decides or it expires.
+  `approve()` still audits `device_denied` with that reason per offered family; `deny()` audits nothing.
+  `denyNotGranted()` returns false there.
+- **`approve()` on a request whose device ended** removes the request at once (it threw
+  `DeviceAuthorizationNotPendingException` and left the request pending until the device polled or it expired). A request
+  linked to another user's token is refused with `device_link_mismatch` before the device is checked.
+- **Names of apps** lose more characters that render blank, and are cleaned before they reach your
+  credential minter (`DeviceCredentialRequest::$clientName`) and the token row, also for requests stored before.
+- **Ending a device**, and ending its desktop update credentials, may read the device's sessions more than once inside
+  its unit (PostgreSQL: so it also ends a token committed meanwhile through another `time` session of the device). A
+  custom token store's `lockDeviceSessions()` is called until it returns no new session; after 10 passes that still
+  found new ones the call fails with `TransientStorageFailure` (nothing deleted, retry).
+- **"Sign out everywhere"** (`ClientTokenRevoker::revokeAllForUser()`) on the bundle's Doctrine store reads and deletes
+  the person's tokens again until none is left, and replays a transient failure up to three times when no transaction of
+  yours is open. Inside your transaction the failure reaches you at once: retry.
+- **Names of apps** are also put in Unicode normalisation form C, keep at most two combining marks per character, and
+  every run of spaces becomes one space.
+
 ## To 2.13.0
 
 From **2.12.2** (no schema change). With no family set to `limited` or `denied` the exchange and the approvals answer as in
-2.12.2, with two differences for everyone: a request ends with the device that linked it, and the approval page quotes the
-name of the app.
+2.12.2, with three differences for everyone: a request ends with the device that linked it, the approval page quotes the
+name of the app, and the token of an approved request is saved inside the request's transaction.
 
 - **Decide per family (recommended with the device token exchange on).** `POST device/exchange` gives a `time` token's
   holder every family its owner may use, with every scope and no approval. For a family that opens stored secrets, set
@@ -191,6 +226,11 @@ name of the app.
   reaches you at once. On MariaDB 11.8 a poll that waited for a revocation of its device now answers `expired_token`
   instead of failing.
 - **Your own sign-in routes** that call `ClientAuthService::issueFamilyToken()` are not covered by the setting.
+- **The token is saved inside the request's transaction** (until 2.12 after it): `poll()` consumes the request, locks a
+  session of the linked device and calls `ClientAuthService::issueFamilyToken()` in one unit of the bundle's Doctrine
+  connection. A custom token store that writes outside that connection (another connection, another database, a remote
+  service) is not part of the unit: when the commit fails it keeps a token that no device received (revoke it, or make the
+  store join the transaction), and its own `lockById()` lock may end before the token is saved.
 - **Custom token stores:** fill the new optional `ClientSessionRecord::$scopes` and `$expiresAt` in
   `findDeviceSessions()`. Without the scopes, an exchange of a `limited` family also replaces a token with more scopes that
   the person approved. Without the expiry, a session that expired and is still stored counts as live. A store that does not

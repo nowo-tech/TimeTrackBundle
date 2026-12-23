@@ -732,7 +732,7 @@ with no approval page. For a family that opens something sensitive, say how much
 scope_families:
     vault:
         label: Vault
-        scopes: { 'vault:list': 'List your items', 'vault:reveal': 'Reveal a password' }
+        scopes: { 'vault:read': 'List your items', 'vault:reveal': 'Reveal a password' }
         exchange: denied                    # allowed (default) | limited | denied
     notes:
         label: Notes
@@ -779,12 +779,20 @@ An approval page (`default_page: false`) with a box per family:
 $approvable = $devices->approvableFamilies($request, $user);   // what this person may use; empty: denyNotGranted()
 $ticked     = $devices->preselectedFamilies($approvable);      // the boxes to tick beforehand: never a denied family
 $needsBox   = $request->isMultiFamily() || $devices->needsConfirmation($request->getScopeFamily());
+$toConfirm  = implode(',', $devices->confirmationsOf($request)); // 2.14.0: sorted family keys, joined with commas
+// Put $toConfirm in the form (a hidden field) next to the request id.
 
-// After the post and the CSRF check. $posted: the values of the boxes the person left ticked.
-if ($needsBox && $posted === []) {
-    $devices->deny($request, $user, $ip);                      // tell the person that nothing was ticked
-} else {
-    $devices->approve($request, $user, $ip, $needsBox ? $posted : null, $needsBox ? $posted : []);
+// After the post and the CSRF check, with $approvable and $needsBox computed again as above.
+// $posted: the values of the boxes the person left ticked; $shown: the hidden field as posted ('' or missing: none).
+$shownList = $shown === '' ? [] : explode(',', $shown);
+try {
+    if ($needsBox && $posted === []) {
+        $devices->deny($request, $user, $ip);                  // tell the person that nothing was ticked
+    } else {
+        $devices->approve($request, $user, $ip, $needsBox ? $posted : null, $needsBox ? $posted : [], $shownList);
+    }
+} catch (DeviceConfirmationsChangedException) {
+    return $this->showAgain($request);                         // the setting changed: nothing was decided
 }
 ```
 
@@ -802,7 +810,16 @@ $devices->approve($request, $user, $ip, $wanted, $confirmed);  // without the an
 - When nothing may be connected, `approve()` throws `DeviceAuthorizationRefusedException` and the request is denied. Its
   `reason` is `scope_family_not_confirmed` when only the confirmation was missing.
 - When the request expired, was already decided, or the device that linked it signed out or was revoked, it throws
-  `DeviceAuthorizationNotPendingException`. Show the same text for all of them.
+  `DeviceAuthorizationNotPendingException`. Show the same text for all of them. Since 2.14.0 a request whose device ended
+  is removed at that moment, and a request linked to another person's token is refused (`device_link_mismatch`) before its
+  device is checked.
+- **Pass the families to confirm back (2.14.0).** A page opened before the host changed a family's `exchange` setting
+  still shows the old boxes: a box ticked beforehand (the family was `allowed`) would confirm a family that is `denied`
+  now, and a page without the box would approve it with nothing ticked. Keep `confirmationsOf()` as the page showed it and
+  pass it as the sixth argument of `approve()`: it is compared under the request's lock, and when it differs nothing is
+  decided and `DeviceConfirmationsChangedException` is thrown (show the request again). Any order is accepted.
+- **`deny()` (2.14.0)** refuses a request that a device linked with another person's token
+  (`DeviceAuthorizationRefusedException`, `device_link_mismatch`); the request stays pending for its owner.
 - `$request->getClientName()` is what the app calls itself. Show it in quotes and say so. A linked request comes from
   someone who holds a token of the person's device, not necessarily from the person: do not write "a device you already
   use". Show the network, the time and "only if you started this now".
@@ -814,7 +831,7 @@ $devices->approve($request, $user, $ip, $wanted, $confirmed);  // without the an
    `POST /api/time-track/v1/device/code {clientType, clientName, family: "chat", scopes: ["chat:read"]}` with
    `Authorization: Bearer <time token>`. The new request gets that token's device key (`401 invalid_token` when the token
    is not valid) and **only that token's owner may approve it**: another user's approval is refused
-   (`DeviceAuthorizationRefusedException::LINK_MISMATCH`, the request is denied, nothing is minted). The approval page
+   (`DeviceAuthorizationRefusedException::LINK_MISMATCH`, nothing is minted; since 2.14.0 the request stays pending for its owner, up to 2.13.0 it was denied). The approval page
    names the family ("… asks for access to: Chat"), one family per approval.
 3. `POST device/token` answers `{token, expiresAt, scopes, scopeFamily: "chat"}`.
 
@@ -823,7 +840,7 @@ The default verification page and a host page built on `DeviceAuthorizationServi
 skips a request for which `DeviceAuthorizationService::isFamilyAvailable()` is false (its family or a scope is no longer
 registered) and catches `DeviceAuthorizationRefusedException` from `approve()` (`reason`: `device_link_mismatch`,
 `scope_family_unavailable`, `scope_family_not_granted` or, since 2.13, `scope_family_not_confirmed`; the request is already
-denied, nothing was minted). Since 2.13 a request ends with the device that linked it: when that device has no live session
+denied, except since 2.14.0 for `device_link_mismatch`, where it stays pending for its owner; nothing was minted). Since 2.13 a request ends with the device that linked it: when that device has no live session
 left, it can be neither approved nor fetched.
 
 ### Authenticate another bundle's API with a family token

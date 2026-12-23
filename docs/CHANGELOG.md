@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+  - [Fixed (2.14.0, unreleased)](#fixed-2140-unreleased)
+  - [Tests (2.14.0, unreleased)](#tests-2140-unreleased)
+  - [Documentation (2.14.0, unreleased)](#documentation-2140-unreleased)
 - [[2.13.0] - 2026-12-21](#2130---2026-12-21)
   - [Added (2.13.0, unreleased)](#added-2130-unreleased)
   - [Changed (2.13.0, unreleased)](#changed-2130-unreleased)
@@ -350,6 +353,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Documentation](#documentation-12)
 
 ## [Unreleased]
+
+### Fixed (2.14.0, unreleased)
+
+- **Device approval page and changed family settings.** When the exchange setting of a scope family changes while an
+  approval page is open, the page is shown again with the current boxes instead of deciding. The approve form carries a
+  new hidden field, `confirmations`.
+- **Device revocation on PostgreSQL.** Ending a device with more than one `time` session now also ends the family tokens
+  issued at the same moment.
+- **Approving a request whose device ended** removes the request at once; the link to another user's token is checked
+  first.
+- **Client names.** More characters that render blank are removed, more quotation look-alikes are neutralised on the
+  approval page, names are put in Unicode normalisation form C with at most two combining marks per character and single
+  spaces, the length cap leaves no trailing space, and names stored by older versions are cleaned before they reach the
+  credential minter and the token row.
+- **"Sign out everywhere" on PostgreSQL** (`ClientTokenRevoker::revokeAllForUser()`) now also ends a token issued at the
+  same moment, and a transient failure is replayed outside the caller's transaction.
+- **Desktop update credentials of a device** are ended with the same repeated read as the device's other sessions.
+- **Deciding a linked device request** is reserved to the owner of the token that linked it: an approval or denial by
+  another user is refused (`device_link_mismatch`) and the request stays pending for its owner instead of being denied.
+- **The approval page's comparison** of the families to confirm is made again inside `approve()`, under the request's
+  lock: new optional sixth argument `$shownConfirmations`, new `DeviceAuthorizationService::confirmationsOf()` and
+  `DeviceConfirmationsChangedException`.
+- The repeated reads stop after a fixed number of passes with a transient failure (nothing deleted).
+
+### Tests (2.14.0, unreleased)
+
+- Approval page with the setting changed between showing and sending the form, in both directions and for pages without
+  the new field; device revocation with two `time` sessions against a token being written, with real processes on
+  MySQL, MariaDB and PostgreSQL; "sign out everywhere" against a token being written, with real processes on the same
+  servers; approval of a request whose device ended; denial by another person; more client names.
+
+### Documentation (2.14.0, unreleased)
+
+- UPGRADING "To 2.14.0"; UPGRADING "To 2.13.0" names the token saved inside the request's transaction and what it means
+  for custom token stores. SECURITY: when to revoke after changing a family setting (the request lifetime), the page and
+  changed settings, client names. CONCURRENCY: the device cascade with two `time` sessions. USAGE: comparing the families
+  to confirm on your own approval page.
+- The Vault scope in the USAGE and CONFIGURATION examples is `vault:read`.
 
 ## [2.13.0] - 2026-12-21
 

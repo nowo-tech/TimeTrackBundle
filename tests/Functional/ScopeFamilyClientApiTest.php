@@ -212,9 +212,10 @@ final class ScopeFamilyClientApiTest extends FunctionalTestCase
         self::assertSelectorTextContains('body', 'signed in to another account');
         self::assertSame([], $this->minter()->requests, 'no credential minted');
 
+        // Since 2.14.0 the request stays pending for the owner of the linked token (up to 2.13.0 it was denied).
         $token = $this->api('POST', '/api/time-track/v1/device/token', ['deviceCode' => $this->string($grant, 'deviceCode')]);
         self::assertResponseStatusCodeSame(400);
-        self::assertSame('access_denied', $token['error'] ?? null);
+        self::assertSame('authorization_pending', $token['error'] ?? null);
         $denied = array_values(array_filter($this->events, static fn (ClientApiEvent $e): bool => $e->action === ClientApiAuditAction::DeviceDenied));
         self::assertSame('device_link_mismatch', $denied[0]->reason ?? null);
         self::assertSame('chat', $denied[0]->scopeFamily ?? null);

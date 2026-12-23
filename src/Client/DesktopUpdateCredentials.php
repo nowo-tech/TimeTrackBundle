@@ -28,7 +28,6 @@ use Symfony\Component\Security\Core\User\UserInterface;
 use Throwable;
 
 use function array_keys;
-use function array_map;
 use function base64_encode;
 use function count;
 use function max;
@@ -320,15 +319,8 @@ final readonly class DesktopUpdateCredentials implements DesktopUpdateCredential
         }
         $store = $this->store();
         // @igor-ignore - the closure runs once inside this call, it is not stored.
-        $unit = static function () use ($store, $ownerId, $deviceKey): array {
-            $rows = self::familyRows($store, $ownerId, $deviceKey);
-            if ($rows !== []) {
-                // @igor-ignore - Request-scoped I/O delegate (repository call); no worker state.
-                $store->removeByIds(array_map(static fn (ClientSessionRecord $row): string => $row->id, $rows));
-            }
-
-            return $rows;
-        };
+        // Since 2.14.0 (audit ZPF-I5): read and deleted again until no new credential turns up.
+        $unit = static fn (): array => DeviceSessionCascade::sweepDevice($store, $ownerId, $deviceKey, self::isFamilyRow(...));
         /** @var list<ClientSessionRecord> $rows */
         $rows = $store->inTransaction($unit);
         foreach ($rows as $row) {
@@ -364,11 +356,8 @@ final readonly class DesktopUpdateCredentials implements DesktopUpdateCredential
         // @igor-ignore - the closure runs once inside this call, it is not stored.
         $unit = static function () use ($store, $sessionId, $ownerId, $deviceKey): array {
             $locked = $store->lockRowById($sessionId);
-            $rows   = self::familyRows($store, $ownerId, $deviceKey);
-            if ($rows !== []) {
-                // @igor-ignore - Request-scoped I/O delegate (repository call); no worker state.
-                $store->removeByIds(array_map(static fn (ClientSessionRecord $row): string => $row->id, $rows));
-            }
+            // Since 2.14.0 (audit ZPF-I5): read and deleted again until no new credential turns up.
+            $rows = DeviceSessionCascade::sweepDevice($store, $ownerId, $deviceKey, self::isFamilyRow(...));
 
             // @igor-ignore - Request-scoped I/O delegate (repository call); no worker state.
             return [$rows, $locked && $store->removeByIds([$sessionId]) === 1];
@@ -440,6 +429,11 @@ final readonly class DesktopUpdateCredentials implements DesktopUpdateCredential
         }
 
         return $this->tokens;
+    }
+
+    private static function isFamilyRow(ClientSessionRecord $row): bool
+    {
+        return $row->scopeFamily === self::FAMILY;
     }
 
     /**
