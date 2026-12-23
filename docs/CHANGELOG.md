@@ -364,14 +364,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Approving a request whose device ended** removes the request at once; the link to another user's token is checked
   first.
 - **Client names.** More characters that render blank are removed, more quotation look-alikes are neutralised on the
-  approval page, the length cap leaves no trailing space, and names stored by older versions are cleaned before they
-  reach the credential minter and the token row.
+  approval page, names are put in Unicode normalisation form C with at most two combining marks per character and single
+  spaces, the length cap leaves no trailing space, and names stored by older versions are cleaned before they reach the
+  credential minter and the token row.
+- **"Sign out everywhere" on PostgreSQL** (`ClientTokenRevoker::revokeAllForUser()`) now also ends a token issued at the
+  same moment, and a transient failure is replayed outside the caller's transaction.
+- **Desktop update credentials of a device** are ended with the same repeated read as the device's other sessions.
+- **Denying a linked device request** is reserved to the owner of the token that linked it, as approving is.
+- **The approval page's comparison** of the families to confirm is made again inside `approve()`, under the request's
+  lock: new optional sixth argument `$shownConfirmations`, new `DeviceAuthorizationService::confirmationsOf()` and
+  `DeviceConfirmationsChangedException`.
+- The repeated reads stop after a fixed number of passes with a transient failure (nothing deleted).
 
 ### Tests (2.13.1, unreleased)
 
 - Approval page with the setting changed between showing and sending the form, in both directions and for pages without
   the new field; device revocation with two `time` sessions against a token being written, with real processes on
-  MySQL, MariaDB and PostgreSQL; approval of a request whose device ended; more client names.
+  MySQL, MariaDB and PostgreSQL; "sign out everywhere" against a token being written, with real processes on the same
+  servers; approval of a request whose device ended; denial by another person; more client names.
 
 ### Documentation (2.13.1, unreleased)
 

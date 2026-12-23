@@ -779,18 +779,20 @@ An approval page (`default_page: false`) with a box per family:
 $approvable = $devices->approvableFamilies($request, $user);   // what this person may use; empty: denyNotGranted()
 $ticked     = $devices->preselectedFamilies($approvable);      // the boxes to tick beforehand: never a denied family
 $needsBox   = $request->isMultiFamily() || $devices->needsConfirmation($request->getScopeFamily());
-$toConfirm  = array_values(array_filter(array_map(fn ($f) => $f->family, $request->getOfferedFamilies()), $devices->needsConfirmation(...)));
-// Since 2.13.1: put $toConfirm in the form (a hidden field) next to the request id.
+$toConfirm  = implode(',', $devices->confirmationsOf($request)); // 2.13.1: sorted family keys, joined with commas
+// Put $toConfirm in the form (a hidden field) next to the request id.
 
-// After the post and the CSRF check, with $approvable, $needsBox and $toConfirm computed again as above.
-// $posted: the values of the boxes the person left ticked; $shown: the $toConfirm the page was built with.
-if ($shown !== $toConfirm) {
-    return $this->showAgain($request);                         // the setting changed: decide nothing
-}
-if ($needsBox && $posted === []) {
-    $devices->deny($request, $user, $ip);                      // tell the person that nothing was ticked
-} else {
-    $devices->approve($request, $user, $ip, $needsBox ? $posted : null, $needsBox ? $posted : []);
+// After the post and the CSRF check, with $approvable and $needsBox computed again as above.
+// $posted: the values of the boxes the person left ticked; $shown: the hidden field as posted ('' or missing: none).
+$shownList = $shown === '' ? [] : explode(',', $shown);
+try {
+    if ($needsBox && $posted === []) {
+        $devices->deny($request, $user, $ip);                  // tell the person that nothing was ticked
+    } else {
+        $devices->approve($request, $user, $ip, $needsBox ? $posted : null, $needsBox ? $posted : [], $shownList);
+    }
+} catch (DeviceConfirmationsChangedException) {
+    return $this->showAgain($request);                         // the setting changed: nothing was decided
 }
 ```
 
@@ -811,10 +813,13 @@ $devices->approve($request, $user, $ip, $wanted, $confirmed);  // without the an
   `DeviceAuthorizationNotPendingException`. Show the same text for all of them. Since 2.13.1 a request whose device ended
   is removed at that moment, and a request linked to another person's token is refused (`device_link_mismatch`) before its
   device is checked.
-- **Compare the families to confirm (2.13.1).** A page opened before the host changed a family's `exchange` setting still
-  shows the old boxes: a box ticked beforehand (the family was `allowed`) would confirm a family that is `denied` now, and
-  a page without the box would approve it with nothing ticked. Keep the list of families you showed as needing a
-  confirmation and, when it differs from the list of now, show the request again and decide nothing.
+- **Pass the families to confirm back (2.13.1).** A page opened before the host changed a family's `exchange` setting
+  still shows the old boxes: a box ticked beforehand (the family was `allowed`) would confirm a family that is `denied`
+  now, and a page without the box would approve it with nothing ticked. Keep `confirmationsOf()` as the page showed it and
+  pass it as the sixth argument of `approve()`: it is compared under the request's lock, and when it differs nothing is
+  decided and `DeviceConfirmationsChangedException` is thrown (show the request again). Any order is accepted.
+- **`deny()` (2.13.1)** refuses a request that a device linked with another person's token
+  (`DeviceAuthorizationRefusedException`, `device_link_mismatch`); the request stays pending for its owner.
 - `$request->getClientName()` is what the app calls itself. Show it in quotes and say so. A linked request comes from
   someone who holds a token of the person's device, not necessarily from the person: do not write "a device you already
   use". Show the network, the time and "only if you started this now".

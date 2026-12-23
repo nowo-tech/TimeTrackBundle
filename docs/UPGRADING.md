@@ -155,23 +155,35 @@
 
 ## To 2.13.1
 
-From **2.13.0** (no schema change, no configuration change, no public signature changed).
+From **2.13.0** (no schema change, no configuration change). `DeviceAuthorizationService::approve()` gains an optional
+sixth argument, `confirmationsOf()` and `DeviceConfirmationsChangedException` are new; nothing else of the public API
+changed.
 
 - **The bundle's approval page** carries a new hidden field, `confirmations`: the families it showed as needing a
   confirmation. When that list differs from the one of now (the exchange setting of a family changed while the page was
   open), the request is shown again and nothing is decided. A page shown before the upgrade, sent after it, is shown again
   when a family of the request needs a confirmation. If you override the page's templates, keep printing the whole form.
-- **Your own approval page** (`default_page: false`): do the same. Remember which families you showed as needing a
-  confirmation (`needsConfirmation()`), compare when the form comes back, and show the request again when they differ.
-  Never fill `$confirmed` from a box that you ticked beforehand.
+- **Your own approval page** (`default_page: false`): do the same. Put `confirmationsOf()` (sorted, joined with commas)
+  in the form, pass it back as the sixth argument of `approve()` and show the request again on
+  `DeviceConfirmationsChangedException` (nothing was decided). Never fill `$confirmed` from a box that you ticked
+  beforehand ([USAGE](USAGE.md#your-own-approval-code)).
+- **`deny()` on a request linked to another user's token** throws `DeviceAuthorizationRefusedException`
+  (`device_link_mismatch`) and leaves the request pending for its owner (it denied it). `denyNotGranted()` returns false
+  there.
 - **`approve()` on a request whose device ended** removes the request at once (it threw
   `DeviceAuthorizationNotPendingException` and left the request pending until the device polled or it expired). A request
   linked to another user's token is refused with `device_link_mismatch` before the device is checked.
 - **Names of apps** lose more characters that render blank, and are cleaned before they reach your
   credential minter (`DeviceCredentialRequest::$clientName`) and the token row, also for requests stored before.
-- **Ending a device** may read the device's sessions more than once inside its unit (PostgreSQL: so it also ends a token
-  committed meanwhile through another `time` session of the device). A custom token store's `lockDeviceSessions()` is
-  called until it returns no new session.
+- **Ending a device**, and ending its desktop update credentials, may read the device's sessions more than once inside
+  its unit (PostgreSQL: so it also ends a token committed meanwhile through another `time` session of the device). A
+  custom token store's `lockDeviceSessions()` is called until it returns no new session; after 10 passes that still
+  found new ones the call fails with `TransientStorageFailure` (nothing deleted, retry).
+- **"Sign out everywhere"** (`ClientTokenRevoker::revokeAllForUser()`) on the bundle's Doctrine store reads and deletes
+  the person's tokens again until none is left, and replays a transient failure up to three times when no transaction of
+  yours is open. Inside your transaction the failure reaches you at once: retry.
+- **Names of apps** are also put in Unicode normalisation form C, keep at most two combining marks per character, and
+  every run of spaces becomes one space.
 
 ## To 2.13.0
 
