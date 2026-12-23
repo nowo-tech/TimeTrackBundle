@@ -13,7 +13,7 @@ use Nowo\TimeTrackBundle\Repository\LockingDeviceClientTokenRepositoryInterface;
 use function count;
 
 /**
- * Since 2.13.1 (audit ZOD-v-L2): a token store with the device-scoped locking read whose first locking read returns what
+ * Since 2.14.0 (audit ZOD-v-L2): a token store with the device-scoped locking read whose first locking read returns what
  * it read and then runs a hook (a token committed by another request after that read's snapshot, as on PostgreSQL READ
  * COMMITTED). It records the sessions each locking read returned and delegates everything to the Doctrine store.
  */

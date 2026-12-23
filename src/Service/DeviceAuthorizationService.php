@@ -273,7 +273,7 @@ final readonly class DeviceAuthorizationService
     }
 
     /**
-     * Since 2.13.1 (audit ZOD-v-L1): the families of the request that need the person's confirmation now
+     * Since 2.14.0 (audit ZOD-v-L1): the families of the request that need the person's confirmation now
      * ({@see self::needsConfirmation()}), sorted. An approval page keeps the list it was built with and passes it back
      * to {@see self::approve()} as `$shownConfirmations`.
      *
@@ -370,23 +370,23 @@ final readonly class DeviceAuthorizationService
      * `$confirmed` only what the person ticked or answered for that very family — never the list of families they may use
      * or the list the device asked for.
      *
-     * Since 2.13.1 (audit ZOD-v-L1), with `$shownConfirmations`, the families that needed a confirmation when the page was
+     * Since 2.14.0 (audit ZOD-v-L1), with `$shownConfirmations`, the families that needed a confirmation when the page was
      * shown are compared, under the request's lock, with those that need one now; when they differ nothing is decided and
      * {@see DeviceConfirmationsChangedException} is thrown, so a box ticked beforehand never confirms a family that became
      * `denied`, and a page without a box never approves a family that needed one.
      *
      * Since 2.13.0 (audit ZOD-L1) a request whose linked device has no live session left is refused like an expired one;
-     * since 2.13.1 it is removed at once, and the link to another user's token is refused first. Since 2.13.1 that
+     * since 2.14.0 it is removed at once, and the link to another user's token is refused first. Since 2.14.0 that
      * refusal ({@see DeviceAuthorizationRefusedException::LINK_MISMATCH}) saves nothing: the request stays pending for
      * its owner (it was denied up to 2.13.0); it is still audited `device_denied` per offered family.
      *
      * @param list<string>|null $families Since 2.7.0: the ticked family keys (null = the request's own family)
      * @param list<string> $confirmed Since 2.13.0: the families of denied exchange the person explicitly confirmed (default: none)
-     * @param list<string>|null $shownConfirmations Since 2.13.1: {@see self::confirmationsOf()} as the page that asked showed it (null = not checked)
+     * @param list<string>|null $shownConfirmations Since 2.14.0: {@see self::confirmationsOf()} as the page that asked showed it (null = not checked)
      *
      * @throws DeviceAuthorizationNotPendingException When the request was decided, exchanged or expired meanwhile, or its device is gone (nothing issued)
-     * @throws DeviceConfirmationsChangedException Since 2.13.1: `$shownConfirmations` differs from the families to confirm now (nothing decided: show the request again)
-     * @throws DeviceAuthorizationRefusedException Since 2.2.0: the device linked another user's token (since 2.13.1 the request stays pending), or no ticked family may be granted (request denied, nothing issued)
+     * @throws DeviceConfirmationsChangedException Since 2.14.0: `$shownConfirmations` differs from the families to confirm now (nothing decided: show the request again)
+     * @throws DeviceAuthorizationRefusedException Since 2.2.0: the device linked another user's token (since 2.14.0 the request stays pending), or no ticked family may be granted (request denied, nothing issued)
      *
      * @return string The credential id the host issued (the first one when several families were approved)
      */
@@ -402,16 +402,16 @@ final readonly class DeviceAuthorizationService
             $minted  = [];
             $denied  = [];
             if ($current->getLinkOwnerId() !== null && $current->getLinkOwnerId() !== UserIdResolver::getId($user)) {
-                // Since 2.2.0 (audit ZBV-M1): the device linked another user's token. Since 2.13.1 (audit ZOD-v-I5) asked
+                // Since 2.2.0 (audit ZBV-M1): the device linked another user's token. Since 2.14.0 (audit ZOD-v-I5) asked
                 // before the device: whether another person's device still has a session is not this person's to learn.
-                // Since 2.13.1 (audit ZPF-I6) nothing is saved: the request stays pending for its owner (up to 2.13.0 it was
+                // Since 2.14.0 (audit ZPF-I6) nothing is saved: the request stays pending for its owner (up to 2.13.0 it was
                 // denied, so another signed-in person with the code could end the owner's sign-in). Audited as before.
                 $refusal = DeviceAuthorizationRefusedException::LINK_MISMATCH;
 
                 return ['refused' => $refusal, 'unchanged' => true, 'denied' => array_fill_keys(array_map(static fn (DeviceScopeRequest $offered): string => $offered->family, $current->getOfferedFamilies()), $refusal)];
             }
             if (!$this->isLinkedDeviceAlive($current)) {
-                // Since 2.13.1 (audit ZOD-v-I5): removed at once (a pending request holds no credential), so it is not left
+                // Since 2.14.0 (audit ZOD-v-I5): removed at once (a pending request holds no credential), so it is not left
                 // pending until the device polls or it expires, and a second Approve is audited no more.
                 // @igor-ignore - Request-scoped value or I/O delegate (response, clock value, repository call); no worker state.
                 $this->repository->remove($current);
@@ -419,7 +419,7 @@ final readonly class DeviceAuthorizationService
                 return ['ended' => true, 'removed' => true, 'denied' => array_fill_keys(array_map(static fn (DeviceScopeRequest $offered): string => $offered->family, $current->getOfferedFamilies()), self::DEVICE_ENDED)];
             }
             if ($shownConfirmations !== null && $shownConfirmations !== $this->confirmationsOf($current)) {
-                // Since 2.13.1 (audits ZOD-v-L1, ZPF-I1): compared under the request's lock, with the setting the approval
+                // Since 2.14.0 (audits ZOD-v-L1, ZPF-I1): compared under the request's lock, with the setting the approval
                 // reads; nothing is decided or saved.
                 return ['changed' => true, 'unchanged' => true, 'denied' => []];
             }
@@ -460,7 +460,7 @@ final readonly class DeviceAuthorizationService
                     $minted[$offered->family] = $this->credentialIssuer->issueForFamily($user, new DeviceCredentialRequest(
                         TimeTrackUserRefs::fromUser($user),
                         $current->getClientType(),
-                        // Since 2.13.1 (audit ZOD-v-I2): a name stored by an older version is cleaned like a new one.
+                        // Since 2.14.0 (audit ZOD-v-I2): a name stored by an older version is cleaned like a new one.
                         $this->cleanClientName($current->getClientName(), $current->getClientType()),
                         $offered->family,
                         $offered->scopes,
@@ -534,7 +534,7 @@ final readonly class DeviceAuthorizationService
     /**
      * Since 2.4.0: denies a request whose family the user may not be granted ({@see self::isGrantableTo()}), audited with
      * the reason {@see DeviceAuthorizationRefusedException::FAMILY_NOT_GRANTED}, so the device stops polling
-     * (`access_denied`). A request decided or expired meanwhile, or (since 2.13.1) linked to another user's token, is left
+     * (`access_denied`). A request decided or expired meanwhile, or (since 2.14.0) linked to another user's token, is left
      * as it is (returns false).
      */
     public function denyNotGranted(DeviceAuthorization $authorization, UserInterface $user, ?string $clientIp = null): bool
@@ -542,7 +542,7 @@ final readonly class DeviceAuthorizationService
         try {
             $this->deny($authorization, $user, $clientIp, DeviceAuthorizationRefusedException::FAMILY_NOT_GRANTED);
         } catch (DeviceAuthorizationNotPendingException|DeviceAuthorizationRefusedException) {
-            // Since 2.13.1 also another user's linked request, which stays pending for its owner.
+            // Since 2.14.0 also another user's linked request, which stays pending for its owner.
             return false;
         }
 
@@ -554,11 +554,11 @@ final readonly class DeviceAuthorizationService
      *
      * @param string|null $reason Since 2.4.0: audit reason (e.g. {@see DeviceAuthorizationRefusedException::FAMILY_NOT_GRANTED}; null = the user's choice)
      *
-     * Since 2.13.1 (audit ZPF-I6) a request that a device linked with a token of another user is not this user's to deny:
+     * Since 2.14.0 (audit ZPF-I6) a request that a device linked with a token of another user is not this user's to deny:
      * {@see DeviceAuthorizationRefusedException::LINK_MISMATCH}, and the request stays pending for its owner.
      *
      * @throws DeviceAuthorizationNotPendingException When the request was decided, exchanged or expired meanwhile (nothing changed)
-     * @throws DeviceAuthorizationRefusedException Since 2.13.1: the device linked another user's token (nothing changed)
+     * @throws DeviceAuthorizationRefusedException Since 2.14.0: the device linked another user's token (nothing changed)
      */
     public function deny(DeviceAuthorization $authorization, UserInterface $user, ?string $clientIp = null, ?string $reason = null): void
     {
@@ -601,7 +601,7 @@ final readonly class DeviceAuthorizationService
                 throw new DeviceAuthorizationNotPendingException();
             }
             $result = $decision($current);
-            // Since 2.13.1: a decision that removed the request (its device ended), or decided nothing, saves nothing.
+            // Since 2.14.0: a decision that removed the request (its device ended), or decided nothing, saves nothing.
             if (!is_array($result) || (!isset($result['removed']) && !isset($result['unchanged']))) {
                 $repository->save($current);
             }
@@ -1044,7 +1044,7 @@ final readonly class DeviceAuthorizationService
 
     private function cleanClientName(string $clientName, ClientType $clientType): string
     {
-        // Since 2.13.0 (audit ZOD-L3): invisible and direction characters go too. Since 2.13.1 also on the way to the host's
+        // Since 2.13.0 (audit ZOD-L3): invisible and direction characters go too. Since 2.14.0 also on the way to the host's
         // minter and the token row, for a request stored before.
         return ClientName::clean($clientName, $clientType);
     }

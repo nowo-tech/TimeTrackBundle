@@ -248,15 +248,15 @@ protects nothing by itself. Every way to a token of such a family:
   obeys the setting it reads under the lock. A device request approved while the family was still `allowed` gives its
   token when the device fetches it, also after the change: wait for the request lifetime (`device_flow.code_ttl`) after
   the deployment before you revoke, or revoke again once it has passed.
-- **The page obeys the setting of now (2.13.1).** The approve form carries the families it showed as needing a
+- **The page obeys the setting of now (2.14.0).** The approve form carries the families it showed as needing a
   confirmation; when the setting changed since the page was shown, the request is shown again as it is now and nothing is
   decided. A box ticked beforehand (the family was `allowed`) never confirms a family that is `denied` by then, and an
   Approve without the box never grants a family that needed one. `approve()` compares the list again under the request's
-  lock, with the setting it grants by. A page shown before 2.13.1 has no such list: it is shown again when a family of the
+  lock, with the setting it grants by. A page shown before 2.14.0 has no such list: it is shown again when a family of the
   request needs a confirmation now (so a page shown while a family was `denied`, sent after the upgrade and after the
   family became `allowed`, still approves it: the person saw it and pressed Approve). Host pages pass the list to
   `approve()` themselves ([USAGE](USAGE.md#your-own-approval-code)).
-- **Only the owner decides a linked request (2.13.1).** A request that a device linked with a token can be approved or
+- **Only the owner decides a linked request (2.14.0).** A request that a device linked with a token can be approved or
   denied only by that token's owner; another signed-in person who has the code gets `device_link_mismatch`, and their
   approval or denial changes nothing (up to 2.13.0 either denied the request).
 - **The confirmation is the host's word.** `approve()` cannot see what the person did: whoever fills `$confirmed` answers
@@ -269,17 +269,17 @@ protects nothing by itself. Every way to a token of such a family:
   neither learns more. A request that no device linked has nothing to check. Not checked with a token store that does not
   implement `DeviceClientTokenRepositoryInterface`; a store that leaves `ClientSessionRecord::$expiresAt` null counts an
   expired session as live until it is deleted. Any live session of the device counts, also of another family. Since
-  2.13.1 an Approve that finds the device ended removes the request at once (it holds no credential yet), and the link to
+  2.14.0 an Approve that finds the device ended removes the request at once (it holds no credential yet), and the link to
   another person's token is checked before the device, so nobody learns whether another person's device is still signed
   in. Ending a device with two `time` sessions also ends the token that a fetch through the other one was writing
-  (2.13.1, PostgreSQL: the cascade reads the device's sessions again until none is new; the same for its desktop update
-  credentials). "Sign out everywhere" (`revokeAllForUser()`) likewise ends a token being written at that moment (2.13.1;
+  (2.14.0, PostgreSQL: the cascade reads the device's sessions again until none is new; the same for its desktop update
+  credentials). "Sign out everywhere" (`revokeAllForUser()`) likewise ends a token being written at that moment (2.14.0;
   up to 2.13.0 on PostgreSQL such a token could stay valid). On MySQL and MariaDB these calls can instead fail with
   `TransientStorageFailure` (nothing deleted): retry.
 - **The name is a claim.** `clientName` is chosen by whoever starts the request. Control, format (direction, zero width),
   private-use and unassigned characters and line separators are removed when it is stored and again when it is shown, so
   requests stored before 2.13 are covered; the page puts it in quotes as what the app calls itself, and turns quotation
-  marks inside it into apostrophes. Since 2.13.1 the characters that render blank (Hangul and Braille fillers, the
+  marks inside it into apostrophes. Since 2.14.0 the characters that render blank (Hangul and Braille fillers, the
   combining grapheme joiner, variation selectors) go too, more double-quote look-alikes become an apostrophe, several
   apostrophes in a row become one, the length cap leaves no space at the end, the name is in Unicode form C with at most
   two combining marks per character and single spaces, and a name stored by an older version is
@@ -408,7 +408,7 @@ Since 2.2.0 (Beacon Desktop BD-2, Beacon constraints R3, R4, R7):
 - **Device key linking.** `device/code` may carry the Bearer token of the same device so the new family token joins its
   device row. The presented token must pass the full token checks (`401 invalid_token` otherwise), and the request
   stores the **owner** of that token (`link_owner_id`): only that user may approve it. Another user's approval is
-  refused under the request lock (up to 2.13.0 the request was denied; since 2.13.1 it stays pending for its owner),
+  refused under the request lock (up to 2.13.0 the request was denied; since 2.14.0 it stays pending for its owner),
   nothing is minted and the refusal is audited
   (`device_denied`, reason `device_link_mismatch`; audit ZBV-M1, unreleased code). So a device key only ever groups
   the sessions of the user who owns it.

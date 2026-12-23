@@ -16,7 +16,7 @@ use function array_map;
 use function count;
 
 /**
- * Since 2.13.1 (audits ZOD-v-L2, ZPF-I4): the device sweep reads again until nothing is new, and gives up as transient
+ * Since 2.14.0 (audits ZOD-v-L2, ZPF-I4): the device sweep reads again until nothing is new, and gives up as transient
  * when a store keeps returning new sessions.
  */
 final class DeviceSessionSweepTest extends TestCase

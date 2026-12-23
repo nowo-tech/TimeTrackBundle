@@ -18,7 +18,7 @@ final class ChangingScopeFamilies implements DeviceScopeFamilyProviderInterface
 {
     public DeviceFamilyExchange $vault = DeviceFamilyExchange::Denied;
 
-    /** Since 2.13.1: runs before each read of the families (a test changes the setting at a chosen moment). */
+    /** Since 2.14.0: runs before each read of the families (a test changes the setting at a chosen moment). */
     public ?Closure $onRead = null;
 
     public function scopeFamilies(): iterable

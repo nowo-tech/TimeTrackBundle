@@ -7,12 +7,12 @@ declare(strict_types=1);
  * ({@see \Nowo\TimeTrackBundle\Tests\Database\LinkedDevicePollDatabaseTest}). It boots the test's kernel on
  * TIME_TRACK_TEST_DATABASE_URL, polls once and prints the error, or `issued`.
  *
- * Since 2.13.1 (audit ZOD-v-L2) it can revoke a session instead, as the person's account page does, and prints `true`,
+ * Since 2.14.0 (audit ZOD-v-L2) it can revoke a session instead, as the person's account page does, and prints `true`,
  * `false` or `transient` (TransientStorageFailure: nothing deleted).
  *
  * Usage: php tests/Database/device-poll-worker.php <deviceCode> <family>
  *        php tests/Database/device-poll-worker.php --revoke <tokenId> <userId>
- *        php tests/Database/device-poll-worker.php --all <userId>   (since 2.13.1: "sign out everywhere", prints n=<count>)
+ *        php tests/Database/device-poll-worker.php --all <userId>   (since 2.14.0: "sign out everywhere", prints n=<count>)
  */
 
 use Doctrine\Persistence\ManagerRegistry;

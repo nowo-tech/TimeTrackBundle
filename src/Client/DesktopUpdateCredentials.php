@@ -319,7 +319,7 @@ final readonly class DesktopUpdateCredentials implements DesktopUpdateCredential
         }
         $store = $this->store();
         // @igor-ignore - the closure runs once inside this call, it is not stored.
-        // Since 2.13.1 (audit ZPF-I5): read and deleted again until no new credential turns up.
+        // Since 2.14.0 (audit ZPF-I5): read and deleted again until no new credential turns up.
         $unit = static fn (): array => DeviceSessionCascade::sweepDevice($store, $ownerId, $deviceKey, self::isFamilyRow(...));
         /** @var list<ClientSessionRecord> $rows */
         $rows = $store->inTransaction($unit);
@@ -356,7 +356,7 @@ final readonly class DesktopUpdateCredentials implements DesktopUpdateCredential
         // @igor-ignore - the closure runs once inside this call, it is not stored.
         $unit = static function () use ($store, $sessionId, $ownerId, $deviceKey): array {
             $locked = $store->lockRowById($sessionId);
-            // Since 2.13.1 (audit ZPF-I5): read and deleted again until no new credential turns up.
+            // Since 2.14.0 (audit ZPF-I5): read and deleted again until no new credential turns up.
             $rows = DeviceSessionCascade::sweepDevice($store, $ownerId, $deviceKey, self::isFamilyRow(...));
 
             // @igor-ignore - Request-scoped I/O delegate (repository call); no worker state.

@@ -519,7 +519,7 @@ final class DeviceExchangeClientApiTest extends FunctionalTestCase
     }
 
     /**
-     * Audit ZPF-L1 (2.13.1): "sign out everywhere" reads the person's tokens again until none is left, and gives up as
+     * Audit ZPF-L1 (2.14.0): "sign out everywhere" reads the person's tokens again until none is left, and gives up as
      * transient, with nothing deleted, when tokens keep appearing (a trigger plays the writers); outside a transaction of
      * the caller each attempt is replayed in a fresh one. SQLite only (the trigger's syntax).
      */
@@ -552,7 +552,7 @@ final class DeviceExchangeClientApiTest extends FunctionalTestCase
     }
 
     /**
-     * Audit ZOD-v-L2 (2.13.1): a token of the device that the first locking read did not return (committed after that
+     * Audit ZOD-v-L2 (2.14.0): a token of the device that the first locking read did not return (committed after that
      * read's snapshot, PostgreSQL READ COMMITTED) is found by the next read and ended too; the reads stop at the first
      * one with nothing new.
      */

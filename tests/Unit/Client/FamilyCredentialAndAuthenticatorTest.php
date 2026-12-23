@@ -237,7 +237,7 @@ final class FamilyCredentialAndAuthenticatorTest extends TestCase
             self::assertSame(DeviceAuthorizationRefusedException::LINK_MISMATCH, $e->reason);
         }
         self::assertSame([], $minter->requests);
-        // Since 2.13.1 the request stays pending for its owner (up to 2.13.0 it was denied).
+        // Since 2.14.0 the request stays pending for its owner (up to 2.13.0 it was denied).
         self::assertSame('authorization_pending', $devices->poll($grant->deviceCode)->error);
         $owned = $devices->findPending($grant->userCode, $owner);
         self::assertInstanceOf(DeviceAuthorization::class, $owned);

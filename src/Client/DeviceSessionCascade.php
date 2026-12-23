@@ -49,7 +49,7 @@ final readonly class DeviceSessionCascade
     /** Audit reason of a family session replaced by a new exchange of that family. */
     public const REASON_ROTATED = 'exchange_rotated';
 
-    /** Since 2.13.1: how many passes of {@see self::sweepDevice()} may delete sessions before the unit fails as transient. */
+    /** Since 2.14.0: how many passes of {@see self::sweepDevice()} may delete sessions before the unit fails as transient. */
     public const MAX_PASSES = 10;
 
     private LoggerInterface $logger;
@@ -98,7 +98,7 @@ final readonly class DeviceSessionCascade
             // Audit ZHP-L1: on InnoDB REPEATABLE READ (MariaDB innodb_snapshot_isolation=OFF) and PostgreSQL READ COMMITTED a
             // locking read sees the latest committed rows whatever the caller's snapshot. Not on PostgreSQL REPEATABLE
             // READ / SERIALIZABLE; MariaDB snapshot isolation ON fails with 1020 -> TransientStorageFailure (audit ZHT-1).
-            // Since 2.13.1 (audit ZOD-v-L2): read and deleted again until no new session turns up (sweepDevice()).
+            // Since 2.14.0 (audit ZOD-v-L2): read and deleted again until no new session turns up (sweepDevice()).
             $sessions = self::sweepDevice($store, $ownerId, $deviceKey, static fn (ClientSessionRecord $session): bool => $session->id !== $timeTokenId && (!$keepUpdate || $session->scopeFamily !== DesktopUpdateCredentials::FAMILY));
 
             // @igor-ignore - Request-scoped I/O delegate (repository call); no worker state.
@@ -118,7 +118,7 @@ final readonly class DeviceSessionCascade
     }
 
     /**
-     * Since 2.13.1 (audits ZOD-v-L2, ZPF-I4, ZPF-I5): inside the caller's unit, deletes the sessions of one device of one
+     * Since 2.14.0 (audits ZOD-v-L2, ZPF-I4, ZPF-I5): inside the caller's unit, deletes the sessions of one device of one
      * owner that `$ends` selects and returns them. With {@see LockingDeviceClientTokenRepositoryInterface} the locking
      * read and the deletion are repeated until a read returns no new session: on PostgreSQL READ COMMITTED a locking read
      * that waited for a row returns the rows of its own snapshot, without a row committed meanwhile; the next statement

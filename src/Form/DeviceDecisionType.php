@@ -31,7 +31,7 @@ final class DeviceDecisionType extends AbstractType
 {
     use FormOptionsTrait;
 
-    /** Since 2.13.1: name of the hidden field with the families shown as needing a confirmation (option `confirmations`). */
+    /** Since 2.14.0: name of the hidden field with the families shown as needing a confirmation (option `confirmations`). */
     public const CONFIRMATIONS = 'confirmations';
 
     /**
@@ -51,7 +51,7 @@ final class DeviceDecisionType extends AbstractType
             $this->addWithDefaults($builder, $name, HiddenType::class, ['label' => null]);
         }
 
-        // Since 2.13.1 (audit ZOD-v-L1): the families the page shows as needing a confirmation, as it shows them.
+        // Since 2.14.0 (audit ZOD-v-L1): the families the page shows as needing a confirmation, as it shows them.
         if (is_string($options['confirmations'])) {
             $field = ['data' => $options['confirmations'], 'empty_data' => '', 'mapped' => false];
             if (isset($this->formOptionsMerger)) {
@@ -103,7 +103,7 @@ final class DeviceDecisionType extends AbstractType
     /**
      * POST, CSRF on (`csrf_token_id` required), `id_suffix` keeps the two forms' HTML ids unique. Since 2.7.0 `families`
      * (label => family key) adds one checkbox per family of a multi-family request (approve form only). Since 2.13.0
-     * `ticked` lists the family keys ticked beforehand (null = all). Since 2.13.1 `confirmations` (a string) adds the
+     * `ticked` lists the family keys ticked beforehand (null = all). Since 2.14.0 `confirmations` (a string) adds the
      * hidden field {@see self::CONFIRMATIONS} with that value (null = no field).
      */
     #[Override]

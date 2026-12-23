@@ -196,7 +196,7 @@ final class DeviceApprovalConfirmationTest extends FunctionalTestCase
     }
 
     /**
-     * ZOD-v-L1 (2.13.1) (a): several families, the vault `allowed` (or `limited`) when the page was shown, so its box was
+     * ZOD-v-L1 (2.14.0) (a): several families, the vault `allowed` (or `limited`) when the page was shown, so its box was
      * ticked beforehand; the host sets `denied`; the person sends the page untouched. Nothing is decided: the page is shown
      * again, the vault's box unticked, and sending that one connects chat only.
      */
@@ -235,7 +235,7 @@ final class DeviceApprovalConfirmationTest extends FunctionalTestCase
     }
 
     /**
-     * ZOD-v-L1 (2.13.1) (b): one family, `denied` when the page was shown, so it had its own box; the host sets `allowed`;
+     * ZOD-v-L1 (2.14.0) (b): one family, `denied` when the page was shown, so it had its own box; the host sets `allowed`;
      * the person approves with the box left empty. Nothing is decided: the page of now has no box, and its Approve connects.
      */
     public function testAnEmptyBoxOfAFamilyThatNoLongerNeedsOneApprovesNothing(): void
@@ -259,7 +259,7 @@ final class DeviceApprovalConfirmationTest extends FunctionalTestCase
     }
 
     /**
-     * ZOD-v-L1 (2.13.1): a form without the list (a page shown before 2.13.1) is shown again when a family needs a
+     * ZOD-v-L1 (2.14.0): a form without the list (a page shown before 2.14.0) is shown again when a family needs a
      * confirmation now, and decides as before when none does; a list that differs is shown again, one that is not text
      * is a forged form (403).
      */
@@ -295,7 +295,7 @@ final class DeviceApprovalConfirmationTest extends FunctionalTestCase
     }
 
     /**
-     * ZPF-I1 (2.13.1): approve() compares the families the page showed as needing a confirmation under the request's
+     * ZPF-I1 (2.14.0): approve() compares the families the page showed as needing a confirmation under the request's
      * lock; a difference decides nothing and leaves the request pending. In any order; null compares nothing.
      */
     public function testApproveComparesTheShownConfirmationsUnderTheLock(): void
@@ -320,7 +320,7 @@ final class DeviceApprovalConfirmationTest extends FunctionalTestCase
         self::assertSame('vault', $this->devices()->poll($grant->deviceCode, null, 'vault')->token['scopeFamily'] ?? null);
     }
 
-    /** ZPF-I1 (2.13.1): the setting changes after the page's own check, before the lock: the page is shown again. */
+    /** ZPF-I1 (2.14.0): the setting changes after the page's own check, before the lock: the page is shown again. */
     public function testTheSettingChangingAfterThePagesCheckIsCaughtUnderTheLock(): void
     {
         $grant                   = $this->code(['families' => [['family' => 'chat', 'scopes' => ['chat:read']], ['family' => 'vault', 'scopes' => ['vault:list']]]]);
@@ -342,7 +342,7 @@ final class DeviceApprovalConfirmationTest extends FunctionalTestCase
         self::assertSame([], $this->minter()->requests, 'nothing decided');
     }
 
-    /** ZPF-I6 (2.13.1): another person can neither deny nor approve a request linked to someone else's device; it stays for its owner. */
+    /** ZPF-I6 (2.14.0): another person can neither deny nor approve a request linked to someone else's device; it stays for its owner. */
     public function testAnotherPersonCannotDenyALinkedRequest(): void
     {
         $this->login();
@@ -377,7 +377,7 @@ final class DeviceApprovalConfirmationTest extends FunctionalTestCase
     }
 
     /**
-     * ZOD-v-I5 (2.13.1): an Approve that finds the device ended removes the request, so a second Approve is not audited
+     * ZOD-v-I5 (2.14.0): an Approve that finds the device ended removes the request, so a second Approve is not audited
      * again; the link to another person's token is refused before the device is looked at.
      */
     public function testAnApprovalOfARequestWhoseDeviceEndedRemovesIt(): void
@@ -415,7 +415,7 @@ final class DeviceApprovalConfirmationTest extends FunctionalTestCase
         self::assertSame(['vault::' . DeviceAuthorizationRefusedException::LINK_MISMATCH], $this->audit);
     }
 
-    /** ZOD-v-I2 (2.13.1): a name stored by an older version reaches the minter and the token row cleaned. */
+    /** ZOD-v-I2 (2.14.0): a name stored by an older version reaches the minter and the token row cleaned. */
     public function testAStoredNameIsCleanedBeforeTheMinterAndTheTokenRow(): void
     {
         foreach ([['vault'], ['chat', 'vault']] as $families) {

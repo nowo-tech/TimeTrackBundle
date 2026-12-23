@@ -23,11 +23,11 @@ final class ClientName
     /** Every double quotation mark a language of the bundle, or a look-alike, could close the quoted name with. */
     private const QUOTES = '/["\x{00AB}\x{00BB}\x{02BA}\x{02DD}\x{02EE}\x{05F4}\x{201C}-\x{201F}\x{2033}\x{2034}\x{2036}\x{2037}\x{2057}\x{275D}\x{275E}\x{2E42}\x{3003}\x{301D}-\x{301F}\x{FF02}\x{1F676}-\x{1F678}]/u';
 
-    /** Since 2.13.1: two or more single quotation marks or look-alikes in a row, which read as a double one. */
+    /** Since 2.14.0: two or more single quotation marks or look-alikes in a row, which read as a double one. */
     private const APOSTROPHES = '/[\'`\x{00B4}\x{02B9}\x{02BB}-\x{02BD}\x{055A}\x{05F3}\x{1FBD}\x{1FBF}\x{2018}-\x{201B}\x{2032}\x{2035}\x{275B}\x{275C}\x{A78C}\x{FF07}]{2,}/u';
 
     /**
-     * Since 2.13.1: characters that are not `\p{C}` but show nothing, or nothing a reader can see: fillers that render
+     * Since 2.14.0: characters that are not `\p{C}` but show nothing, or nothing a reader can see: fillers that render
      * blank (Hangul, Braille), the combining grapheme joiner, variation selectors and the Khmer and Mongolian invisible
      * signs, and (U+1D159) a musical null notehead.
      */
@@ -36,7 +36,7 @@ final class ClientName
     /**
      * The name as stored: line breaks and control characters become spaces, invisible and direction characters
      * (`\p{C}`: zero-width, bidirectional overrides, …) go, trimmed, capped. The client type when nothing is left.
-     * Since 2.13.1 the name is put in Unicode normalisation form C first (never NFKC: it would change real names), the
+     * Since 2.14.0 the name is put in Unicode normalisation form C first (never NFKC: it would change real names), the
      * characters that render blank go too (fillers, variation selectors, …), a character carries at most two combining
      * marks, every run of spaces (wide, narrow, ideographic) becomes one space, and the cap leaves no space at the end.
      */
@@ -51,7 +51,7 @@ final class ClientName
 
     /**
      * The name to put between quotation marks: cleaned again (a request stored before 2.13.0), and with no double
-     * quotation mark of its own, so it cannot end the quotation. Since 2.13.1 neither can single quotation marks in a
+     * quotation mark of its own, so it cannot end the quotation. Since 2.14.0 neither can single quotation marks in a
      * row: they become one.
      */
     public static function quotable(string $name, ClientType $clientType): string

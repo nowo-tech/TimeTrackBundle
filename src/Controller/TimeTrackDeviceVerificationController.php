@@ -139,7 +139,7 @@ final class TimeTrackDeviceVerificationController extends AbstractController
         if (!$form->isSubmitted() || !$form->isValid()) {
             throw new AccessDeniedException('Invalid CSRF token.');
         }
-        // Since 2.13.1 (audit ZOD-v-L1): the families to confirm changed since the page was shown (the host changed a
+        // Since 2.14.0 (audit ZOD-v-L1): the families to confirm changed since the page was shown (the host changed a
         // family's exchange setting): a box ticked beforehand would confirm a family nobody ticked, an empty one would
         // approve without its box. The request is shown again as it is now; nothing is decided. approve() compares the
         // same list again under the request's lock (audit ZPF-I1).
@@ -229,8 +229,8 @@ final class TimeTrackDeviceVerificationController extends AbstractController
     }
 
     /**
-     * Since 2.13.1 (audit ZOD-v-L1): the families that needed a confirmation when the page was shown (the approve form's
-     * hidden field, comma-separated). A form without the field (a page shown before 2.13.1) showed none, so it differs
+     * Since 2.14.0 (audit ZOD-v-L1): the families that needed a confirmation when the page was shown (the approve form's
+     * hidden field, comma-separated). A form without the field (a page shown before 2.14.0) showed none, so it differs
      * when any family needs one now. A value that is not text never reaches here (the form is invalid: 403).
      *
      * @return list<string>
@@ -263,7 +263,7 @@ final class TimeTrackDeviceVerificationController extends AbstractController
             'id_suffix'     => $decision,
             'families'      => $families,
             'ticked'        => $this->deviceService->preselectedFamilies($approvable),
-            // Since 2.13.1 (audit ZOD-v-L1): compared with the families to confirm when the form is sent.
+            // Since 2.14.0 (audit ZOD-v-L1): compared with the families to confirm when the form is sent.
             'confirmations' => $decision === 'approve' ? implode(',', $this->deviceService->confirmationsOf($authorization)) : null,
             // A box ticked on a page shown before its family was withdrawn is no forged request: it is answered below.
             'allow_extra_fields' => $decision === 'approve' && $families === [],

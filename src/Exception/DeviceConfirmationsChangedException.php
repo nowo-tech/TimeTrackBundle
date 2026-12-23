@@ -7,7 +7,7 @@ namespace Nowo\TimeTrackBundle\Exception;
 use RuntimeException;
 
 /**
- * Since 2.13.1: the families of a device request that need the person's confirmation changed since the approval page was
+ * Since 2.14.0: the families of a device request that need the person's confirmation changed since the approval page was
  * shown (the host changed a family's exchange setting). Nothing was decided: show the request again.
  */
 final class DeviceConfirmationsChangedException extends RuntimeException

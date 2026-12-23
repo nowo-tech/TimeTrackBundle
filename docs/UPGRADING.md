@@ -2,7 +2,7 @@
 
 ## Table of contents
 
-- [To 2.13.1](#to-2131)
+- [To 2.14.0](#to-2140)
 - [To 2.13.0](#to-2130)
 - [To 2.12.2](#to-2122)
 - [To 2.12.1](#to-2121)
@@ -153,7 +153,7 @@
   - [Twig Extra Bundle (REQ-TWIG-004)](#twig-extra-bundle-req-twig-004)
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
 
-## To 2.13.1
+## To 2.14.0
 
 From **2.13.0** (no schema change, no configuration change). `DeviceAuthorizationService::approve()` gains an optional
 sixth argument, `confirmationsOf()` and `DeviceConfirmationsChangedException` are new; nothing else of the public API

@@ -39,7 +39,7 @@ use const SORT_STRING;
  */
 final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepositoryInterface, CredentialClientTokenRepositoryInterface, ClientSessionRepositoryInterface, UserClientTokenRepositoryInterface, SlidingClientTokenRepositoryInterface, LockingDeviceClientTokenRepositoryInterface, LockingCredentialClientTokenRepositoryInterface, UpdateCredentialClientTokenRepositoryInterface, TransactionStateClientTokenRepositoryInterface
 {
-    /** Since 2.13.1: how many passes of {@see self::removeByUserId()} may delete tokens before the unit fails as transient. */
+    /** Since 2.14.0: how many passes of {@see self::removeByUserId()} may delete tokens before the unit fails as transient. */
     public const REMOVE_PASSES = 10;
 
     /** Since 2.10.0: the scalar columns of a session read (never the token hash). */
@@ -156,7 +156,7 @@ final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepo
      * id (audit YI L1: a case-insensitive collation of a host's string ids never reaches a look-alike's sessions). An id
      * with a leading or trailing blank or an invisible character deletes nothing.
      *
-     * Since 2.13.1 (audit ZPF-L1) the locking read and the deletion are repeated until a read returns nothing: on
+     * Since 2.14.0 (audit ZPF-L1) the locking read and the deletion are repeated until a read returns nothing: on
      * PostgreSQL READ COMMITTED a locking read that waited for a row (a session locked by a request that writes a new
      * token of the user) returns the rows of its own snapshot, without the token committed meanwhile; the next statement
      * sees it. After {@see self::REMOVE_PASSES} passes that still found tokens the unit fails as transient.

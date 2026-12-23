@@ -33,7 +33,7 @@ use const PHP_BINARY;
 /**
  * 2.13.0 (audit ZOD-L1), on a real server (skipped on SQLite): a device revoked by one request while another request
  * fetches the token of its approved request. The poll waits for the lock of the device's time session, then finds the
- * session gone and issues nothing; when the revocation is rolled back, the poll issues the token. Since 2.13.1 (audit
+ * session gone and issues nothing; when the revocation is rolled back, the poll issues the token. Since 2.14.0 (audit
  * ZOD-v-L2) also a revocation through another `time` session of the device while the poll writes its token.
  */
 final class LinkedDevicePollDatabaseTest extends FunctionalTestCase
@@ -130,7 +130,7 @@ final class LinkedDevicePollDatabaseTest extends FunctionalTestCase
     }
 
     /**
-     * 2.13.1 (audit ZOD-v-L2): a device with two `time` sessions. A poll locks one of them and waits, inside its unit,
+     * 2.14.0 (audit ZOD-v-L2): a device with two `time` sessions. A poll locks one of them and waits, inside its unit,
      * to write the token (another transaction holds the owner's row, which the token's foreign key needs); meanwhile the
      * person revokes the device through one of the sessions. On PostgreSQL READ COMMITTED a revocation through the other
      * session waited for the poll inside its locking read of the device, which then did not return the new token: the
@@ -186,7 +186,7 @@ final class LinkedDevicePollDatabaseTest extends FunctionalTestCase
     }
 
     /**
-     * 2.13.1 (audit ZPF-L1): "sign out everywhere" while a poll writes the token of a request the device linked (the poll
+     * 2.14.0 (audit ZPF-L1): "sign out everywhere" while a poll writes the token of a request the device linked (the poll
      * holds the device's time session and waits for the owner's row). On PostgreSQL READ COMMITTED the locking read of
      * the person's tokens waited for the time session and then did not return the new token: the person was signed out
      * everywhere and that token stayed valid. Now nothing is left; on MySQL / MariaDB a deadlock may end the call instead,
