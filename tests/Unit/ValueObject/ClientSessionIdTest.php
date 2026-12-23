@@ -39,6 +39,6 @@ final class ClientSessionIdTest extends TestCase
     {
         self::assertTrue(ClientSessionRevocation::Revoked->isRevoked());
         self::assertFalse(ClientSessionRevocation::NotFound->isRevoked());
-        self::assertSame('not_found', ClientSessionRevocation::NotFound->value);
+        self::assertSame(ClientSessionRevocation::NotFound, ClientSessionRevocation::from('not_found'));
     }
 }
