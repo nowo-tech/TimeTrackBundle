@@ -27,7 +27,7 @@ use function ksort;
  */
 final class ScopeFamilyExchangeConfigurationTest extends TestCase
 {
-    private const SCOPES = ['vault:list' => 'List', 'vault:task-read' => 'Read', 'vault:write' => 'Write'];
+    private const SCOPES = ['vault:read' => 'List', 'vault:task-read' => 'Read', 'vault:write' => 'Write'];
 
     public function testNothingSetKeepsTheShapeAndEverySetting(): void
     {
@@ -35,19 +35,32 @@ final class ScopeFamilyExchangeConfigurationTest extends TestCase
 
         $families = $this->provided([]);
         self::assertSame(DeviceFamilyExchange::Allowed, $families->exchange);
-        self::assertSame(['vault:list', 'vault:task-read', 'vault:write'], $families->exchangeableScopes());
-        self::assertSame(['vault:list', 'vault:task-read', 'vault:write'], $this->provided(['exchange' => 'allowed'])->exchangeableScopes());
+        self::assertSame(['vault:read', 'vault:task-read', 'vault:write'], $families->exchangeableScopes());
+        self::assertSame(['vault:read', 'vault:task-read', 'vault:write'], $this->provided(['exchange' => 'allowed'])->exchangeableScopes());
         self::assertSame([], $this->provided(['exchange' => 'denied'])->exchangeableScopes());
-        $limited = $this->provided(['exchange' => 'limited', 'exchange_scopes' => ['vault:task-read', 'vault:list']]);
+        $limited = $this->provided(['exchange' => 'limited', 'exchange_scopes' => ['vault:task-read', 'vault:read']]);
         self::assertSame(DeviceFamilyExchange::Limited, $limited->exchange);
-        self::assertSame(['vault:list', 'vault:task-read'], $limited->exchangeableScopes());
+        self::assertSame(['vault:read', 'vault:task-read'], $limited->exchangeableScopes());
+    }
+
+    /** Since 2.15.0 (K2): the family's own session windows, unset by default, reach the provider. */
+    public function testTheSessionWindowsReachTheProvider(): void
+    {
+        $unset = $this->provided([]);
+        self::assertNull($unset->sessionIdleTtl);
+        self::assertNull($unset->sessionAbsoluteTtl);
+
+        $vault = $this->provided(['session_idle_ttl' => 604_800, 'session_absolute_ttl' => 2_592_000]);
+        self::assertSame(604_800, $vault->sessionIdleTtl);
+        self::assertSame(2_592_000, $vault->sessionAbsoluteTtl);
+        self::assertSame(['label' => 'Vault', 'scopes' => self::SCOPES, 'session_absolute_ttl' => 2_592_000, 'session_idle_ttl' => 604_800], $this->process([['session_idle_ttl' => 604_800, 'session_absolute_ttl' => 2_592_000]]));
     }
 
     /** A later configuration file replaces the list: it never widens the one before by adding to it. */
     public function testALaterFileReplacesTheList(): void
     {
-        $family = $this->process([['exchange' => 'limited', 'exchange_scopes' => ['vault:list', 'vault:write']], ['exchange_scopes' => ['vault:list']]]);
-        self::assertSame(['vault:list'], $family['exchange_scopes'] ?? null);
+        $family = $this->process([['exchange' => 'limited', 'exchange_scopes' => ['vault:read', 'vault:write']], ['exchange_scopes' => ['vault:read']]]);
+        self::assertSame(['vault:read'], $family['exchange_scopes'] ?? null);
     }
 
     /**
@@ -58,15 +71,18 @@ final class ScopeFamilyExchangeConfigurationTest extends TestCase
         yield 'unknown setting' => [['exchange' => 'never']];
         yield 'a boolean' => [['exchange' => false]];
         yield 'null' => [['exchange' => null]];
-        yield 'a scope the family does not have' => [['exchange' => 'limited', 'exchange_scopes' => ['vault:list', 'vault:reveal']]];
+        yield 'a scope the family does not have' => [['exchange' => 'limited', 'exchange_scopes' => ['vault:read', 'vault:reveal']]];
         yield 'a scope that is not a string' => [['exchange' => 'limited', 'exchange_scopes' => [7]]];
         yield 'limited to nothing' => [['exchange' => 'limited', 'exchange_scopes' => []]];
         yield 'limited without a list' => [['exchange' => 'limited']];
-        yield 'not a list' => [['exchange' => 'limited', 'exchange_scopes' => 'vault:list']];
-        yield 'a list without limited' => [['exchange_scopes' => ['vault:list']]];
+        yield 'not a list' => [['exchange' => 'limited', 'exchange_scopes' => 'vault:read']];
+        yield 'a list without limited' => [['exchange_scopes' => ['vault:read']]];
         yield 'an empty list without limited' => [['exchange_scopes' => []]];
         yield 'a null list with allowed' => [['exchange' => 'allowed', 'exchange_scopes' => null]];
-        yield 'a list with denied' => [['exchange' => 'denied', 'exchange_scopes' => ['vault:list']]];
+        yield 'a list with denied' => [['exchange' => 'denied', 'exchange_scopes' => ['vault:read']]];
+        yield 'an idle window under a minute' => [['session_idle_ttl' => 59]];
+        yield 'a cap over ten years' => [['session_absolute_ttl' => 315_360_001]];
+        yield 'an idle window that is not a number' => [['session_idle_ttl' => '7 days']];
     }
 
     /**

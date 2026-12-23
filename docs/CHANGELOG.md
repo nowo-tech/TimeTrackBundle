@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+  - [Added (2.15.0, unreleased)](#added-2150-unreleased)
+  - [Documentation (2.15.0, unreleased)](#documentation-2150-unreleased)
 - [[2.14.0] - 2026-12-23](#2140---2026-12-23)
   - [Fixed (2.14.0, unreleased)](#fixed-2140-unreleased)
   - [Tests (2.14.0, unreleased)](#tests-2140-unreleased)
@@ -354,6 +356,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Documentation](#documentation-12)
 
 ## [Unreleased]
+
+### Added (2.15.0, unreleased)
+
+- Session windows per scope family (Beacon spec 318, K2): `client_api.device_flow.scope_families.<key>.session_idle_ttl`
+  and `session_absolute_ttl`, and the optional `DeviceScopeFamily` arguments `sessionIdleTtl` / `sessionAbsoluteTtl`.
+  Unset by default (no change). They only shorten the `clients.*` windows; they apply at issue (device flow and token
+  exchange, sliding on or off), on each slide and on each request, also to the family's tokens issued earlier, which
+  answer `401 invalid_token` once past them. `ClientAuthService::effectiveExpiryOf()` gives the time a token stops
+  being accepted.
+
+### Documentation (2.15.0, unreleased)
+
+- CONFIGURATION, SECURITY and USAGE: session windows per family; UPGRADING "To 2.15.0".
+- The Vault scope in the test fixtures is `vault:read`, as in the docs (K3).
 
 ## [2.14.0] - 2026-12-23
 

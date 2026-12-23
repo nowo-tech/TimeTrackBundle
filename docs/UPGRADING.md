@@ -2,6 +2,7 @@
 
 ## Table of contents
 
+- [To 2.15.0](#to-2150)
 - [To 2.14.0](#to-2140)
 - [To 2.13.0](#to-2130)
 - [To 2.12.2](#to-2122)
@@ -152,6 +153,22 @@
 - [To 1.3.0](#to-130)
   - [Twig Extra Bundle (REQ-TWIG-004)](#twig-extra-bundle-req-twig-004)
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
+
+## To 2.15.0
+
+From **2.14.0** (no schema change). Nothing changes until a family sets one of the new keys.
+
+- **New, optional:** `client_api.device_flow.scope_families.<key>.session_idle_ttl` and `session_absolute_ttl`
+  (seconds, 60 to 315360000), and the matching optional arguments `sessionIdleTtl` / `sessionAbsoluteTtl` of
+  `DeviceScopeFamily` for providers. They only shorten the `clients.*` windows for that family
+  ([CONFIGURATION](CONFIGURATION.md#session-windows-of-a-family-215)).
+- **Existing tokens:** once a family sets a window, its tokens already issued are refused when they are past it (cap
+  counted from the issue time, idle time from the last use). Expect those devices to sign in again; no migration and
+  no revocation are needed. Their stored expiry is not rewritten.
+- **API:** `ClientAuthService` gains an optional last constructor argument (`$families`, the family registry; wired by
+  the bundle) and `effectiveExpiryOf()`. A hand-built `ClientAuthService` without the registry keeps the 2.14 windows.
+- **Docs:** the Vault scope in the examples is `vault:read` (2.14.0 already changed USAGE and CONFIGURATION; the test
+  fixtures follow now).
 
 ## To 2.14.0
 

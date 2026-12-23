@@ -17,6 +17,7 @@ use Nowo\TimeTrackBundle\Client\ClientCapabilitiesProviderInterface;
 use Nowo\TimeTrackBundle\Client\ClientCapabilitiesResolver;
 use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentials;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamily;
+use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyRegistry;
 use Nowo\TimeTrackBundle\Doctrine\ManagedEntityRefresher;
 use Nowo\TimeTrackBundle\Entity\ClientToken;
 use Nowo\TimeTrackBundle\Enum\ClientScope;
@@ -33,6 +34,7 @@ use Symfony\Component\Security\Core\User\UserInterface;
 
 use function base64_encode;
 use function hash;
+use function min;
 use function random_bytes;
 use function rtrim;
 use function strtr;
@@ -45,6 +47,11 @@ use const DATE_ATOM;
  *
  * Logging (REQ-OBS-001): login success / failure and logout with the client type only — never the username, the
  * password, the token (plain or hashed) or the client IP.
+ *
+ * Since 2.15.0 (Beacon spec 318, K2) a scope family other than `time` may set its own session windows
+ * ({@see DeviceScopeFamily::$sessionIdleTtl}, {@see DeviceScopeFamily::$sessionAbsoluteTtl}), read from the family
+ * registry on each call (nothing kept between requests, worker mode). They only shorten: at issue, on each slide and on
+ * each read of a session token, which is refused once past them, also when it was issued before they were set.
  */
 final readonly class ClientAuthService
 {
@@ -65,6 +72,7 @@ final readonly class ClientAuthService
      * @param LoggerInterface|null $logger Operational log (defaults to no logging)
      * @param ClientAccountChecker|null $accountChecker Since 1.29: refuses the login of a refused account (no check when null)
      * @param ClientApiSettingsProviderInterface|null $settingsProvider Since 2.7.0: the sliding-expiry switch and windows, read on every use (null = fixed expiry, as up to 2.6)
+     * @param DeviceScopeFamilyRegistry|null $families Since 2.15.0: the families whose own session windows apply to their tokens (null = the `clients.*` windows for every family, as up to 2.14)
      */
     public function __construct(
         private ClientAuthenticatorInterface $authenticator,
@@ -77,6 +85,7 @@ final readonly class ClientAuthService
         private ?ClientAccountChecker $accountChecker = null,
         private ?ClientCapabilitiesResolver $capabilities = null,
         private ?ClientApiSettingsProviderInterface $settingsProvider = null,
+        private ?DeviceScopeFamilyRegistry $families = null,
     ) {
         $this->clock          = $clock ?? new NativeClock();
         $this->logger         = $logger ?? new NullLogger();
@@ -206,6 +215,10 @@ final readonly class ClientAuthService
         if (!$entity instanceof ClientToken || ($entity->getScopeFamily() === DesktopUpdateCredentials::FAMILY) !== $updateCredential) {
             return null;
         }
+        // Since 2.15.0 (K2): past its family's own windows a token is expired, also one issued before they were set.
+        if (!$updateCredential && $this->effectiveExpiryOf($entity) <= $this->clock->now()) {
+            return null;
+        }
 
         $user = $entity->getUser();
         if (!$user instanceof UserInterface) {
@@ -270,6 +283,8 @@ final readonly class ClientAuthService
      * @param DateTimeImmutable|null $notAfter Since 2.9.0 (audit ZHK-I2): the latest expiry of the token (the device token
      *                                         exchange passes the time token's own expiry; null = the full TTL)
      *
+     * Since 2.15.0 the expiry is also capped at the family's own idle window and cap, when it sets them.
+     *
      * @return array{token: string, expiresAt: string, scopes: list<string>, scopeFamily: string}
      */
     public function issueFamilyToken(UserInterface $user, ClientType $clientType, ?string $credentialId, string $scopeFamily, array $scopes, ?string $deviceKey = null, ?string $clientName = null, ?DateTimeImmutable $notAfter = null): array
@@ -277,7 +292,7 @@ final readonly class ClientAuthService
         $plainToken = $this->generatePlainToken();
         $now        = $this->clock->now();
         // @igor-ignore - DateTimeImmutable::add() returns a new instance; the clock value is not mutated.
-        $expiresAt = $now->add(new DateInterval('PT' . $this->initialTtl() . 'S'));
+        $expiresAt = $now->add(new DateInterval('PT' . $this->initialTtl($scopeFamily) . 'S'));
         if ($notAfter instanceof DateTimeImmutable && $notAfter < $expiresAt) {
             $expiresAt = $notAfter;
         }
@@ -376,27 +391,74 @@ final readonly class ClientAuthService
 
     /**
      * Since 2.7.0: the expiry a token used at `$now` slides to (min of the idle window and the absolute cap).
+     *
+     * Since 2.15.0 the windows of the token's family apply when shorter.
      */
     public function slidingExpiryOf(ClientToken $entity, DateTimeImmutable $now, ClientApiSettings $settings): DateTimeImmutable
     {
+        $family      = $this->windowedFamily($entity->getScopeFamily());
+        $idleSeconds = min($settings->sessionIdleTtlSeconds, $family->sessionIdleTtl ?? $settings->sessionIdleTtlSeconds);
+        $capSeconds  = min($settings->sessionAbsoluteTtlSeconds, $family->sessionAbsoluteTtl ?? $settings->sessionAbsoluteTtlSeconds);
         // @igor-ignore - DateTimeImmutable::add() returns a new instance; the clock value is not mutated.
-        $idle = $now->add(new DateInterval('PT' . $settings->sessionIdleTtlSeconds . 'S'));
+        $idle = $now->add(new DateInterval('PT' . $idleSeconds . 'S'));
         // @igor-ignore - DateTimeImmutable::add() returns a new instance; the entity value is not mutated.
-        $absolute = $entity->getIssuedAt()->add(new DateInterval('PT' . $settings->sessionAbsoluteTtlSeconds . 'S'));
+        $absolute = $entity->getIssuedAt()->add(new DateInterval('PT' . $capSeconds . 'S'));
 
         return $idle < $absolute ? $idle : $absolute;
     }
 
     /**
-     * Lifetime of a new token: `token_ttl` (1 s to 10 years, audit ZFZ-L5), capped at `session_absolute_ttl` when sliding
-     * is on (audit ZFZ-L1).
+     * Since 2.15.0 (K2): when the token stops being accepted: its stored expiry, or earlier when its family sets its own
+     * windows — the issue time plus the family's cap, and the last use (the issue time when never used) plus the family's
+     * idle window. Never later than the stored expiry, so a family window never lengthens a token. Tokens of the `time`
+     * family, of an unregistered family or of a family without its own windows: the stored expiry (as up to 2.14).
      */
-    private function initialTtl(): int
+    public function effectiveExpiryOf(ClientToken $entity): DateTimeImmutable
+    {
+        $expiresAt = $entity->getExpiresAt();
+        $family    = $this->windowedFamily($entity->getScopeFamily());
+        if ($family?->sessionAbsoluteTtl !== null) {
+            // @igor-ignore - DateTimeImmutable::add() returns a new instance; the entity value is not mutated.
+            $cap       = $entity->getIssuedAt()->add(new DateInterval('PT' . $family->sessionAbsoluteTtl . 'S'));
+            $expiresAt = $cap < $expiresAt ? $cap : $expiresAt;
+        }
+        if ($family?->sessionIdleTtl !== null) {
+            // @igor-ignore - DateTimeImmutable::add() returns a new instance; the entity value is not mutated.
+            $idle      = ($entity->getLastUsedAt() ?? $entity->getIssuedAt())->add(new DateInterval('PT' . $family->sessionIdleTtl . 'S'));
+            $expiresAt = $idle < $expiresAt ? $idle : $expiresAt;
+        }
+
+        return $expiresAt;
+    }
+
+    /**
+     * Lifetime of a new token: `token_ttl` (1 s to 10 years, audit ZFZ-L5), capped at `session_absolute_ttl` when sliding
+     * is on (audit ZFZ-L1). Since 2.15.0 also capped at the family's own idle window and cap, sliding on or off.
+     */
+    private function initialTtl(string $scopeFamily): int
     {
         $ttl      = min(ClientApiSettings::SESSION_TTL_MAX, max(1, $this->tokenTtlSeconds));
         $settings = $this->settingsProvider?->getSettings();
+        if ($settings?->sessionSliding === true) {
+            $ttl = min($ttl, $settings->sessionAbsoluteTtlSeconds);
+        }
+        $family = $this->windowedFamily($scopeFamily);
 
-        return $settings?->sessionSliding === true ? min($ttl, $settings->sessionAbsoluteTtlSeconds) : $ttl;
+        return min($ttl, $family->sessionIdleTtl ?? $ttl, $family->sessionAbsoluteTtl ?? $ttl);
+    }
+
+    /**
+     * Since 2.15.0: the registered family of this key when it sets its own session windows; null for `time`, the
+     * desktop update credential, an unregistered family or one without windows (the registry is not asked for `time`).
+     */
+    private function windowedFamily(string $key): ?DeviceScopeFamily
+    {
+        if (!$this->families instanceof DeviceScopeFamilyRegistry || $key === DeviceScopeFamily::TIME || $key === DesktopUpdateCredentials::FAMILY) {
+            return null;
+        }
+        $family = $this->families->get($key);
+
+        return $family?->hasSessionWindows() === true ? $family : null;
     }
 
     private function accountActive(ClientAuthResult $result): bool

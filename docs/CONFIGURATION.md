@@ -14,6 +14,7 @@ All options under `nowo_time_track` in `config/packages/nowo_time_track.yaml`.
   - [Session runtime settings (2.7.0, REQ-RUNTIME-004)](#session-runtime-settings-270-req-runtime-004)
 - [Client API 1.9](#client-api-19)
 - [Device-flow scope families and tenant context (2.2)](#device-flow-scope-families-and-tenant-context-22)
+  - [Session windows of a family (2.15)](#session-windows-of-a-family-215)
 - [Client capabilities (2.4)](#client-capabilities-24)
 - [Client API 1.10](#client-api-110)
 - [Client API 1.29](#client-api-129)
@@ -206,7 +207,7 @@ prepend its default. The stock profile adds no classes.
 | `clients.token_ttl` | `86400` | Bearer token lifetime (seconds; values above 10 years are used as 10 years). With `session_sliding` on: the initial expiry, capped at `session_absolute_ttl` |
 | `clients.session_sliding` | `false` | Since 2.7.0: sliding expiry, **off by default** (2.6 behaviour: a token expires `token_ttl` after sign-in). When `true`, a request that passed every check refreshes the token's last use (every 5 min at most) and moves its expiry to min(now + `session_idle_ttl`, issued + `session_absolute_ttl`); never shorter, never past the cap, never for an expired / revoked token, a disabled account or an inactive credential. Runtime setting (see below) |
 | `clients.session_idle_ttl` | `2592000` | Since 2.7.0: idle window of the sliding expiry (seconds, 60 to 315360000 = 10 years; only with `session_sliding`). A value above `session_absolute_ttl` is used as `session_absolute_ttl` (no build error). Runtime setting (see below) |
-| `clients.session_absolute_ttl` | `7776000` | Since 2.7.0: absolute cap after the issue time (seconds, 60 to 315360000; only with `session_sliding`). Runtime setting (see below) |
+| `clients.session_absolute_ttl` | `7776000` | Since 2.7.0: absolute cap after the issue time (seconds, 60 to 315360000; only with `session_sliding`). Runtime setting (see below). Since 2.15.0 a family may set shorter windows ([Session windows of a family](#session-windows-of-a-family-215)) |
 | `clients.idle_threshold_seconds` | `300` | Desktop idle threshold |
 | `clients.cors_allowed_origins` | `[]` | Exact CORS origins, merged with `client_api.allowed_origins`. `*` fails the container build since 2.0 (deprecated since 1.9). No `Access-Control-Allow-Credentials` is sent (Bearer auth) |
 | `clients.cors_allow_any_extension_origin` | (removed) | **Removed in 2.0** (deprecated since 1.9): `true` fails the container build, `false` is a deprecated no-op (removed in 3.0). List the exact origins in `client_api.allowed_origins` |
@@ -347,6 +348,44 @@ nowo_time_track:
 ```
 
 Container parameter: `%nowo_time_track.client_api.context.header%` (the header name, for hosts that read it elsewhere).
+
+### Session windows of a family (2.15)
+
+Since 2.15.0 a family of `client_api.device_flow.scope_families` may set its own session windows. Both keys are unset
+by default: the family's tokens then use the `clients.*` windows, as up to 2.14. The `time` family always uses the
+`clients.*` windows. A provider (`DeviceScopeFamilyProviderInterface`) sets the same windows with the
+`sessionIdleTtl` / `sessionAbsoluteTtl` arguments of `DeviceScopeFamily`.
+
+| Key | Default | Description |
+|---|---|---|
+| `client_api.device_flow.scope_families.<key>.session_idle_ttl` | unset | Idle window of the family's tokens (seconds, 60 to 315360000). Used when shorter than `clients.session_idle_ttl`. It also bounds the expiry at issue. With `clients.session_sliding` off the token never slides, so it expires at the latest this long after its issue |
+| `client_api.device_flow.scope_families.<key>.session_absolute_ttl` | unset | Cap of the family's tokens after their issue time (seconds, 60 to 315360000), with `clients.session_sliding` on or off. Used when shorter than `clients.session_absolute_ttl` (sliding) and `clients.token_ttl` |
+
+A family window only shortens a token: it is never used when the `clients.*` value is shorter. It applies at issue
+(device flow, device token exchange), on each slide, and on each request: a token is refused (`401 invalid_token`) once
+it is past the family's cap after its issue time, or unused for longer than the family's idle window. This also
+covers tokens issued before the window was set or shortened: no migration and no revocation are needed. The stored
+expiry of such a token is not rewritten, so session lists show it until the token is purged.
+
+```yaml
+nowo_time_track:
+    clients:
+        token_ttl: 2592000
+        session_sliding: true
+        session_idle_ttl: 2592000      # 30 days: time, chat and every family without its own window
+        session_absolute_ttl: 7776000  # 90 days
+    client_api:
+        device_flow:
+            scope_families:
+                vault:
+                    label: Vault
+                    scopes:
+                        'vault:read': 'List your items'
+                        'vault:reveal': 'Open a value'
+                    exchange: denied
+                    session_idle_ttl: 604800       # 7 days unused
+                    session_absolute_ttl: 2592000  # 30 days after approval
+```
 
 ## Client capabilities (2.4)
 

@@ -13,6 +13,7 @@
 - [Entries without a task (1.36, Beacon spec 250)](#entries-without-a-task-136-beacon-spec-250)
 - [Device-flow scope families (2.2, Beacon Desktop)](#device-flow-scope-families-22-beacon-desktop)
   - [Register a family](#register-a-family)
+  - [Shorter sessions for one family (2.15)](#shorter-sessions-for-one-family-215)
   - [What the token exchange may give (2.13)](#what-the-token-exchange-may-give-213)
   - [Your own approval code](#your-own-approval-code)
   - [Two approvals chained by the app (Q-BD-6)](#two-approvals-chained-by-the-app-q-bd-6)
@@ -722,6 +723,34 @@ exchange is refused after the approval (account disabled, family unregistered), 
 `revokeOrphanedCredential($credentialId, $scopeFamily)` after the refusal is flushed, best effort (a failure is logged and
 the device still gets `access_denied`). It must be idempotent and must not throw for an unknown id. Either way the
 refusal is audited as `device_denied` with the credential id (twice when two polls race, audit ZCC-I3).
+
+### Shorter sessions for one family (2.15)
+
+A family that opens something sensitive can expire sooner than the others. Set its own idle window and cap; the
+other families, and `time`, keep `clients.session_idle_ttl` / `clients.session_absolute_ttl`:
+
+```yaml
+scope_families:
+    vault:
+        label: Vault
+        scopes: { 'vault:read': 'List your items', 'vault:reveal': 'Open a value' }
+        exchange: denied
+        session_idle_ttl: 604800        # 7 days unused
+        session_absolute_ttl: 2592000   # 30 days after approval
+```
+
+or, in a provider:
+
+```php
+yield new DeviceScopeFamily('vault', 'Vault', $vaultScopes, DeviceFamilyExchange::Denied, sessionIdleTtl: 604_800, sessionAbsoluteTtl: 2_592_000);
+```
+
+- The `expiresAt` of `POST device/token` and of the exchange is already the shorter one; with `clients.session_sliding`
+  on, use moves it forward by the family's idle window, never past the family's cap.
+- A token past the family's windows answers `401 invalid_token`, like any expired token: the client signs in again.
+- Tokens issued before you set or shortened a window follow it at once (see [SECURITY](SECURITY.md#session-windows-per-family-215)).
+- `ClientAuthService::effectiveExpiryOf($token)` gives the time a token stops being accepted, for a session list of
+  your own.
 
 ### What the token exchange may give (2.13)
 
