@@ -35,6 +35,7 @@ use function array_filter;
 use function array_intersect;
 use function array_is_list;
 use function array_key_exists;
+use function array_keys;
 use function array_map;
 use function array_values;
 use function count;
@@ -318,7 +319,22 @@ final readonly class DeviceFamilyExchangeService
             ['granted' => $granted, 'limits' => $limits, 'refused' => $refused] = $this->exchangeable($asked);
             $deviceKey                                                          = $locked->getDeviceKey() ?? $locked->getId();
             $rotated                                                            = [];
-            foreach ($store->findDeviceSessions($ownerId, $deviceKey) as $session) {
+            $sessions                                                           = $store->findDeviceSessions($ownerId, $deviceKey);
+            // Since 2.15.0 (audit ZPH-1): a family with its own windows inherits the device's session of the family, read
+            // before the rotation; past those windows the exchange gives nothing (an approval is needed) and the device's
+            // tokens of the family are kept, so a second exchange cannot start the windows again.
+            $lineage = [];
+            foreach (array_keys($granted) as $family) {
+                $inherited = $this->authService->exchangeLineage($family, $locked, $sessions);
+                if ($inherited === null) {
+                    unset($granted[$family]);
+                    $refused[$family] = self::APPROVAL_REQUIRED;
+
+                    continue;
+                }
+                $lineage[$family] = $inherited;
+            }
+            foreach ($sessions as $session) {
                 if ($session->id === $tokenId || !isset($granted[$session->scopeFamily])) {
                     continue;
                 }
@@ -342,7 +358,7 @@ final readonly class DeviceFamilyExchangeService
                 $credentialId = $this->credentialIssuer->issueForFamily($user, new DeviceCredentialRequest(TimeTrackUserRefs::fromUser($user), $clientType, $clientName, $family, $request->scopes, $deviceKey));
                 $minted[]     = [$credentialId, $family];
                 // @igor-ignore - Request-scoped value or I/O delegate (repository call); no worker state.
-                $tokens[$family] = [$credentialId, $this->authService->issueFamilyToken($user, $clientType, $credentialId, $family, $request->scopes, $deviceKey, $clientName, $notAfter)];
+                $tokens[$family] = [$credentialId, $this->authService->issueFamilyToken($user, $clientType, $credentialId, $family, $request->scopes, $deviceKey, $clientName, $notAfter, $lineage[$family]['originIssuedAt'] ?? null, $lineage[$family]['lastUsedAt'] ?? null)];
             }
 
             return ['rotated' => $rotated, 'tokens' => $tokens, 'refused' => $refused, 'deviceKey' => $deviceKey];

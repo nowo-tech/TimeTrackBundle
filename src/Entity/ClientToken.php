@@ -47,7 +47,11 @@ class ClientToken
     private DateTimeImmutable $createdAt;
 
     #[ORM\Column(name: 'last_used_at', type: 'datetime_immutable', nullable: true)]
-    private ?DateTimeImmutable $lastUsedAt = null;
+    private ?DateTimeImmutable $lastUsedAt;
+
+    /** Since 2.15.0 (audit ZPH-1): when the device's session of this family began (null = at this token's issue). */
+    #[ORM\Column(name: 'origin_issued_at', type: 'datetime_immutable', nullable: true)]
+    private ?DateTimeImmutable $originIssuedAt;
 
     /** @var list<string>|null Scope values; null = issued before 1.9 (the default scopes, {@see ClientScope::defaults()}) */
     #[ORM\Column(type: 'json', nullable: true)]
@@ -60,6 +64,11 @@ class ClientToken
      * @param string $scopeFamily Since 2.2.0: the scope family (default `time`)
      * @param string|null $deviceKey Since 2.2.0: the device key that groups the device's tokens
      * @param string|null $clientName Since 2.2.0: the name the device gave
+     * @param DateTimeImmutable|null $originIssuedAt Since 2.15.0: when the device's session of this family began, for a token
+     *                                               minted by the device token exchange (kept only when earlier than the
+     *                                               issue time; null = this token's issue time)
+     * @param DateTimeImmutable|null $lastUsedAt Since 2.15.0: the last use the token inherits (the exchange passes the device's
+     *                                           last use of the family; null = never used)
      */
     public function __construct(
         #[ORM\Column(name: 'token_hash', type: 'string', length: 64, unique: true)]
@@ -81,10 +90,14 @@ class ClientToken
         private ?string $deviceKey = null,
         #[ORM\Column(name: 'client_name', type: 'string', length: 100, nullable: true)]
         private ?string $clientName = null,
+        ?DateTimeImmutable $originIssuedAt = null,
+        ?DateTimeImmutable $lastUsedAt = null,
     ) {
-        $this->id        = Uuid::generate()->toString();
-        $this->createdAt = $createdAt ?? new DateTimeImmutable();
-        $this->scopes    = $this->scopeFamily === DeviceScopeFamily::TIME
+        $this->id             = Uuid::generate()->toString();
+        $this->createdAt      = $createdAt ?? new DateTimeImmutable();
+        $this->originIssuedAt = $originIssuedAt instanceof DateTimeImmutable && $originIssuedAt < $this->createdAt ? $originIssuedAt : null;
+        $this->lastUsedAt     = $lastUsedAt;
+        $this->scopes         = $this->scopeFamily === DeviceScopeFamily::TIME
             ? ($scopes === null ? null : ClientScope::values(ClientScope::normalize($scopes)))
             : $this->familyScopeValues($scopes ?? []);
     }
@@ -176,6 +189,23 @@ class ClientToken
     public function getIssuedAt(): DateTimeImmutable
     {
         return $this->createdAt;
+    }
+
+    /**
+     * Since 2.15.0 (audit ZPH-1): when the device's session of this family began, as stored (null = at this token's issue).
+     */
+    public function getOriginIssuedAt(): ?DateTimeImmutable
+    {
+        return $this->originIssuedAt;
+    }
+
+    /**
+     * Since 2.15.0 (audit ZPH-1): when the device's session of this family began: the carried origin, or the issue time
+     * (a row from before 2.15, or one issued by an approval).
+     */
+    public function getSessionOriginAt(): DateTimeImmutable
+    {
+        return $this->originIssuedAt ?? $this->createdAt;
     }
 
     /**

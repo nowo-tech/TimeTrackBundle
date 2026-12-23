@@ -1842,6 +1842,8 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
             ->addTag('monolog.logger', ['channel' => 'time_track']));
         $container->getDefinition(ClientApiGuard::class)->setArgument('$capabilities', new Reference(ClientCapabilitiesResolver::class));
         $container->getDefinition(ClientAuthService::class)->setArgument('$capabilities', new Reference(ClientCapabilitiesResolver::class));
+        // Since 2.15.0 (K2): a family's own session windows (scope_families.*.session_idle_ttl / session_absolute_ttl).
+        $container->getDefinition(ClientAuthService::class)->setArgument('$families', new Reference(DeviceScopeFamilyRegistry::class));
         $container->setDefinition(CurrentClientContext::class, (new Definition(CurrentClientContext::class))
             ->setAutowired(false)
             ->setPublic(true)

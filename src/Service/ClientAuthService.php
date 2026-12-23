@@ -17,7 +17,9 @@ use Nowo\TimeTrackBundle\Client\ClientCapabilitiesProviderInterface;
 use Nowo\TimeTrackBundle\Client\ClientCapabilitiesResolver;
 use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentials;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamily;
+use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyRegistry;
 use Nowo\TimeTrackBundle\Doctrine\ManagedEntityRefresher;
+use Nowo\TimeTrackBundle\Dto\ClientSessionRecord;
 use Nowo\TimeTrackBundle\Entity\ClientToken;
 use Nowo\TimeTrackBundle\Enum\ClientScope;
 use Nowo\TimeTrackBundle\Enum\ClientType;
@@ -30,9 +32,11 @@ use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\Security\Core\User\UserInterface;
+use Throwable;
 
 use function base64_encode;
 use function hash;
+use function min;
 use function random_bytes;
 use function rtrim;
 use function strtr;
@@ -45,6 +49,11 @@ use const DATE_ATOM;
  *
  * Logging (REQ-OBS-001): login success / failure and logout with the client type only — never the username, the
  * password, the token (plain or hashed) or the client IP.
+ *
+ * Since 2.15.0 (Beacon spec 318, K2) a scope family other than `time` may set its own session windows
+ * ({@see DeviceScopeFamily::$sessionIdleTtl}, {@see DeviceScopeFamily::$sessionAbsoluteTtl}), read from the family
+ * registry on each call (nothing kept between requests, worker mode). They only shorten: at issue, on each slide and on
+ * each read of a session token, which is refused once past them, also when it was issued before they were set.
  */
 final readonly class ClientAuthService
 {
@@ -65,6 +74,7 @@ final readonly class ClientAuthService
      * @param LoggerInterface|null $logger Operational log (defaults to no logging)
      * @param ClientAccountChecker|null $accountChecker Since 1.29: refuses the login of a refused account (no check when null)
      * @param ClientApiSettingsProviderInterface|null $settingsProvider Since 2.7.0: the sliding-expiry switch and windows, read on every use (null = fixed expiry, as up to 2.6)
+     * @param DeviceScopeFamilyRegistry|null $families Since 2.15.0: the families whose own session windows apply to their tokens (null = the `clients.*` windows for every family, as up to 2.14)
      */
     public function __construct(
         private ClientAuthenticatorInterface $authenticator,
@@ -77,6 +87,7 @@ final readonly class ClientAuthService
         private ?ClientAccountChecker $accountChecker = null,
         private ?ClientCapabilitiesResolver $capabilities = null,
         private ?ClientApiSettingsProviderInterface $settingsProvider = null,
+        private ?DeviceScopeFamilyRegistry $families = null,
     ) {
         $this->clock          = $clock ?? new NativeClock();
         $this->logger         = $logger ?? new NullLogger();
@@ -206,6 +217,10 @@ final readonly class ClientAuthService
         if (!$entity instanceof ClientToken || ($entity->getScopeFamily() === DesktopUpdateCredentials::FAMILY) !== $updateCredential) {
             return null;
         }
+        // Since 2.15.0 (K2): past its family's own windows a token is expired, also one issued before they were set.
+        if (!$updateCredential && $this->expiredByFamily($entity)) {
+            return null;
+        }
 
         $user = $entity->getUser();
         if (!$user instanceof UserInterface) {
@@ -270,16 +285,30 @@ final readonly class ClientAuthService
      * @param DateTimeImmutable|null $notAfter Since 2.9.0 (audit ZHK-I2): the latest expiry of the token (the device token
      *                                         exchange passes the time token's own expiry; null = the full TTL)
      *
+     * Since 2.15.0 the expiry is also capped at the family's own idle window and cap, when it sets them.
+     * @param DateTimeImmutable|null $originIssuedAt Since 2.15.0 (audit ZPH-1): when the device's session of the family
+     *                                               began (the exchange passes {@see self::exchangeLineage()}; null = now):
+     *                                               the family's cap counts from it
+     * @param DateTimeImmutable|null $lastUsedAt Since 2.15.0 (audit ZPH-1): the device's last use of the family (null = now):
+     *                                           the family's idle window counts from it
+     *
      * @return array{token: string, expiresAt: string, scopes: list<string>, scopeFamily: string}
      */
-    public function issueFamilyToken(UserInterface $user, ClientType $clientType, ?string $credentialId, string $scopeFamily, array $scopes, ?string $deviceKey = null, ?string $clientName = null, ?DateTimeImmutable $notAfter = null): array
+    public function issueFamilyToken(UserInterface $user, ClientType $clientType, ?string $credentialId, string $scopeFamily, array $scopes, ?string $deviceKey = null, ?string $clientName = null, ?DateTimeImmutable $notAfter = null, ?DateTimeImmutable $originIssuedAt = null, ?DateTimeImmutable $lastUsedAt = null): array
     {
         $plainToken = $this->generatePlainToken();
         $now        = $this->clock->now();
         // @igor-ignore - DateTimeImmutable::add() returns a new instance; the clock value is not mutated.
-        $expiresAt = $now->add(new DateInterval('PT' . $this->initialTtl() . 'S'));
+        $expiresAt = $now->add(new DateInterval('PT' . $this->initialTtl($scopeFamily) . 'S'));
         if ($notAfter instanceof DateTimeImmutable && $notAfter < $expiresAt) {
             $expiresAt = $notAfter;
+        }
+        $origin   = $originIssuedAt instanceof DateTimeImmutable && $originIssuedAt < $now ? $originIssuedAt : $now;
+        $lastUsed = $lastUsedAt instanceof DateTimeImmutable && $lastUsedAt < $now ? $lastUsedAt : null;
+        $family   = $this->windowedFamily($scopeFamily);
+        if ($family instanceof DeviceScopeFamily) {
+            $windowEnd = $this->windowEnd($family, $origin, $lastUsed ?? $now);
+            $expiresAt = $windowEnd instanceof DateTimeImmutable && $windowEnd < $expiresAt ? $windowEnd : $expiresAt;
         }
         $token = new ClientToken(
             self::hashToken($plainToken),
@@ -292,6 +321,8 @@ final readonly class ClientAuthService
             $scopeFamily,
             $deviceKey,
             $clientName,
+            $family instanceof DeviceScopeFamily ? $origin : null,
+            $family instanceof DeviceScopeFamily ? $lastUsed : null,
         );
         $this->tokenRepository->save($token);
 
@@ -365,8 +396,15 @@ final readonly class ClientAuthService
         if ($settings?->sessionSliding !== true || !$this->tokenRepository instanceof SlidingClientTokenRepositoryInterface) {
             return false;
         }
-        $now       = $this->clock->now();
-        $expiresAt = $this->slidingExpiryOf($entity, $now, $settings);
+        $now = $this->clock->now();
+        try {
+            $expiresAt = $this->slidingExpiryOf($entity, $now, $settings);
+        } catch (Throwable $failure) {
+            // Since 2.15.0 (audit ZPH-5): a failing family registry never slides (fail closed), logged without the token.
+            $this->logger->error('TimeTrack client token not renewed: the scope family registry failed.', ['bundle' => 'time_track', 'action' => 'client_token_slide', 'family' => $entity->getScopeFamily(), 'exception' => $failure::class]);
+
+            return false;
+        }
         if ($expiresAt <= $now || $expiresAt <= $entity->getExpiresAt()) {
             return false;
         }
@@ -376,27 +414,160 @@ final readonly class ClientAuthService
 
     /**
      * Since 2.7.0: the expiry a token used at `$now` slides to (min of the idle window and the absolute cap).
+     *
+     * Since 2.15.0 the windows of the token's family apply when shorter.
      */
     public function slidingExpiryOf(ClientToken $entity, DateTimeImmutable $now, ClientApiSettings $settings): DateTimeImmutable
     {
+        $family      = $this->windowedFamily($entity->getScopeFamily());
+        $idleSeconds = min($settings->sessionIdleTtlSeconds, $family->sessionIdleTtl ?? $settings->sessionIdleTtlSeconds);
+        $capSeconds  = min($settings->sessionAbsoluteTtlSeconds, $family->sessionAbsoluteTtl ?? $settings->sessionAbsoluteTtlSeconds);
         // @igor-ignore - DateTimeImmutable::add() returns a new instance; the clock value is not mutated.
-        $idle = $now->add(new DateInterval('PT' . $settings->sessionIdleTtlSeconds . 'S'));
+        $idle = $now->add(new DateInterval('PT' . $idleSeconds . 'S'));
         // @igor-ignore - DateTimeImmutable::add() returns a new instance; the entity value is not mutated.
-        $absolute = $entity->getIssuedAt()->add(new DateInterval('PT' . $settings->sessionAbsoluteTtlSeconds . 'S'));
+        $absolute = $entity->getIssuedAt()->add(new DateInterval('PT' . $capSeconds . 'S'));
+        // Since 2.15.0 (audit ZPH-1): the family's cap counts from the start of the device's session of the family.
+        if ($family?->sessionAbsoluteTtl !== null) {
+            // @igor-ignore - DateTimeImmutable::add() returns a new instance; the entity value is not mutated.
+            $origin   = $entity->getSessionOriginAt()->add(new DateInterval('PT' . $family->sessionAbsoluteTtl . 'S'));
+            $absolute = $origin < $absolute ? $origin : $absolute;
+        }
 
         return $idle < $absolute ? $idle : $absolute;
     }
 
     /**
-     * Lifetime of a new token: `token_ttl` (1 s to 10 years, audit ZFZ-L5), capped at `session_absolute_ttl` when sliding
-     * is on (audit ZFZ-L1).
+     * Since 2.15.0 (audit ZPH-1): what a token of a family minted by the device token exchange inherits, so the family's
+     * windows hold for the device and not for each minted token: the start of the device's session of the family (the
+     * latest start among its live tokens of the family; without any, the time token's own start) and the device's last
+     * use of the family (the latest last use among them; without any, none).
+     *
+     * Null when the exchange may not give the family now: the device's tokens of the family are all past the family's
+     * windows, or the inherited start is past the family's cap. The device then needs an approval. A family without
+     * windows inherits nothing (as up to 2.14). Sessions whose issue time a store did not read are not counted.
+     *
+     * @param iterable<ClientSessionRecord> $sessions The device's sessions, as read before the rotation
+     *
+     * @return array{originIssuedAt: DateTimeImmutable|null, lastUsedAt: DateTimeImmutable|null}|null
      */
-    private function initialTtl(): int
+    public function exchangeLineage(string $scopeFamily, ClientToken $timeToken, iterable $sessions): ?array
+    {
+        $family = $this->windowedFamily($scopeFamily);
+        if (!$family instanceof DeviceScopeFamily) {
+            return ['originIssuedAt' => null, 'lastUsedAt' => null];
+        }
+        $now      = $this->clock->now();
+        $known    = false;
+        $origin   = null;
+        $lastUsed = null;
+        foreach ($sessions as $session) {
+            if ($session->scopeFamily !== $scopeFamily || !$session->issuedAt instanceof DateTimeImmutable) {
+                continue;
+            }
+            $known         = true;
+            $sessionOrigin = $session->originIssuedAt instanceof DateTimeImmutable && $session->originIssuedAt < $session->issuedAt ? $session->originIssuedAt : $session->issuedAt;
+            $sessionUse    = $session->lastUsedAt ?? $session->issuedAt;
+            $end           = $this->windowEnd($family, $sessionOrigin, $sessionUse);
+            if ($session->expiresAt instanceof DateTimeImmutable && (!$end instanceof DateTimeImmutable || $session->expiresAt < $end)) {
+                $end = $session->expiresAt;
+            }
+            if ($end instanceof DateTimeImmutable && $end <= $now) {
+                continue;
+            }
+            $origin   = !$origin instanceof DateTimeImmutable || $sessionOrigin > $origin ? $sessionOrigin : $origin;
+            $lastUsed = !$lastUsed instanceof DateTimeImmutable || $sessionUse > $lastUsed ? $sessionUse : $lastUsed;
+        }
+        if (!$origin instanceof DateTimeImmutable) {
+            if ($known) {
+                return null;
+            }
+            $origin = $timeToken->getSessionOriginAt();
+        }
+        $end = $this->windowEnd($family, $origin, $lastUsed ?? $now);
+
+        return $end instanceof DateTimeImmutable && $end <= $now ? null : ['originIssuedAt' => $origin, 'lastUsedAt' => $lastUsed];
+    }
+
+    /**
+     * Since 2.15.0: the earlier of the start plus the family's cap and the last use plus its idle window (null = neither set).
+     */
+    private function windowEnd(DeviceScopeFamily $family, DateTimeImmutable $origin, DateTimeImmutable $lastUsed): ?DateTimeImmutable
+    {
+        $end = null;
+        if ($family->sessionAbsoluteTtl !== null) {
+            // @igor-ignore - DateTimeImmutable::add() returns a new instance; the argument is not mutated.
+            $end = $origin->add(new DateInterval('PT' . $family->sessionAbsoluteTtl . 'S'));
+        }
+        if ($family->sessionIdleTtl !== null) {
+            // @igor-ignore - DateTimeImmutable::add() returns a new instance; the argument is not mutated.
+            $idle = $lastUsed->add(new DateInterval('PT' . $family->sessionIdleTtl . 'S'));
+            $end  = !$end instanceof DateTimeImmutable || $idle < $end ? $idle : $end;
+        }
+
+        return $end;
+    }
+
+    /**
+     * Since 2.15.0 (K2): when the token stops being accepted: its stored expiry, or earlier when its family sets its own
+     * windows — the start of the device's session of the family plus the family's cap (audit ZPH-1: the start a token
+     * minted by the exchange inherits; the issue time for any other token and for rows from before 2.15), and the last
+     * use (the issue time when never used) plus the family's idle window. Never later than the stored expiry, so a family
+     * window never lengthens a token. Tokens of the `time` family, of an unregistered family or of a family without its
+     * own windows: the stored expiry (as up to 2.14).
+     */
+    public function effectiveExpiryOf(ClientToken $entity): DateTimeImmutable
+    {
+        $expiresAt = $entity->getExpiresAt();
+        $family    = $this->windowedFamily($entity->getScopeFamily());
+        $end       = $family instanceof DeviceScopeFamily ? $this->windowEnd($family, $entity->getSessionOriginAt(), $entity->getLastUsedAt() ?? $entity->getIssuedAt()) : null;
+
+        return $end instanceof DateTimeImmutable && $end < $expiresAt ? $end : $expiresAt;
+    }
+
+    /**
+     * Since 2.15.0: whether a session token is past its family's windows. Audit ZPH-5: when the family registry fails (a
+     * provider throws), the token is refused like an expired one (fail closed, the same `401 invalid_token`, no oracle)
+     * and the failure is logged once, without the token or the person.
+     */
+    private function expiredByFamily(ClientToken $entity): bool
+    {
+        try {
+            return $this->effectiveExpiryOf($entity) <= $this->clock->now();
+        } catch (Throwable $failure) {
+            $this->logger->error('TimeTrack client token refused: the scope family registry failed.', ['bundle' => 'time_track', 'action' => 'client_token_family', 'family' => $entity->getScopeFamily(), 'exception' => $failure::class]);
+
+            return true;
+        }
+    }
+
+    /**
+     * Lifetime of a new token: `token_ttl` (1 s to 10 years, audit ZFZ-L5), capped at `session_absolute_ttl` when sliding
+     * is on (audit ZFZ-L1). Since 2.15.0 also capped at the family's own idle window and cap, sliding on or off.
+     */
+    private function initialTtl(string $scopeFamily): int
     {
         $ttl      = min(ClientApiSettings::SESSION_TTL_MAX, max(1, $this->tokenTtlSeconds));
         $settings = $this->settingsProvider?->getSettings();
+        if ($settings?->sessionSliding === true) {
+            $ttl = min($ttl, $settings->sessionAbsoluteTtlSeconds);
+        }
+        $family = $this->windowedFamily($scopeFamily);
 
-        return $settings?->sessionSliding === true ? min($ttl, $settings->sessionAbsoluteTtlSeconds) : $ttl;
+        return min($ttl, $family->sessionIdleTtl ?? $ttl, $family->sessionAbsoluteTtl ?? $ttl);
+    }
+
+    /**
+     * Since 2.15.0: the registered family of this key when it sets its own session windows; null for `time`, the
+     * desktop update credential, an unregistered family or one without windows (the registry is not asked for `time`).
+     */
+    private function windowedFamily(string $key): ?DeviceScopeFamily
+    {
+        if (!$this->families instanceof DeviceScopeFamilyRegistry || $key === DeviceScopeFamily::TIME || $key === DesktopUpdateCredentials::FAMILY) {
+            return null;
+        }
+        $family = $this->families->get($key);
+
+        return $family?->hasSessionWindows() === true ? $family : null;
     }
 
     private function accountActive(ClientAuthResult $result): bool

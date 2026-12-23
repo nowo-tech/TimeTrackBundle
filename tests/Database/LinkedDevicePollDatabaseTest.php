@@ -47,7 +47,7 @@ final class LinkedDevicePollDatabaseTest extends FunctionalTestCase
                     'exchange'       => ['enabled' => true],
                     'scope_families' => [
                         'chat'  => ['label' => 'Chat', 'scopes' => ['chat:read' => 'Read']],
-                        'vault' => ['label' => 'Vault', 'scopes' => ['vault:list' => 'List'], 'exchange' => 'denied'],
+                        'vault' => ['label' => 'Vault', 'scopes' => ['vault:read' => 'List'], 'exchange' => 'denied'],
                     ],
                 ],
                 'credential_issuer' => RecordingFamilyCredentialMinter::class,
@@ -82,7 +82,7 @@ final class LinkedDevicePollDatabaseTest extends FunctionalTestCase
         $timeId     = (string) $connection->fetchOne("SELECT id FROM time_track_client_tokens WHERE scope_family = 'time'");
         $devices    = self::getContainer()->get(DeviceAuthorizationService::class);
         self::assertInstanceOf(DeviceAuthorizationService::class, $devices);
-        $asked   = array_map(static fn (string $family): DeviceScopeRequest => new DeviceScopeRequest($family, [$family === 'vault' ? 'vault:list' : 'chat:read']), $families);
+        $asked   = array_map(static fn (string $family): DeviceScopeRequest => new DeviceScopeRequest($family, [$family === 'vault' ? 'vault:read' : 'chat:read']), $families);
         $grant   = $devices->startFamilies(ClientType::Desktop, 'Laptop', $asked, null, $timeId, (string) $this->user->getId());
         $request = $this->bundleEntityManager()->getRepository(DeviceAuthorization::class)->findOneBy(['deviceCodeHash' => DeviceAuthorizationService::hash($grant->deviceCode)]);
         self::assertInstanceOf(DeviceAuthorization::class, $request);
@@ -155,7 +155,7 @@ final class LinkedDevicePollDatabaseTest extends FunctionalTestCase
         $times = $connection->fetchFirstColumn("SELECT id FROM time_track_client_tokens WHERE scope_family = 'time' ORDER BY id");
         self::assertCount(2, $times);
 
-        $grant = $devices->startFamilies(ClientType::Desktop, 'Laptop', [new DeviceScopeRequest('vault', ['vault:list'])], null, $firstTime, $owner);
+        $grant = $devices->startFamilies(ClientType::Desktop, 'Laptop', [new DeviceScopeRequest('vault', ['vault:read'])], null, $firstTime, $owner);
         $devices->approve($this->request($grant->deviceCode), $this->user, null, ['vault'], ['vault']);
 
         $blocker = $this->otherConnection();
@@ -203,7 +203,7 @@ final class LinkedDevicePollDatabaseTest extends FunctionalTestCase
         $devices    = self::getContainer()->get(DeviceAuthorizationService::class);
         self::assertInstanceOf(DeviceAuthorizationService::class, $devices);
         $owner = (string) $this->user->getId();
-        $asked = array_map(static fn (string $family): DeviceScopeRequest => new DeviceScopeRequest($family, [$family === 'vault' ? 'vault:list' : 'chat:read']), $families);
+        $asked = array_map(static fn (string $family): DeviceScopeRequest => new DeviceScopeRequest($family, [$family === 'vault' ? 'vault:read' : 'chat:read']), $families);
         $grant = $devices->startFamilies(ClientType::Desktop, 'Laptop', $asked, null, $timeId, $owner);
         $devices->approve($this->request($grant->deviceCode), $this->user, null, $families, ['vault']);
 

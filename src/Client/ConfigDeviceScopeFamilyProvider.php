@@ -14,13 +14,14 @@ use function sprintf;
 
 /**
  * Since 2.2.0: the scope families of `client_api.device_flow.scope_families` (key => {label, scopes: {value: label}};
- * since 2.13.0 also `exchange` and `exchange_scopes`, both absent by default).
+ * since 2.13.0 also `exchange` and `exchange_scopes`, both absent by default; since 2.15.0 also `session_idle_ttl` and
+ * `session_absolute_ttl`, both null by default).
  * The value objects are built per call (stateless, FrankenPHP worker safe).
  */
 final readonly class ConfigDeviceScopeFamilyProvider implements DeviceScopeFamilyProviderInterface
 {
     /**
-     * @param array<string, array{label: string, scopes: array<string, string>, exchange?: string, exchange_scopes?: mixed}> $families
+     * @param array<string, array{label: string, scopes: array<string, string>, exchange?: string, exchange_scopes?: mixed, session_idle_ttl?: int|null, session_absolute_ttl?: int|null}> $families
      */
     public function __construct(private array $families = [])
     {
@@ -43,7 +44,7 @@ final readonly class ConfigDeviceScopeFamilyProvider implements DeviceScopeFamil
             if (!is_array($scopes) || (array_key_exists('exchange_scopes', $family) && $exchange !== DeviceFamilyExchange::Limited)) {
                 throw new InvalidArgumentException(sprintf('exchange_scopes of the device scope family "%s" must be a list of its scopes, set together with "exchange: limited".', $key));
             }
-            $families[] = new DeviceScopeFamily($key, $family['label'], $family['scopes'], $exchange, array_values($scopes));
+            $families[] = new DeviceScopeFamily($key, $family['label'], $family['scopes'], $exchange, array_values($scopes), $family['session_idle_ttl'] ?? null, $family['session_absolute_ttl'] ?? null);
         }
 
         return $families;

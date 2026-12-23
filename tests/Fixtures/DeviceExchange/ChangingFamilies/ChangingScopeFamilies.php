@@ -27,6 +27,6 @@ final class ChangingScopeFamilies implements DeviceScopeFamilyProviderInterface
             ($this->onRead)();
         }
         yield new DeviceScopeFamily('chat', 'Chat', ['chat:read' => 'Read your conversations']);
-        yield new DeviceScopeFamily('vault', 'Vault', ['vault:list' => 'List your items', 'vault:reveal' => 'Reveal a value'], $this->vault, $this->vault === DeviceFamilyExchange::Limited ? ['vault:list'] : []);
+        yield new DeviceScopeFamily('vault', 'Vault', ['vault:read' => 'List your items', 'vault:reveal' => 'Reveal a value'], $this->vault, $this->vault === DeviceFamilyExchange::Limited ? ['vault:read'] : []);
     }
 }

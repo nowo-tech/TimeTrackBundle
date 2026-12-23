@@ -215,7 +215,8 @@ person: every scope (the default), some scopes or nothing. No route, field or st
 - **`approval_required`**: the person may use this family, but this device needs their approval for it, or for the
   scopes asked. Offer "Approve this device for Vault in the browser" and start the device flow: `POST device/code` with
   `family` and `scopes` (or `families`) and the device's `time` token as Bearer link, then poll `device/token`. Asking the
-  exchange again gives the same answer: do not retry it.
+  exchange again gives the same answer: do not retry it. Since 2.15.0 the same answer also comes for a family whose
+  own session windows (idle time, cap) this device has used up: a new approval starts them again.
 - The other reasons come first and mean what they did: a person who may not use the family gets `not_allowed` or
   `feature_off`, a family the host does not register `unknown_family`. An approval would not help there.
 - **Fewer scopes than asked:** when only some scopes are given without an approval, the others are left out of the
@@ -423,7 +424,8 @@ Content-Type: application/json
     `ClientCapabilityRefusalReasonInterface` and says so);
   - `not_allowed`: anything else the provider refuses (role, permission, membership; a failing provider too);
   - `approval_required` (2.13): the person may use it, but only by approving this device
-    ([Changes in 2.13](#changes-in-213-families-that-need-an-approval)).
+    ([Changes in 2.13](#changes-in-213-families-that-need-an-approval)); since 2.15.0 also when the device has used up
+    the family's own session windows.
 
 `200`, `Cache-Control: no-store, private`, one answer per asked family, in the order asked:
 

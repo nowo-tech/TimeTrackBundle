@@ -10,6 +10,7 @@
 - [Device token exchange (2.9)](#device-token-exchange-29)
   - [Families the exchange may not give (2.13)](#families-the-exchange-may-not-give-213)
 - [Voiding imported time (2.9)](#voiding-imported-time-29)
+- [Session windows per family (2.15)](#session-windows-per-family-215)
 - [Sliding sessions and multi-family approval (2.7)](#sliding-sessions-and-multi-family-approval-27)
 - [Client capabilities (2.4)](#client-capabilities-24)
 - [Scope families and tenant context (2.2)](#scope-families-and-tenant-context-22)
@@ -58,7 +59,7 @@ Threat model of the client API (1.9 contract v0.2, 1.10 contract v0.3):
 
 | Threat | Mitigation |
 | ------ | ---------- |
-| Stolen session token | SHA-256 at rest; short TTL (`clients.token_ttl`); since 2.7.0, only when the host turns on `clients.session_sliding` (off by default), the expiry slides while used, capped at `clients.session_absolute_ttl` after issue, and only for a request that passed every check; never logged nor put in audit events; per-request user checker on the token's user (since 1.29, `client_api.user_checker`, on by default: disabled, locked or expired account → `401` and the token is deleted; also before login and device exchange; refuses nothing with Symfony's default `InMemoryUserChecker`, which the build logs, `required: true` fails it); per-request `ClientCredentialStateInterface` (revoked credential, disabled user, sign out everywhere after `issuedAt` → `401`); `ClientTokenRevoker::revokeByCredential()` on credential deletion (since 2.9.0, with the device token exchange on, it ends every family token of the device of a revoked time credential); `ClientTokenRevoker::revokeById()` (1.34.0) for one session (owner or admin roles, unknown and foreign ids answer alike); logout |
+| Stolen session token | SHA-256 at rest; short TTL (`clients.token_ttl`); since 2.7.0, only when the host turns on `clients.session_sliding` (off by default), the expiry slides while used, capped at `clients.session_absolute_ttl` after issue, and only for a request that passed every check; since 2.15.0 a family may set a shorter idle window and cap, also applied to its tokens issued earlier; never logged nor put in audit events; per-request user checker on the token's user (since 1.29, `client_api.user_checker`, on by default: disabled, locked or expired account → `401` and the token is deleted; also before login and device exchange; refuses nothing with Symfony's default `InMemoryUserChecker`, which the build logs, `required: true` fails it); per-request `ClientCredentialStateInterface` (revoked credential, disabled user, sign out everywhere after `issuedAt` → `401`); `ClientTokenRevoker::revokeByCredential()` on credential deletion (since 2.9.0, with the device token exchange on, it ends every family token of the device of a revoked time credential); `ClientTokenRevoker::revokeById()` (1.34.0) for one session (owner or admin roles, unknown and foreign ids answer alike); logout |
 | Second hidden token list | Tokens are not listed to users; the host credential list is the only one (device approval creates a host credential through `ClientCredentialMinterInterface`) |
 | Over-privileged client | Fixed scopes per token (`timer:read`, `timer:write`, `tasks:read`, `entries:read`), checked per endpoint (`403 insufficient_scope`); no write access to entries. Scopes fail closed: only an absent list grants every scope; an empty list or an unknown / misspelled / future scope is refused (`400 invalid_scope` on `device/code`, `InvalidArgumentException` from `ClientAuthResult::success()`), and a stored list is never widened (tokens issued before 1.9, without stored scopes, keep every scope) |
 | IDOR on tasks | `TaskAccessPolicyInterface::mayTrack()` per `timer/start` / `timer/switch`, deny by default; missing and foreign task → same `403 task_forbidden` |
@@ -330,6 +331,42 @@ no total; only an explicit restore makes it count again.
 - **Events** (`TimeEntryVoidedEvent`, `TimeEntryUnvoidedEvent`, `ImportedTimeEntriesVoidedEvent`) carry ids, counts and
   the reason the manager typed (the host should store its length, not the text, if it audits off-site); never a
   description, a task title or a person's name.
+
+## Session windows per family (2.15)
+
+- **Shorter windows for a sensitive family.** Since 2.15.0 a family may set its own idle window and cap
+  (`scope_families.<key>.session_idle_ttl`, `session_absolute_ttl`; e.g. `vault`: 7 days unused, 30 days after
+  approval). They only shorten: the shorter of the family value and the `clients.*` value is used, so a mistake in a
+  family window never lengthens a token. Unset, nothing changes.
+- **Applied everywhere a token is accepted.** At issue (device flow and device token exchange), on each slide (the
+  same conditional update, only forward) and on each request: `ClientAuthService::findToken()` refuses a token past
+  its family's cap, or unused for longer than its family's idle window, with the same `401 invalid_token` as an
+  unknown or expired token (no oracle). The check is computed from the row on each request; nothing is kept between
+  requests (worker mode).
+- **Per device, not per token (exchange).** With `device_flow.exchange` on and the family's `exchange` not `denied`, a
+  device can get a new token of the family from its `time` token. Such a token inherits the start of the device's
+  session of the family (`origin_issued_at`: the latest start among the device's live tokens of the family; without
+  any, the start of the `time` token) and the device's last use of the family. The cap counts from that start and the
+  idle window from that last use, so the exchange never starts the windows again. Past them the exchange answers
+  `approval_required` for the family, mints nothing and keeps the device's tokens of the family, so a second exchange
+  answers the same. Only an approval (device flow) starts a new session of the family. Residual: once the device's
+  last token of the family has been purged, an exchange starts a new idle window (never a new cap, which still counts
+  from the `time` token's start). For a limit that only an approval resets, set the family's `exchange: denied`.
+- **Only accepted requests count as use.** The last-used time is written only for a request that passed every check
+  (account, credential, rate limit, family, scope, context, module): a client that keeps calling with a refused token
+  (`403 module_forbidden`, `insufficient_scope`, `429`) never keeps a family's idle window open.
+- **Tokens issued earlier.** A window set or shortened later applies at once to the family's existing tokens: they are
+  refused once past it, without a migration or a revocation. Their stored expiry is not rewritten (no write on read),
+  so session lists and `purgeExpired()` still use it; revoke them if the list must show the change at once. Rows from
+  before 2.15 carry no start: their own issue time counts.
+- **Idle time.** The last use is refreshed at most every 5 minutes, so the idle window is counted from up to
+  5 minutes earlier (a token is refused early, never late). A family idle window is therefore at least 600 s: a
+  shorter one would end tokens in active use between two refreshes. A token never used counts from its issue time.
+- **Registry failures fail closed.** A provider that throws while a token of its family is checked refuses the token
+  (`401 invalid_token`, logged once at error level with the family and the exception class, never the token or the
+  person); the expiry does not slide. A token of `time` never asks the registry.
+- **Not affected.** The `time` family and the desktop update credential keep their own lifetimes; a family that is no
+  longer registered keeps its stored expiry (its requests are refused for the family anyway).
 
 ## Sliding sessions and multi-family approval (2.7)
 
