@@ -751,6 +751,11 @@ yield new DeviceScopeFamily('vault', 'Vault', $vaultScopes, DeviceFamilyExchange
 - Tokens issued before you set or shortened a window follow it at once (see [SECURITY](SECURITY.md#session-windows-per-family-215)).
 - `ClientAuthService::effectiveExpiryOf($token)` gives the time a token stops being accepted, for a session list of
   your own.
+- With the exchange allowed for the family, a token it mints keeps the device's start and last use of the family:
+  past the windows the exchange answers `approval_required` for it, and the client starts the device flow.
+- `session_idle_ttl` is at least 600 s (the last use is refreshed every 5 minutes at most).
+- A provider is asked on every request of a token of its family: keep it cheap and free of I/O that can fail. If it
+  throws, the token is refused (`401 invalid_token`) and the failure is logged.
 
 ### What the token exchange may give (2.13)
 

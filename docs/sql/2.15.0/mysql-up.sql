@@ -1,0 +1,2 @@
+-- TimeTrackBundle 2.15.0, MySQL 8.4, default table prefix. Session windows per scope family (Beacon spec 318, audit ZPH-1): one nullable column on the client tokens with the start of the device's session of the family, carried by the tokens the device token exchange mints. Existing rows keep NULL (their issue time counts). No row is rewritten.
+ALTER TABLE time_track_client_tokens ADD origin_issued_at DATETIME DEFAULT NULL, ALGORITHM=INSTANT;

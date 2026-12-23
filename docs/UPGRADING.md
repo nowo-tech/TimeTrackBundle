@@ -3,6 +3,8 @@
 ## Table of contents
 
 - [To 2.15.0](#to-2150)
+  - [Schema (2.15.0)](#schema-2150)
+  - [What changes (2.15.0)](#what-changes-2150)
 - [To 2.14.0](#to-2140)
 - [To 2.13.0](#to-2130)
 - [To 2.12.2](#to-2122)
@@ -156,17 +158,110 @@
 
 ## To 2.15.0
 
-From **2.14.0** (no schema change). Nothing changes until a family sets one of the new keys.
+From **2.14.0**. One nullable column; nothing else changes until a family sets one of the new keys.
 
-- **New, optional:** `client_api.device_flow.scope_families.<key>.session_idle_ttl` and `session_absolute_ttl`
-  (seconds, 60 to 315360000), and the matching optional arguments `sessionIdleTtl` / `sessionAbsoluteTtl` of
-  `DeviceScopeFamily` for providers. They only shorten the `clients.*` windows for that family
+### Schema (2.15.0)
+
+Apply the reference scripts of `docs/sql/2.15.0` **before you deploy 2.15.0** (default table prefix; adapt it if you
+changed `table_prefix`): the 2.15 code reads the column on every token. They add one nullable column,
+`origin_issued_at`, to `time_track_client_tokens`: the start of the device's session of a family, carried by the tokens
+the device token exchange mints for a family with its own windows. Existing rows keep NULL (their issue time counts); no
+row is rewritten. A Doctrine Migrations host can copy `demo/symfony8/migrations/Version20261223000000.php` (MySQL). To
+roll back, deploy 2.14 first, then run the down script.
+
+MySQL 8.4 (`mysql-up.sql`):
+
+```sql
+-- TimeTrackBundle 2.15.0, MySQL 8.4, default table prefix. Session windows per scope family (Beacon spec 318, audit ZPH-1): one nullable column on the client tokens with the start of the device's session of the family, carried by the tokens the device token exchange mints. Existing rows keep NULL (their issue time counts). No row is rewritten.
+ALTER TABLE time_track_client_tokens ADD origin_issued_at DATETIME DEFAULT NULL, ALGORITHM=INSTANT;
+```
+
+Rollback (`mysql-down.sql`):
+
+```sql
+-- TimeTrackBundle 2.15.0 rollback to 2.14, MySQL 8.4. Drops the carried start: a token minted by an exchange then counts its family's cap from its own issue time (2.15 code needs the column: roll the code back first).
+ALTER TABLE time_track_client_tokens DROP origin_issued_at;
+```
+
+MariaDB 10.6+ / 11.4 (`mariadb-up.sql`):
+
+```sql
+-- TimeTrackBundle 2.15.0, MariaDB 10.6+ / 11.4, default table prefix. Session windows per scope family (Beacon spec 318, audit ZPH-1): one nullable column on the client tokens with the start of the device's session of the family, carried by the tokens the device token exchange mints. Existing rows keep NULL (their issue time counts). No row is rewritten.
+ALTER TABLE time_track_client_tokens ADD origin_issued_at DATETIME DEFAULT NULL, ALGORITHM=INSTANT;
+```
+
+Rollback (`mariadb-down.sql`):
+
+```sql
+-- TimeTrackBundle 2.15.0 rollback to 2.14, MariaDB 10.6+ / 11.4. Drops the carried start: a token minted by an exchange then counts its family's cap from its own issue time (2.15 code needs the column: roll the code back first).
+ALTER TABLE time_track_client_tokens DROP origin_issued_at;
+```
+
+PostgreSQL 16 (`postgresql-up.sql`):
+
+```sql
+-- TimeTrackBundle 2.15.0, PostgreSQL 16 (default table prefix). Session windows per scope family (Beacon spec 318, audit ZPH-1): one nullable column on the client tokens with the start of the device's session of the family, carried by the tokens the device token exchange mints. Existing rows keep NULL (their issue time counts). No row is rewritten. Adding a nullable column is metadata-only. Run with psql.
+\set ON_ERROR_STOP on
+BEGIN;
+ALTER TABLE time_track_client_tokens ADD origin_issued_at TIMESTAMP(0) WITHOUT TIME ZONE DEFAULT NULL;
+COMMIT;
+```
+
+Rollback (`postgresql-down.sql`):
+
+```sql
+-- TimeTrackBundle 2.15.0 rollback to 2.14, PostgreSQL 16. Drops the carried start: a token minted by an exchange then counts its family's cap from its own issue time (2.15 code needs the column: roll the code back first). Run with psql.
+\set ON_ERROR_STOP on
+BEGIN;
+ALTER TABLE time_track_client_tokens DROP COLUMN origin_issued_at;
+COMMIT;
+```
+
+SQLite 3.35+ (`sqlite-up.sql`):
+
+```sql
+-- TimeTrackBundle 2.15.0, SQLite 3.35+ (default table prefix). Session windows per scope family (Beacon spec 318, audit ZPH-1): one nullable column on the client tokens with the start of the device's session of the family, carried by the tokens the device token exchange mints. Existing rows keep NULL (their issue time counts). No row is rewritten. ADD COLUMN needs no table rebuild. Run with the sqlite3 CLI.
+.bail on
+BEGIN;
+ALTER TABLE time_track_client_tokens ADD COLUMN origin_issued_at DATETIME DEFAULT NULL;
+COMMIT;
+```
+
+Rollback (`sqlite-down.sql`):
+
+```sql
+-- TimeTrackBundle 2.15.0 rollback to 2.14, SQLite 3.35+. Drops the carried start: a token minted by an exchange then counts its family's cap from its own issue time (2.15 code needs the column: roll the code back first). Run with the sqlite3 CLI.
+.bail on
+BEGIN;
+ALTER TABLE time_track_client_tokens DROP COLUMN origin_issued_at;
+COMMIT;
+```
+
+### What changes (2.15.0)
+
+- **New, optional:** `client_api.device_flow.scope_families.<key>.session_idle_ttl` (600 s to 315360000 s) and
+  `session_absolute_ttl` (60 s to 315360000 s), and the matching optional arguments `sessionIdleTtl` /
+  `sessionAbsoluteTtl` of `DeviceScopeFamily` for providers. They only shorten the `clients.*` windows for that family
   ([CONFIGURATION](CONFIGURATION.md#session-windows-of-a-family-215)).
+- **Per device, also through the exchange:** a token the device token exchange mints for such a family inherits the
+  start of the device's session of the family and the device's last use of it. Past the family's windows the exchange
+  answers `approval_required` for the family and keeps the device's tokens of it; the device needs an approval.
 - **Existing tokens:** once a family sets a window, its tokens already issued are refused when they are past it (cap
-  counted from the issue time, idle time from the last use). Expect those devices to sign in again; no migration and
-  no revocation are needed. Their stored expiry is not rewritten.
+  counted from the issue time, or from the carried start; idle time from the last use). Expect those devices to sign in
+  again; no revocation is needed. Their stored expiry is not rewritten. Rows from before 2.15 have no carried start:
+  their own issue time counts, and their next exchange carries the time token's start, which is never later.
+- **Last use:** since 2.15.0 the client API writes a token's last-used time only for a request that passed every check
+  (account, credential, rate limit, family, scope, context, module). A refused request (`401`, `403`, `429`) no longer
+  moves it. Session lists therefore show the last accepted request.
+- **Family registry failures:** a provider that throws while a token of its family is checked now refuses the token
+  (`401 invalid_token`, logged once at error level) instead of failing the request. Keep providers cheap and free of I/O
+  that can fail.
 - **API:** `ClientAuthService` gains an optional last constructor argument (`$families`, the family registry; wired by
-  the bundle) and `effectiveExpiryOf()`. A hand-built `ClientAuthService` without the registry keeps the 2.14 windows.
+  the bundle), `effectiveExpiryOf()`, `exchangeLineage()`, and two optional last arguments of `issueFamilyToken()`
+  (`$originIssuedAt`, `$lastUsedAt`). `ClientToken` gains `getOriginIssuedAt()` / `getSessionOriginAt()` and two
+  optional last constructor arguments; `ClientSessionRecord` gains `issuedAt`, `lastUsedAt` and `originIssuedAt`
+  (null when a custom store does not read them: such sessions are not counted, and the exchange falls back to the time
+  token's start). A hand-built `ClientAuthService` without the registry keeps the 2.14 windows.
 - **Docs:** the Vault scope in the examples is `vault:read` (2.14.0 already changed USAGE and CONFIGURATION; the test
   fixtures follow now).
 

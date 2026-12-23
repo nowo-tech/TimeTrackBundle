@@ -16,6 +16,8 @@
         <id name="id" type="string" column="id" length="36"/>
         <field name="createdAt" type="datetime_immutable" column="created_at"/>
         <field name="lastUsedAt" type="datetime_immutable" column="last_used_at" nullable="true"/>
+        <!-- Since 2.15.0 (audit ZPH-1): when the device's session of the family began (docs/sql/2.15.0). -->
+        <field name="originIssuedAt" type="datetime_immutable" column="origin_issued_at" nullable="true"/>
         <field name="scopes" type="json" column="scopes" nullable="true"/>
         <field name="scopeFamily" type="string" column="scope_family" length="32">
             <options>

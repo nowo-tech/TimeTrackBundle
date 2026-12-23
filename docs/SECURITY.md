@@ -340,14 +340,31 @@ no total; only an explicit restore makes it count again.
   family window never lengthens a token. Unset, nothing changes.
 - **Applied everywhere a token is accepted.** At issue (device flow and device token exchange), on each slide (the
   same conditional update, only forward) and on each request: `ClientAuthService::findToken()` refuses a token past
-  its family's cap after the issue time, or unused for longer than its family's idle window, with the same
-  `401 invalid_token` as an unknown or expired token (no oracle). The check is computed from the row on each request;
-  nothing is kept between requests (worker mode).
+  its family's cap, or unused for longer than its family's idle window, with the same `401 invalid_token` as an
+  unknown or expired token (no oracle). The check is computed from the row on each request; nothing is kept between
+  requests (worker mode).
+- **Per device, not per token (exchange).** With `device_flow.exchange` on and the family's `exchange` not `denied`, a
+  device can get a new token of the family from its `time` token. Such a token inherits the start of the device's
+  session of the family (`origin_issued_at`: the latest start among the device's live tokens of the family; without
+  any, the start of the `time` token) and the device's last use of the family. The cap counts from that start and the
+  idle window from that last use, so the exchange never starts the windows again. Past them the exchange answers
+  `approval_required` for the family, mints nothing and keeps the device's tokens of the family, so a second exchange
+  answers the same. Only an approval (device flow) starts a new session of the family. Residual: once the device's
+  last token of the family has been purged, an exchange starts a new idle window (never a new cap, which still counts
+  from the `time` token's start). For a limit that only an approval resets, set the family's `exchange: denied`.
+- **Only accepted requests count as use.** The last-used time is written only for a request that passed every check
+  (account, credential, rate limit, family, scope, context, module): a client that keeps calling with a refused token
+  (`403 module_forbidden`, `insufficient_scope`, `429`) never keeps a family's idle window open.
 - **Tokens issued earlier.** A window set or shortened later applies at once to the family's existing tokens: they are
   refused once past it, without a migration or a revocation. Their stored expiry is not rewritten (no write on read),
-  so session lists and `purgeExpired()` still use it; revoke them if the list must show the change at once.
+  so session lists and `purgeExpired()` still use it; revoke them if the list must show the change at once. Rows from
+  before 2.15 carry no start: their own issue time counts.
 - **Idle time.** The last use is refreshed at most every 5 minutes, so the idle window is counted from up to
-  5 minutes earlier (a token is refused early, never late). A token never used counts from its issue time.
+  5 minutes earlier (a token is refused early, never late). A family idle window is therefore at least 600 s: a
+  shorter one would end tokens in active use between two refreshes. A token never used counts from its issue time.
+- **Registry failures fail closed.** A provider that throws while a token of its family is checked refuses the token
+  (`401 invalid_token`, logged once at error level with the family and the exception class, never the token or the
+  person); the expiry does not slide. A token of `time` never asks the registry.
 - **Not affected.** The `time` family and the desktop update credential keep their own lifetimes; a family that is no
   longer registered keeps its stored expiry (its requests are refused for the family anyway).
 

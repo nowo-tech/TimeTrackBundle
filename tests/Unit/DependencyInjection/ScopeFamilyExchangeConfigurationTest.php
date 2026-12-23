@@ -80,7 +80,8 @@ final class ScopeFamilyExchangeConfigurationTest extends TestCase
         yield 'an empty list without limited' => [['exchange_scopes' => []]];
         yield 'a null list with allowed' => [['exchange' => 'allowed', 'exchange_scopes' => null]];
         yield 'a list with denied' => [['exchange' => 'denied', 'exchange_scopes' => ['vault:read']]];
-        yield 'an idle window under a minute' => [['session_idle_ttl' => 59]];
+        yield 'an idle window under ten minutes' => [['session_idle_ttl' => 599]];
+        yield 'a cap under a minute' => [['session_absolute_ttl' => 59]];
         yield 'a cap over ten years' => [['session_absolute_ttl' => 315_360_001]];
         yield 'an idle window that is not a number' => [['session_idle_ttl' => '7 days']];
     }

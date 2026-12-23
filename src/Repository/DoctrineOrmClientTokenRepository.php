@@ -43,7 +43,7 @@ final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepo
     public const REMOVE_PASSES = 10;
 
     /** Since 2.10.0: the scalar columns of a session read (never the token hash). */
-    private const SESSION_COLUMNS = ['t.id AS id', 'IDENTITY(t.user) AS ownerId', 't.credentialId AS credentialId', 't.clientType AS clientType', 't.scopeFamily AS scopeFamily', 't.deviceKey AS deviceKey', 't.scopes AS scopes', 't.expiresAt AS expiresAt'];
+    private const SESSION_COLUMNS = ['t.id AS id', 'IDENTITY(t.user) AS ownerId', 't.credentialId AS credentialId', 't.clientType AS clientType', 't.scopeFamily AS scopeFamily', 't.deviceKey AS deviceKey', 't.scopes AS scopes', 't.expiresAt AS expiresAt', 't.createdAt AS issuedAt', 't.lastUsedAt AS lastUsedAt', 't.originIssuedAt AS originIssuedAt'];
 
     /**
      * Receives the entity manager, the registry (worker-mode recovery) and the clock.
@@ -516,6 +516,9 @@ final readonly class DoctrineOrmClientTokenRepository implements ClientTokenRepo
             is_string($row['deviceKey'] ?? null) ? $row['deviceKey'] : null,
             is_array($row['scopes'] ?? null) ? array_values(array_filter($row['scopes'], is_string(...))) : null,
             ($row['expiresAt'] ?? null) instanceof DateTimeImmutable ? $row['expiresAt'] : null,
+            ($row['issuedAt'] ?? null) instanceof DateTimeImmutable ? $row['issuedAt'] : null,
+            ($row['lastUsedAt'] ?? null) instanceof DateTimeImmutable ? $row['lastUsedAt'] : null,
+            ($row['originIssuedAt'] ?? null) instanceof DateTimeImmutable ? $row['originIssuedAt'] : null,
         );
     }
 }

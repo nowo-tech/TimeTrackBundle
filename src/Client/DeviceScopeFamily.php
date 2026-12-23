@@ -41,6 +41,12 @@ final readonly class DeviceScopeFamily
     /** Since 2.15.0: the shortest session window of a family (as `clients.session_idle_ttl`). */
     public const SESSION_TTL_MIN = ClientApiSettings::SESSION_TTL_MIN;
 
+    /**
+     * Since 2.15.0 (audit ZPH-3): the shortest idle window of a family. The last use is refreshed at most every 300 s,
+     * so a shorter window would end tokens in active use between two refreshes; 600 s leaves one full refresh interval.
+     */
+    public const SESSION_IDLE_TTL_MIN = 600;
+
     /** Since 2.15.0: the longest session window of a family (10 years, as `clients.session_absolute_ttl`). */
     public const SESSION_TTL_MAX = ClientApiSettings::SESSION_TTL_MAX;
 
@@ -53,7 +59,7 @@ final readonly class DeviceScopeFamily
      * @param array<string, string> $scopes Scope value => label shown on the approval page, at least one
      * @param DeviceFamilyExchange $exchange Since 2.13.0: what the device token exchange may give of the family (default: every scope)
      * @param list<string> $exchangeScopes Since 2.13.0: the scopes it may give when `$exchange` is {@see DeviceFamilyExchange::Limited} (then at least one, all of the family); empty otherwise
-     * @param int|null $sessionIdleTtl Since 2.15.0: idle window of the family's tokens in seconds ({@see self::SESSION_TTL_MIN} to {@see self::SESSION_TTL_MAX}); null = `clients.session_idle_ttl`. It only shortens: the token uses the shorter of the two
+     * @param int|null $sessionIdleTtl Since 2.15.0: idle window of the family's tokens in seconds ({@see self::SESSION_IDLE_TTL_MIN} to {@see self::SESSION_TTL_MAX}); null = `clients.session_idle_ttl`. It only shortens: the token uses the shorter of the two
      * @param int|null $sessionAbsoluteTtl Since 2.15.0: lifetime cap of the family's tokens after their issue time in seconds (same bounds); null = `clients.session_absolute_ttl` (with `session_sliding`) or `clients.token_ttl`. It only shortens
      *
      * @throws InvalidArgumentException On a malformed key, label or scope, exchange scopes that do not fit `$exchange` or the family, or (since 2.15.0) a session window out of bounds
@@ -91,9 +97,10 @@ final readonly class DeviceScopeFamily
                 throw new InvalidArgumentException(sprintf('The exchange scope "%s" is not a scope of the device scope family "%s".', is_string($scope) ? $scope : get_debug_type($scope), $key));
             }
         }
-        foreach (['session_idle_ttl' => $sessionIdleTtl, 'session_absolute_ttl' => $sessionAbsoluteTtl] as $name => $seconds) {
-            if ($seconds !== null && ($seconds < self::SESSION_TTL_MIN || $seconds > self::SESSION_TTL_MAX)) {
-                throw new InvalidArgumentException(sprintf('The %s of the device scope family "%s" must be %d to %d seconds.', $name, $key, self::SESSION_TTL_MIN, self::SESSION_TTL_MAX));
+        $windows = ['session_idle_ttl' => [$sessionIdleTtl, self::SESSION_IDLE_TTL_MIN], 'session_absolute_ttl' => [$sessionAbsoluteTtl, self::SESSION_TTL_MIN]];
+        foreach ($windows as $name => [$seconds, $min]) {
+            if ($seconds !== null && ($seconds < $min || $seconds > self::SESSION_TTL_MAX)) {
+                throw new InvalidArgumentException(sprintf('The %s of the device scope family "%s" must be %d to %d seconds.', $name, $key, $min, self::SESSION_TTL_MAX));
             }
         }
     }

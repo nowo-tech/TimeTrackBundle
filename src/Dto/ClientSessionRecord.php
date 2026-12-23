@@ -24,6 +24,9 @@ final readonly class ClientSessionRecord
      * @param list<string>|null $scopes Since 2.13.0: granted scope values as stored (null = not read, or a `time` token
      *                                  issued without a scope list)
      * @param DateTimeImmutable|null $expiresAt Since 2.13.0: expiry of the session (null = not read)
+     * @param DateTimeImmutable|null $issuedAt Since 2.15.0: issue time of the session (null = not read)
+     * @param DateTimeImmutable|null $lastUsedAt Since 2.15.0: last use of the session (null = never used, or not read)
+     * @param DateTimeImmutable|null $originIssuedAt Since 2.15.0: when the device's session of the family began, as stored (null = at its issue, or not read)
      */
     public function __construct(
         public string $id,
@@ -34,6 +37,9 @@ final readonly class ClientSessionRecord
         public ?string $deviceKey = null,
         public ?array $scopes = null,
         public ?DateTimeImmutable $expiresAt = null,
+        public ?DateTimeImmutable $issuedAt = null,
+        public ?DateTimeImmutable $lastUsedAt = null,
+        public ?DateTimeImmutable $originIssuedAt = null,
     ) {
     }
 }

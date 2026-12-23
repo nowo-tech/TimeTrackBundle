@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - [[Unreleased]](#unreleased)
   - [Added (2.15.0, unreleased)](#added-2150-unreleased)
+  - [Changed (2.15.0, unreleased)](#changed-2150-unreleased)
   - [Documentation (2.15.0, unreleased)](#documentation-2150-unreleased)
 - [[2.14.0] - 2026-12-23](#2140---2026-12-23)
   - [Fixed (2.14.0, unreleased)](#fixed-2140-unreleased)
@@ -365,10 +366,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exchange, sliding on or off), on each slide and on each request, also to the family's tokens issued earlier, which
   answer `401 invalid_token` once past them. `ClientAuthService::effectiveExpiryOf()` gives the time a token stops
   being accepted.
+- The windows hold per device through the device token exchange (audit ZPH-1): a minted token inherits the start of
+  the device's session of the family (new nullable column `origin_issued_at`, docs/sql/2.15.0) and its last use; past
+  the windows the exchange answers `approval_required` and keeps the device's tokens of the family.
+
+### Changed (2.15.0, unreleased)
+
+- The client API writes a token's last-used time only for a request that passed every check (audit ZPH-2); refused
+  requests no longer move it.
+- A family's `session_idle_ttl` is at least 600 s (audit ZPH-3).
+- A family provider that throws while a token is checked refuses the token with `401 invalid_token` and logs the
+  failure once (audit ZPH-5), instead of failing the request.
 
 ### Documentation (2.15.0, unreleased)
 
-- CONFIGURATION, SECURITY and USAGE: session windows per family; UPGRADING "To 2.15.0".
+- CONFIGURATION, SECURITY and USAGE: session windows per family, per device through the exchange; UPGRADING "To 2.15.0" with the schema scripts for MySQL, MariaDB, PostgreSQL and SQLite.
 - The Vault scope in the test fixtures is `vault:read`, as in the docs (K3).
 
 ## [2.14.0] - 2026-12-23

@@ -1150,8 +1150,8 @@ final class Configuration implements ConfigurationInterface
                                     ->end()
                                     // Since 2.15.0. No default: a family that sets neither uses the clients.* windows, as up to 2.14.
                                     ->integerNode('session_idle_ttl')
-                                        ->info('Since 2.15.0: idle window in seconds of this family\'s tokens (60 s to 10 years). Unset = clients.session_idle_ttl. It only shortens: the token uses the shorter of the two. With clients.session_sliding off the token never slides, so it expires at the latest this long after its issue.')
-                                        ->min(DeviceScopeFamily::SESSION_TTL_MIN)
+                                        ->info('Since 2.15.0: idle window in seconds of this family\'s tokens (600 s to 10 years: the last use is refreshed at most every 5 minutes, so a shorter window would end tokens in active use). Unset = clients.session_idle_ttl. It only shortens: the token uses the shorter of the two. With clients.session_sliding off the token never slides, so it expires at the latest this long after its issue.')
+                                        ->min(DeviceScopeFamily::SESSION_IDLE_TTL_MIN)
                                         ->max(DeviceScopeFamily::SESSION_TTL_MAX)
                                     ->end()
                                     ->integerNode('session_absolute_ttl')

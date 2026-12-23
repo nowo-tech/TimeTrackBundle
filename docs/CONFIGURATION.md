@@ -358,14 +358,19 @@ by default: the family's tokens then use the `clients.*` windows, as up to 2.14.
 
 | Key | Default | Description |
 |---|---|---|
-| `client_api.device_flow.scope_families.<key>.session_idle_ttl` | unset | Idle window of the family's tokens (seconds, 60 to 315360000). Used when shorter than `clients.session_idle_ttl`. It also bounds the expiry at issue. With `clients.session_sliding` off the token never slides, so it expires at the latest this long after its issue |
+| `client_api.device_flow.scope_families.<key>.session_idle_ttl` | unset | Idle window of the family's tokens (seconds, 600 to 315360000: the last use is refreshed at most every 5 minutes, so a shorter window would end tokens in active use). Used when shorter than `clients.session_idle_ttl`. It also bounds the expiry at issue. With `clients.session_sliding` off the token never slides, so it expires at the latest this long after its issue |
 | `client_api.device_flow.scope_families.<key>.session_absolute_ttl` | unset | Cap of the family's tokens after their issue time (seconds, 60 to 315360000), with `clients.session_sliding` on or off. Used when shorter than `clients.session_absolute_ttl` (sliding) and `clients.token_ttl` |
 
 A family window only shortens a token: it is never used when the `clients.*` value is shorter. It applies at issue
 (device flow, device token exchange), on each slide, and on each request: a token is refused (`401 invalid_token`) once
 it is past the family's cap after its issue time, or unused for longer than the family's idle window. This also
-covers tokens issued before the window was set or shortened: no migration and no revocation are needed. The stored
-expiry of such a token is not rewritten, so session lists show it until the token is purged.
+covers tokens issued before the window was set or shortened: no revocation is needed. The stored expiry of such a token
+is not rewritten, so session lists show it until the token is purged.
+
+With the device token exchange (`device_flow.exchange`) allowed for the family, the windows hold for the device: a
+token the exchange mints inherits the start of the device's session of the family and its last use (column
+`origin_issued_at`, [UPGRADING](UPGRADING.md#schema-2150)). Past the windows the exchange answers `approval_required`
+for the family and the device needs an approval. Set `exchange: denied` when only an approval may give the family.
 
 ```yaml
 nowo_time_track:
