@@ -12,6 +12,8 @@ use Nowo\TimeTrackBundle\Client\ClientApiAuditor;
 use Nowo\TimeTrackBundle\Client\ClientApiRateLimiter;
 use Nowo\TimeTrackBundle\Client\ClientCapabilitiesProviderInterface;
 use Nowo\TimeTrackBundle\Client\ClientCapabilitiesResolver;
+use Nowo\TimeTrackBundle\Client\ClientScopeVisibilityInterface;
+use Nowo\TimeTrackBundle\Client\ClientScopeVisibilityResolver;
 use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentials;
 use Nowo\TimeTrackBundle\Client\DeviceCredentialRequest;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamily;
@@ -131,6 +133,9 @@ final readonly class DeviceAuthorizationService
 
     private ClockInterface $clock;
 
+    /** Since 2.16.0: the host's scope visibility, fail closed. */
+    private ClientScopeVisibilityResolver $scopeVisibility;
+
     /**
      * @param int $codeTtlSeconds Lifetime of a request (`expiresIn`)
      * @param int $intervalSeconds Minimum polling interval (`interval`; faster polls get `slow_down`)
@@ -142,6 +147,7 @@ final readonly class DeviceAuthorizationService
      * @param DeviceScopeFamilyRegistry $families Since 2.2.0: the registered families, re-checked at approval and exchange (audit ZBV-L1)
      * @param ClientCapabilitiesResolver|null $capabilities Since 2.4.0: whether the user may be granted the family, asked at approval and exchange (null = always)
      * @param ClientTokenRepositoryInterface|null $tokens Since 2.13.0 (audit ZOD-L1): the token store, asked whether the device that linked a request still has a session when it implements {@see DeviceClientTokenRepositoryInterface} (otherwise not checked)
+     * @param ClientScopeVisibilityInterface|null $scopeVisibility Since 2.16.0: which requested scopes the person may hold, asked by the approval page and again by {@see self::approve()} under the lock (null = every scope)
      */
     public function __construct(
         private DeviceAuthorizationRepositoryInterface $repository,
@@ -162,9 +168,11 @@ final readonly class DeviceAuthorizationService
         private LoggerInterface $logger = new NullLogger(),
         private ?ClientCapabilitiesResolver $capabilities = null,
         private ?ClientTokenRepositoryInterface $tokens = null,
+        ?ClientScopeVisibilityInterface $scopeVisibility = null,
     ) {
-        $this->clock          = $clock ?? new NativeClock();
-        $this->userReferences = $userReferences ?? new PassThroughUserReferenceResolver();
+        $this->scopeVisibility = new ClientScopeVisibilityResolver($scopeVisibility, $this->logger);
+        $this->clock           = $clock ?? new NativeClock();
+        $this->userReferences  = $userReferences ?? new PassThroughUserReferenceResolver();
     }
 
     /**
@@ -255,11 +263,38 @@ final readonly class DeviceAuthorizationService
      * Since 2.7.0: the offered families of a request the user may approve now: still registered with every scope, and
      * grantable to the user. An approval page shows one checkbox per family returned (empty: nothing to approve).
      *
+     * Since 2.16.0 each family holds only the scopes the person may hold ({@see self::visibleScopesOf()}), and a family
+     * with none left is not returned. Show these scopes, not the request's: {@see self::approve()} grants no other.
+     *
      * @return list<DeviceScopeRequest>
      */
     public function approvableFamilies(DeviceAuthorization $authorization, object $user): array
     {
-        return array_values(array_filter($authorization->getOfferedFamilies(), fn (DeviceScopeRequest $family): bool => $this->grantRefusal($user, $family) === null));
+        $approvable = [];
+        foreach ($authorization->getOfferedFamilies() as $family) {
+            if ($this->grantRefusal($user, $family) !== null) {
+                continue;
+            }
+            $visible = $this->visibleScopesOf($user, $family);
+            if ($visible !== []) {
+                $approvable[] = new DeviceScopeRequest($family->family, $visible);
+            }
+        }
+
+        return $approvable;
+    }
+
+    /**
+     * Since 2.16.0 (Beacon 2026-12-23): the scopes of a family request the person may hold
+     * ({@see ClientScopeVisibilityInterface}), in the order asked; never a scope the request does not ask for. Fail
+     * closed: a failing host check, or a user without an id, hides every scope (the failure is logged without the
+     * person).
+     *
+     * @return list<string>
+     */
+    public function visibleScopesOf(object $user, DeviceScopeRequest $family): array
+    {
+        return $this->scopeVisibility->visibleScopes($user, $family->family, $family->scopes);
     }
 
     /**
@@ -370,6 +405,13 @@ final readonly class DeviceAuthorizationService
      * `$confirmed` only what the person ticked or answered for that very family — never the list of families they may use
      * or the list the device asked for.
      *
+     * Since 2.16.0 (Beacon 2026-12-23), under the same lock, each family keeps only the scopes the person may hold
+     * ({@see self::visibleScopesOf()}, {@see ClientScopeVisibilityInterface}): the request is saved with those scopes, the
+     * host credential and the token get no other. A family with no visible scope left (or whose check failed) is refused
+     * with {@see DeviceAuthorizationRefusedException::FAMILY_NOT_GRANTED}, like one the person may not use. With
+     * `$shownScopes` (audit ZPK-2) only scopes that were shown **and** are still visible are granted, so a scope the host
+     * allowed after the page was shown is never granted without the person seeing it.
+     *
      * Since 2.14.0 (audit ZOD-v-L1), with `$shownConfirmations`, the families that needed a confirmation when the page was
      * shown are compared, under the request's lock, with those that need one now; when they differ nothing is decided and
      * {@see DeviceConfirmationsChangedException} is thrown, so a box ticked beforehand never confirms a family that became
@@ -383,6 +425,7 @@ final readonly class DeviceAuthorizationService
      * @param list<string>|null $families Since 2.7.0: the ticked family keys (null = the request's own family)
      * @param list<string> $confirmed Since 2.13.0: the families of denied exchange the person explicitly confirmed (default: none)
      * @param list<string>|null $shownConfirmations Since 2.14.0: {@see self::confirmationsOf()} as the page that asked showed it (null = not checked)
+     * @param array<string, list<string>>|null $shownScopes Since 2.16.0 (audit ZPK-2): the scopes the page showed per family ({@see self::approvableFamilies()} when it was built); only those still visible are granted (null = not checked: every visible scope)
      *
      * @throws DeviceAuthorizationNotPendingException When the request was decided, exchanged or expired meanwhile, or its device is gone (nothing issued)
      * @throws DeviceConfirmationsChangedException Since 2.14.0: `$shownConfirmations` differs from the families to confirm now (nothing decided: show the request again)
@@ -390,16 +433,17 @@ final readonly class DeviceAuthorizationService
      *
      * @return string The credential id the host issued (the first one when several families were approved)
      */
-    public function approve(DeviceAuthorization $authorization, UserInterface $user, ?string $clientIp = null, ?array $families = null, array $confirmed = [], ?array $shownConfirmations = null): string
+    public function approve(DeviceAuthorization $authorization, UserInterface $user, ?string $clientIp = null, ?array $families = null, array $confirmed = [], ?array $shownConfirmations = null, ?array $shownScopes = null): string
     {
         if ($shownConfirmations !== null) {
             sort($shownConfirmations, SORT_STRING);
         }
         // @igor-ignore - the closure runs once inside this call, it is not stored.
-        [$current, $outcome] = $this->decide($authorization, function (DeviceAuthorization $current) use ($user, $families, $confirmed, $shownConfirmations): array {
+        [$current, $outcome] = $this->decide($authorization, function (DeviceAuthorization $current) use ($user, $families, $confirmed, $shownConfirmations, $shownScopes): array {
             $ticked  = $families ?? [$current->getScopeFamily()];
             $refusal = null;
             $minted  = [];
+            $scopes  = [];
             $denied  = [];
             if ($current->getLinkOwnerId() !== null && $current->getLinkOwnerId() !== UserIdResolver::getId($user)) {
                 // Since 2.2.0 (audit ZBV-M1): the device linked another user's token. Since 2.14.0 (audit ZOD-v-I5) asked
@@ -427,6 +471,17 @@ final readonly class DeviceAuthorizationService
                 // Since 2.2.0 (audit ZBV-L1) / 2.4.0 (spec 262): refused under the lock when no longer registered or grantable.
                 // Since 2.9.0 the registry and grant rules are those of grantRefusal() (the device token exchange too).
                 $reason = !in_array($offered->family, $ticked, true) ? DeviceAuthorizationRefusedException::NOTHING_SELECTED : $this->grantRefusal($user, $offered);
+                // Since 2.16.0 (Beacon 2026-12-23): only the scopes the person may hold, asked again under the lock; a
+                // family with none left is refused like one the person may not use. A forged form never adds a scope.
+                $visible = $reason === null ? $this->visibleScopesOf($user, $offered) : [];
+                if ($shownScopes !== null) {
+                    // Since 2.16.0 (audit ZPK-2): never a scope the page did not show, though it became visible since.
+                    $shown   = $shownScopes[$offered->family] ?? [];
+                    $visible = array_values(array_filter($visible, static fn (string $scope): bool => in_array($scope, $shown, true)));
+                }
+                if ($reason === null && $visible === []) {
+                    $reason = DeviceAuthorizationRefusedException::FAMILY_NOT_GRANTED;
+                }
                 // Since 2.13.0 (audit ZOD-M1): asked last, so the person's own refusals keep their reason.
                 if ($reason === null && $this->needsConfirmation($offered->family) && !in_array($offered->family, $confirmed, true)) {
                     $reason = DeviceAuthorizationRefusedException::NOT_CONFIRMED;
@@ -437,6 +492,7 @@ final readonly class DeviceAuthorizationService
                     continue;
                 }
                 $minted[$offered->family] = '';
+                $scopes[$offered->family] = $visible;
             }
             if ($minted === []) {
                 $refusal = $current->isMultiFamily() ? $this->overallRefusal($denied) : (string) reset($denied);
@@ -455,6 +511,10 @@ final readonly class DeviceAuthorizationService
             // Since 2.2.0: the family-aware issuer gets the family, its scopes and the device key (a request created
             // before 2.2 gets a new device key now).
             $deviceKey = $current->getDeviceKey() ?? Uuid::generate()->toString();
+            foreach ($scopes as $family => $visible) {
+                // Since 2.16.0: the request keeps only the granted scopes, so the token holds no hidden one.
+                $current->narrowScopes($family, $visible);
+            }
             foreach ($current->getOfferedFamilies() as $offered) {
                 if (isset($minted[$offered->family])) {
                     $minted[$offered->family] = $this->credentialIssuer->issueForFamily($user, new DeviceCredentialRequest(
@@ -955,6 +1015,12 @@ final readonly class DeviceAuthorizationService
                 return [null, DevicePollResult::DENIED, null];
             }
             $refusal = $this->familyRefusal($current, $family);
+            // Since 2.16.0 (audit ZPK-3): the scopes the person may hold now, asked again under the lock at the fetch; a
+            // role lost since the approval narrows the token, none left refuses the family (its credential revoked).
+            $visible = $refusal === null ? $this->fetchableScopes($current, $family) : [];
+            if ($refusal === null && $visible === []) {
+                $refusal = DeviceAuthorizationRefusedException::FAMILY_NOT_GRANTED;
+            }
             if ($refusal === null && !$this->lockLinkedDevice($current)) {
                 // Since 2.13.0 (audit ZOD-L1): the device that linked the request signed out or was revoked meanwhile.
                 return [null, DevicePollResult::EXPIRED, $this->takeExpired($repository, $current), self::DEVICE_ENDED];
@@ -962,7 +1028,7 @@ final readonly class DeviceAuthorizationService
             $this->answerFamily($repository, $current, $family, $refusal === null ? DeviceAuthorization::FAMILY_ISSUED : DeviceAuthorization::FAMILY_CLOSED);
 
             // Since 2.13.0 the token is issued inside the unit, while the linked device's session is locked.
-            return [$current, $refusal, null, $refusal === null ? $this->issueApproved($current, $family) : null];
+            return [$current, $refusal, null, $refusal === null ? $this->issueApproved($current, $family, $visible) : null];
         };
         /** @var array{0: DeviceAuthorization|null, 1: string|null, 2: array{user: object|null, clientType: ClientType, credentials: array<string, string>}|null, 3?: array{token: string, expiresAt: string, scopes: list<string>, scopeFamily: string}|string|null} $outcome */
         $outcome                 = $repository instanceof DoctrineOrmDeviceAuthorizationRepository ? $repository->runner()->run($unit) : $unit();
@@ -987,20 +1053,30 @@ final readonly class DeviceAuthorizationService
     /**
      * The token of an approved family of a multi-family request ({@see self::familyRefusal()} let it through).
      *
+     * @param list<string> $scopes Since 2.16.0: the approved scopes still visible ({@see self::fetchableScopes()})
+     *
      * @return array{token: string, expiresAt: string, scopes: list<string>, scopeFamily: string}
      */
-    private function issueApproved(DeviceAuthorization $current, string $family): array
+    private function issueApproved(DeviceAuthorization $current, string $family, array $scopes): array
     {
         /** @var UserInterface $user checked by familyRefusal() (a security user) */
-        $user   = $current->getUser();
-        $scopes = [];
-        foreach ($current->getOfferedFamilies() as $offered) {
-            if ($offered->family === $family) {
-                $scopes = $offered->scopes;
-            }
-        }
+        $user = $current->getUser();
 
         return $this->authService->issueFamilyToken($user, $current->getClientType(), $current->getFamilyCredentialId($family), $family, $scopes, $current->getDeviceKey(), $this->cleanClientName($current->getClientName(), $current->getClientType()));
+    }
+
+    /**
+     * Since 2.16.0 (audit ZPK-3): the approved scopes of a family the request's user may still hold
+     * ({@see self::visibleScopesOf()}), asked when the device fetches the token (empty: none, or no user).
+     *
+     * @return list<string>
+     */
+    private function fetchableScopes(DeviceAuthorization $authorization, string $family): array
+    {
+        $user    = $authorization->getUser();
+        $offered = array_values(array_filter($authorization->getOfferedFamilies(), static fn (DeviceScopeRequest $request): bool => $request->family === $family))[0] ?? null;
+
+        return $user === null || !$offered instanceof DeviceScopeRequest ? [] : $this->visibleScopesOf($user, $offered);
     }
 
     /**
@@ -1236,11 +1312,17 @@ final readonly class DeviceAuthorizationService
         if (!$user instanceof UserInterface) {
             return DevicePollResult::error(DevicePollResult::EXPIRED);
         }
+        // Since 2.16.0 (audit ZPK-3): the scopes the person may hold now, asked again at the fetch with the other grant
+        // checks; a role lost since the approval narrows the token, none left refuses it (its credential revoked).
+        $scopes = $this->fetchableScopes($authorization, $authorization->getScopeFamily());
+        if ($scopes === []) {
+            return $this->refuseExchange($authorization, $user, $clientIp, DeviceAuthorizationRefusedException::FAMILY_NOT_GRANTED);
+        }
         $repository = $this->repository;
         // Since 2.13.0 (audit ZOD-L1) one unit (the bundle's Doctrine store): the request consumed, the linked device's
         // session locked, the token issued. A failure leaves the request approved, so the device's next poll can succeed.
         // @igor-ignore - the closure runs once inside this call, it is not stored.
-        $unit = function () use ($repository, $authorization, $user): array {
+        $unit = function () use ($repository, $authorization, $user, $scopes): array {
             $unclaimed = $authorization->getUnclaimedCredentials();
             if (!$repository->markConsumed($authorization)) {
                 return [null, null];
@@ -1253,7 +1335,7 @@ final readonly class DeviceAuthorizationService
                 $authorization->getClientType(),
                 $authorization->getCredentialId(),
                 $authorization->getScopeFamily(),
-                $authorization->getScopeValues(),
+                $scopes,
                 $authorization->getDeviceKey(),
                 $this->cleanClientName($authorization->getClientName(), $authorization->getClientType()),
             );

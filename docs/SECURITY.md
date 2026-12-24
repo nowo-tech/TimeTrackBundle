@@ -10,6 +10,7 @@
 - [Device token exchange (2.9)](#device-token-exchange-29)
   - [Families the exchange may not give (2.13)](#families-the-exchange-may-not-give-213)
 - [Voiding imported time (2.9)](#voiding-imported-time-29)
+- [Scopes a person may hold (2.16)](#scopes-a-person-may-hold-216)
 - [Session windows per family (2.15)](#session-windows-per-family-215)
 - [Sliding sessions and multi-family approval (2.7)](#sliding-sessions-and-multi-family-approval-27)
 - [Client capabilities (2.4)](#client-capabilities-24)
@@ -332,6 +333,51 @@ no total; only an explicit restore makes it count again.
   the reason the manager typed (the host should store its length, not the text, if it audits off-site); never a
   description, a task title or a person's name.
 
+## Scopes a person may hold (2.16)
+
+- **Host hook.** Since 2.16.0 `Client\ClientScopeVisibilityInterface::visibleScopes(string $userId, array
+  $requestedScopes): array` says which of the scopes a device request asks for the person may hold (e.g. `chat:support`
+  for support agents only). The default, `AllowAllClientScopeVisibility`, shows every scope (as up to 2.15); a host
+  aliases the interface to its own service.
+- **Shown and granted alike.** The approval page shows only the visible scopes, and `approve()` asks the hook again
+  under the request's row lock, after re-reading the request, and keeps only those scopes in the request before it is
+  saved: the host credential (`DeviceCredentialRequest::$scopes`) and the token the device fetches hold no hidden scope.
+  The approve form carries the scopes the page showed per family (hidden field `shown_scopes`, in the CSRF-protected
+  form; not signed: an edited value can only narrow); under the lock only scopes that were shown **and** are still
+  visible are granted, so a scope the host allows after the page was shown is never granted unseen (audit ZPK-2). A forged value can only narrow (it is
+  intersected with what is visible now); a request that asks for a hidden scope gets the rest, or nothing. Host pages
+  pass `$shownScopes` to `approve()` (null = every visible scope).
+- **Nothing visible.** A family with no visible scope left is refused like a family the person may not use
+  (`scope_family_not_granted`, audited `device_denied` per family): the page shows "not granted" and denies the
+  request; `approve()` throws `DeviceAuthorizationRefusedException`. No 500. A database failure of the hook is not
+  this case: it follows the house storage-failure handling (409 `unavailable` for a transient one, else 500), and
+  nothing is issued.
+- **Fail closed.** A hook that throws hides every requested scope of that family: nothing of it is granted. A warning
+  is logged with the action `scope_visibility_failed`, the family and the exception class, never the person, the
+  message or a scope list. A return value that is not an array (a `TypeError`) counts as a throw. A **database**
+  failure (`Doctrine\DBAL\Exception`, `TransientStorageFailure`) is not "hidden": it is rethrown, so the locked unit
+  it may run in rolls back (or is replayed) instead of going on after a failed statement (audit ZPK-1). The hook
+  must be read-only: no writes and no locking reads (`FOR UPDATE` / `FOR SHARE`). A user without an id sees nothing. Values the hook returns that the request did not ask for
+  are ignored (the hook can never add a scope).
+- **At the token fetch.** When the device fetches an approved token (`device/token`), the hook is asked again, with the
+  other grant checks (inside the poll unit under the request's lock for a request of several families; just before the
+  consuming unit for one family, like the capabilities check): a role lost between Approve and the fetch narrows the
+  token, and nothing visible refuses it (`access_denied`, audited `scope_family_not_granted`, its credential revoked)
+  (audit ZPK-3).
+- **Every path that issues scopes.** The device token exchange asks the hook too, under the time token's row lock with
+  the other exchange rules (after `exchange: limited` / `exchange_scopes`): each family keeps only the visible scopes,
+  and a family with none left (or whose check failed) is refused `not_allowed` and mints nothing. Rotation follows the
+  2.13 rules: only when the exchange gives the family a token is the device's previous token of the family replaced
+  (one that holds a now-hidden scope then gives way to the narrower one); when the family is refused (every scope
+  hidden, or a failing check), and in a `limited` family for a device token holding more than `exchange_scopes`, the
+  device's tokens are kept with their scopes (see **Issued tokens**). `POST login` grants only the visible `time`
+  scopes (after removing `monitoring:write`); none left, or a failing check, answers `403 module_forbidden` and issues
+  no token (`request_denied`, reason `module_forbidden`, audited). So a hidden scope is never issued on any bundle
+  route. A host route that calls `ClientAuthService::issueFamilyToken()` itself must ask the hook itself.
+- **Issued tokens.** A token keeps its scopes when the person loses the role later (accepted by the owner,
+  2026-12-24); revoke it (`ClientTokenRevoker`) if the role change must take effect at once.
+- **Worker mode.** Nothing is kept between calls; the hook must be read-only and keep no request, user or tenant state.
+
 ## Session windows per family (2.15)
 
 - **Shorter windows for a sensitive family.** Since 2.15.0 a family may set its own idle window and cap
@@ -349,8 +395,8 @@ no total; only an explicit restore makes it count again.
   any, the start of the `time` token) and the device's last use of the family. The cap counts from that start and the
   idle window from that last use, so the exchange never starts the windows again. Past them the exchange answers
   `approval_required` for the family, mints nothing and keeps the device's tokens of the family, so a second exchange
-  answers the same. Only an approval (device flow) starts a new session of the family. Residual: once the device's
-  last token of the family has been purged, an exchange starts a new idle window (never a new cap, which still counts
+  answers the same. Only an approval (device flow) starts a new session of the family. Residual: once the device
+  holds no token of the family (purged, signed out or revoked), an exchange starts a new idle window (never a new cap, which still counts
   from the `time` token's start). For a limit that only an approval resets, set the family's `exchange: denied`.
 - **Only accepted requests count as use.** The last-used time is written only for a request that passed every check
   (account, credential, rate limit, family, scope, context, module): a client that keeps calling with a refused token

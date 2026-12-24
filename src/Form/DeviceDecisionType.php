@@ -34,6 +34,9 @@ final class DeviceDecisionType extends AbstractType
     /** Since 2.14.0: name of the hidden field with the families shown as needing a confirmation (option `confirmations`). */
     public const CONFIRMATIONS = 'confirmations';
 
+    /** Since 2.16.0 (audit ZPK-2): name of the hidden field with the scopes the page shows per family (option `shown_scopes`, JSON). */
+    public const SHOWN_SCOPES = 'shown_scopes';
+
     /**
      * @param FormBuilderInterface<mixed> $builder
      * @param array<string, mixed> $options
@@ -58,6 +61,16 @@ final class DeviceDecisionType extends AbstractType
                 $this->addWithDefaults($builder, self::CONFIRMATIONS, HiddenType::class, ['label' => null] + $field);
             } else {
                 $builder->add(self::CONFIRMATIONS, HiddenType::class, $field);
+            }
+        }
+
+        // Since 2.16.0 (audit ZPK-2): the scopes the page shows per family; approve() grants no other.
+        if (is_string($options['shown_scopes'])) {
+            $field = ['data' => $options['shown_scopes'], 'empty_data' => '', 'mapped' => false];
+            if (isset($this->formOptionsMerger)) {
+                $this->addWithDefaults($builder, self::SHOWN_SCOPES, HiddenType::class, ['label' => null] + $field);
+            } else {
+                $builder->add(self::SHOWN_SCOPES, HiddenType::class, $field);
             }
         }
 
@@ -104,7 +117,8 @@ final class DeviceDecisionType extends AbstractType
      * POST, CSRF on (`csrf_token_id` required), `id_suffix` keeps the two forms' HTML ids unique. Since 2.7.0 `families`
      * (label => family key) adds one checkbox per family of a multi-family request (approve form only). Since 2.13.0
      * `ticked` lists the family keys ticked beforehand (null = all). Since 2.14.0 `confirmations` (a string) adds the
-     * hidden field {@see self::CONFIRMATIONS} with that value (null = no field).
+     * hidden field {@see self::CONFIRMATIONS} with that value (null = no field). Since 2.16.0 `shown_scopes` (a JSON
+     * string, family => scopes) adds the hidden field {@see self::SHOWN_SCOPES} (null = no field).
      */
     #[Override]
     public function configureOptions(OptionsResolver $resolver): void
@@ -117,6 +131,7 @@ final class DeviceDecisionType extends AbstractType
             'families'        => [],
             'ticked'          => null,
             'confirmations'   => null,
+            'shown_scopes'    => null,
         ]);
         $resolver->setRequired('csrf_token_id');
         $resolver->setAllowedTypes('csrf_token_id', 'string');
@@ -124,6 +139,7 @@ final class DeviceDecisionType extends AbstractType
         $resolver->setAllowedTypes('families', 'array');
         $resolver->setAllowedTypes('ticked', ['null', 'array']);
         $resolver->setAllowedTypes('confirmations', ['null', 'string']);
+        $resolver->setAllowedTypes('shown_scopes', ['null', 'string']);
     }
 
     /**

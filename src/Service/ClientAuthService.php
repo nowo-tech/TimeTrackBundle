@@ -15,6 +15,8 @@ use Nowo\TimeTrackBundle\Client\ClientAuthenticatorInterface;
 use Nowo\TimeTrackBundle\Client\ClientAuthResult;
 use Nowo\TimeTrackBundle\Client\ClientCapabilitiesProviderInterface;
 use Nowo\TimeTrackBundle\Client\ClientCapabilitiesResolver;
+use Nowo\TimeTrackBundle\Client\ClientScopeVisibilityInterface;
+use Nowo\TimeTrackBundle\Client\ClientScopeVisibilityResolver;
 use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentials;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamily;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyRegistry;
@@ -65,6 +67,9 @@ final readonly class ClientAuthService
 
     private LoggerInterface $logger;
 
+    /** Since 2.16.0: the host's scope visibility, fail closed. */
+    private ClientScopeVisibilityResolver $scopeVisibility;
+
     /**
      * @param ClientAuthenticatorInterface $authenticator Checks the client credentials
      * @param ClientTokenRepositoryInterface $tokenRepository Stores the hashed tokens
@@ -74,6 +79,7 @@ final readonly class ClientAuthService
      * @param LoggerInterface|null $logger Operational log (defaults to no logging)
      * @param ClientAccountChecker|null $accountChecker Since 1.29: refuses the login of a refused account (no check when null)
      * @param ClientApiSettingsProviderInterface|null $settingsProvider Since 2.7.0: the sliding-expiry switch and windows, read on every use (null = fixed expiry, as up to 2.6)
+     * @param ClientScopeVisibilityInterface|null $scopeVisibility Since 2.16.0: the time scopes a password login may grant the person (null = every scope)
      * @param DeviceScopeFamilyRegistry|null $families Since 2.15.0: the families whose own session windows apply to their tokens (null = the `clients.*` windows for every family, as up to 2.14)
      */
     public function __construct(
@@ -88,10 +94,12 @@ final readonly class ClientAuthService
         private ?ClientCapabilitiesResolver $capabilities = null,
         private ?ClientApiSettingsProviderInterface $settingsProvider = null,
         private ?DeviceScopeFamilyRegistry $families = null,
+        ?ClientScopeVisibilityInterface $scopeVisibility = null,
     ) {
-        $this->clock          = $clock ?? new NativeClock();
-        $this->logger         = $logger ?? new NullLogger();
-        $this->userReferences = $userReferences ?? new PassThroughUserReferenceResolver();
+        $this->clock           = $clock ?? new NativeClock();
+        $this->logger          = $logger ?? new NullLogger();
+        $this->scopeVisibility = new ClientScopeVisibilityResolver($scopeVisibility, $this->logger);
+        $this->userReferences  = $userReferences ?? new PassThroughUserReferenceResolver();
     }
 
     /**
@@ -109,13 +117,32 @@ final readonly class ClientAuthService
     public function login(string $username, string $password, ClientType $clientType): ?array
     {
         $result = $this->authenticate($username, $password, $clientType);
-        if ($result instanceof ClientAuthResult && !$this->mayGrantTime($result->requireUser())) {
+        if (!$result instanceof ClientAuthResult || !$this->mayGrantTime($result->requireUser())) {
+            return null;
+        }
+        $scopes = $this->passwordScopes($result->requireUser(), $result);
+
+        return $scopes === null ? null : $this->issueToken($result->requireUser(), $clientType, $result->getCredentialId(), $scopes);
+    }
+
+    /**
+     * Since 2.16.0 (Beacon 2026-12-23): the time scopes a password login grants the person: the authenticator's scopes
+     * without `monitoring:write` (1.26), cut down to those the person may hold
+     * ({@see ClientScopeVisibilityInterface}, fail closed). Null when the host hid every one of them (no token: `POST
+     * login` answers `403 module_forbidden`); an authenticator that grants no scope still gets an empty list, as before.
+     *
+     * @return list<ClientScope>|null
+     */
+    public function passwordScopes(UserInterface $user, ClientAuthResult $result): ?array
+    {
+        $scopes  = ClientScope::grantableByPassword($result->getScopes());
+        $values  = ClientScope::values($scopes);
+        $visible = $this->scopeVisibility->visibleScopes($user, DeviceScopeFamily::TIME, $values);
+        if ($values !== [] && $visible === []) {
             return null;
         }
 
-        return $result instanceof ClientAuthResult
-            ? $this->issueToken($result->requireUser(), $clientType, $result->getCredentialId(), ClientScope::grantableByPassword($result->getScopes()))
-            : null;
+        return ClientScope::normalize($visible);
     }
 
     /**

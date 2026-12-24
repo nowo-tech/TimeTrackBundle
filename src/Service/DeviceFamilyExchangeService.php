@@ -9,6 +9,7 @@ use Nowo\TimeTrackBundle\Client\ClientApiAuditor;
 use Nowo\TimeTrackBundle\Client\ClientApiRateLimiter;
 use Nowo\TimeTrackBundle\Client\ClientCapabilitiesResolver;
 use Nowo\TimeTrackBundle\Client\ClientCapabilityRefusalReasonInterface;
+use Nowo\TimeTrackBundle\Client\ClientScopeVisibilityInterface;
 use Nowo\TimeTrackBundle\Client\DeviceCredentialRequest;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamily;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyRegistry;
@@ -76,6 +77,11 @@ use function is_string;
  *   an unknown scope is; none left = {@see self::APPROVAL_REQUIRED}); a token of the device that holds more than those
  *   scopes (an approval gave it, or an exchange before the limit was set) is not rotated.
  * The rule is asked last, after the person's own refusals, so it only tells what the person could be granted anyway.
+ *
+ * Since 2.16.0 the host's {@see ClientScopeVisibilityInterface} is asked too, under the
+ * time token's row lock: a family keeps only the scopes the person may hold; none left (or a failing check) is refused
+ * {@see self::NOT_ALLOWED}. Rotation follows the rules above: only a family the exchange gives a token rotates (a device
+ * token holding a now-hidden scope then gives way to the narrower one); a refused family keeps the device's tokens.
  *
  * Stateless (FrankenPHP worker mode, kernel reset false): every read goes to the store or the cache pool.
  */
@@ -317,9 +323,21 @@ final readonly class DeviceFamilyExchangeService
             }
             // Before any plain read of this transaction, so nothing older than the lock is seen.
             ['granted' => $granted, 'limits' => $limits, 'refused' => $refused] = $this->exchangeable($asked);
-            $deviceKey                                                          = $locked->getDeviceKey() ?? $locked->getId();
-            $rotated                                                            = [];
-            $sessions                                                           = $store->findDeviceSessions($ownerId, $deviceKey);
+            // Since 2.16.0 (Beacon 2026-12-23): only the scopes the person may hold (the host's ClientScopeVisibilityInterface,
+            // fail closed), asked under the lock with the rest of the rules; a family with none left is refused not_allowed.
+            foreach ($granted as $family => $request) {
+                $visible = $this->devices->visibleScopesOf($user, $request);
+                if ($visible === []) {
+                    unset($granted[$family]);
+                    $refused[$family] = self::NOT_ALLOWED;
+
+                    continue;
+                }
+                $granted[$family] = new DeviceScopeRequest($family, $visible);
+            }
+            $deviceKey = $locked->getDeviceKey() ?? $locked->getId();
+            $rotated   = [];
+            $sessions  = $store->findDeviceSessions($ownerId, $deviceKey);
             // Since 2.15.0 (audit ZPH-1): a family with its own windows inherits the device's session of the family, read
             // before the rotation; past those windows the exchange gives nothing (an approval is needed) and the device's
             // tokens of the family are kept, so a second exchange cannot start the windows again.

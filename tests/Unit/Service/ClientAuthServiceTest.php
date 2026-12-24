@@ -7,14 +7,17 @@ namespace Nowo\TimeTrackBundle\Tests\Unit\Service;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
+use Nowo\TimeTrackBundle\Client\AllowAllClientScopeVisibility;
 use Nowo\TimeTrackBundle\Client\ClientAuthenticatorInterface;
 use Nowo\TimeTrackBundle\Client\ClientAuthResult;
 use Nowo\TimeTrackBundle\Client\ClientCapabilitiesResolver;
 use Nowo\TimeTrackBundle\Entity\ClientToken;
+use Nowo\TimeTrackBundle\Enum\ClientScope;
 use Nowo\TimeTrackBundle\Enum\ClientType;
 use Nowo\TimeTrackBundle\Service\ClientAuthService;
 use Nowo\TimeTrackBundle\Tests\Stub\MutableRoleUser;
 use Nowo\TimeTrackBundle\Tests\Stub\StubClientCapabilitiesProvider;
+use Nowo\TimeTrackBundle\Tests\Stub\StubClientScopeVisibility;
 use Nowo\TimeTrackBundle\Tests\Stub\TestUser;
 use Nowo\TimeTrackBundle\Tests\Support\InMemoryClientTokenRepository;
 use PHPUnit\Framework\TestCase;
@@ -58,6 +61,32 @@ final class ClientAuthServiceTest extends TestCase
         self::assertFalse($service->mayGrantTime($user));
         $provider->allowed = ['time'];
         self::assertIsArray($service->login('u@example.com', 'secret', ClientType::Desktop));
+    }
+
+    /** Since 2.16.0: a password login grants only the time scopes the person may hold; none visible or a failing hook, no token. */
+    public function testLoginGrantsOnlyTheVisibleScopes(): void
+    {
+        $user          = new TestUser('1', 'u@example.com');
+        $authenticator = $this->createStub(ClientAuthenticatorInterface::class);
+        $authenticator->method('authenticate')->willReturn(ClientAuthResult::success($user, null, [ClientScope::TimerRead, ClientScope::TimerWrite, ClientScope::MonitoringWrite]));
+        $visibility         = new StubClientScopeVisibility();
+        $visibility->hidden = ['timer:write'];
+        $service            = new ClientAuthService($authenticator, $this->repository, 3600, scopeVisibility: $visibility);
+
+        self::assertSame(['timer:read'], $service->login('u@example.com', 'secret', ClientType::Desktop)['scopes'] ?? null);
+        self::assertSame([['1', ['timer:read', 'timer:write']]], $visibility->calls, 'monitoring:write is never asked: a password never grants it');
+
+        $visibility->hidden = ['timer:read', 'timer:write'];
+        self::assertNull($service->login('u@example.com', 'secret', ClientType::Desktop));
+        $visibility->hidden = [];
+        $visibility->fail   = true;
+        self::assertNull($service->login('u@example.com', 'secret', ClientType::Desktop));
+
+        $default = new ClientAuthService($authenticator, $this->repository, 3600, scopeVisibility: new AllowAllClientScopeVisibility());
+        self::assertSame(['timer:read', 'timer:write'], $default->login('u@example.com', 'secret', ClientType::Desktop)['scopes'] ?? null);
+        $none = $this->createStub(ClientAuthenticatorInterface::class);
+        $none->method('authenticate')->willReturn(ClientAuthResult::success($user, null, [ClientScope::MonitoringWrite]));
+        self::assertSame([], (new ClientAuthService($none, $this->repository, 3600, scopeVisibility: $visibility))->login('u@example.com', 'secret', ClientType::Desktop)['scopes'] ?? null, 'an authenticator that grants nothing a password may give still gets its empty token, as before');
     }
 
     public function testLoginReturnsNullOnFailure(): void

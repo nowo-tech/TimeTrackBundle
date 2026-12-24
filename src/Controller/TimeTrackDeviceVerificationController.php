@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\TimeTrackBundle\Controller;
 
+use Nowo\TimeTrackBundle\Client\DeviceScopeRequest;
 use Nowo\TimeTrackBundle\Entity\DeviceAuthorization;
 use Nowo\TimeTrackBundle\Exception\DeviceAuthorizationNotPendingException;
 use Nowo\TimeTrackBundle\Exception\DeviceAuthorizationRefusedException;
@@ -32,6 +33,10 @@ use function implode;
 use function in_array;
 use function is_array;
 use function is_string;
+use function json_decode;
+use function json_encode;
+
+use const JSON_THROW_ON_ERROR;
 
 /**
  * Optional default device verification page (contract v0.2 §2/§6; route `client_api.device_flow.default_page`, on by
@@ -129,7 +134,7 @@ final class TimeTrackDeviceVerificationController extends AbstractController
             return $this->result('device.expired', 'warning');
         }
 
-        $form = $this->decisionForm($authorization, $decision, $user);
+        $form = $this->decisionForm($authorization, $decision, $user, false);
         $form->handleRequest($request);
         // Since 2.7.0 (audit ZFZ-I5): a valid CSRF token with a family the person may no longer approve (the list changed
         // since the page was shown, or a forged value) shows the request again with the current list; nothing is decided.
@@ -163,7 +168,7 @@ final class TimeTrackDeviceVerificationController extends AbstractController
                     return $this->result('device.nothing_ticked', 'info');
                 }
                 // What the person ticked is what they confirmed: the page never ticks a family of denied exchange itself.
-                $this->deviceService->approve($authorization, $user, $request->getClientIp(), $ticked, $ticked ?? [], $shown);
+                $this->deviceService->approve($authorization, $user, $request->getClientIp(), $ticked, $ticked ?? [], $shown, $this->shownScopes($request));
 
                 return $this->result('device.approved', 'success');
             }
@@ -210,13 +215,20 @@ final class TimeTrackDeviceVerificationController extends AbstractController
 
     private function confirm(DeviceAuthorization $authorization, UserInterface $user): Response
     {
-        $approve = $this->decisionForm($authorization, 'approve', $user)->createView();
-        $deny    = $this->decisionForm($authorization, 'deny', $user)->createView();
+        // Since 2.16.0 (audit ZPK-v-1): asked once; the same list fills the form (boxes, shown_scopes) and the page.
+        $approvable = $this->deviceService->approvableFamilies($authorization, $user);
+        $approve    = $this->decisionForm($authorization, 'approve', $user, true, $approvable)->createView();
+        $deny       = $this->decisionForm($authorization, 'deny', $user)->createView();
         if ($this->hasBoxes($authorization)) {
             return $this->render(self::TEMPLATE_FAMILIES, ['page' => $this->pages->deviceFamiliesPage($authorization, $approve, $deny, $this->trans('reports.source_' . $authorization->getClientType()->value))] + $this->pages->layoutContext());
         }
 
-        return $this->render(self::TEMPLATE_CONFIRM, ['page' => $this->pages->deviceConfirmPage($authorization, $approve, $deny)] + $this->pages->layoutContext());
+        // Since 2.16.0 (Beacon 2026-12-23): only the scopes the person may hold are shown; approve() grants no other.
+        if ($approvable === []) {
+            return $this->result('device.not_granted', 'warning');
+        }
+
+        return $this->render(self::TEMPLATE_CONFIRM, ['page' => $this->pages->deviceConfirmPage($authorization, $approve, $deny, $approvable[0]->scopes)] + $this->pages->layoutContext());
     }
 
     /**
@@ -242,20 +254,66 @@ final class TimeTrackDeviceVerificationController extends AbstractController
         return is_string($posted) && $posted !== '' ? explode(',', $posted) : [];
     }
 
+    /**
+     * Since 2.16.0 (audit ZPK-2): the approve form's hidden JSON field, family => scopes shown.
+     *
+     * @param list<DeviceScopeRequest> $shown
+     */
+    private function shownScopesValue(array $shown): string
+    {
+        $value = [];
+        foreach ($shown as $family) {
+            $value[$family->family] = $family->scopes;
+        }
+
+        return json_encode((object) $value, JSON_THROW_ON_ERROR);
+    }
+
+    /**
+     * Since 2.16.0 (audit ZPK-2): the scopes the page showed per family (the approve form's hidden JSON field). Null for
+     * a form without the field (a page shown before 2.16.0 listed every requested scope); a value that is not a JSON
+     * object of lists shows nothing, so nothing is granted.
+     *
+     * @return array<string, list<string>>|null
+     */
+    private function shownScopes(Request $request): ?array
+    {
+        $posted = $request->request->all()[DeviceDecisionType::SHOWN_SCOPES] ?? null;
+        if (!is_string($posted)) {
+            return null;
+        }
+        $decoded = json_decode($posted, true);
+        $shown   = [];
+        foreach (is_array($decoded) ? $decoded : [] as $family => $scopes) {
+            if (is_string($family) && is_array($scopes)) {
+                $shown[$family] = array_values(array_filter($scopes, is_string(...)));
+            }
+        }
+
+        return $shown;
+    }
+
     private function result(string $messageKey, string $tone): Response
     {
         return $this->render(self::TEMPLATE_CONFIRM, ['page' => $this->pages->deviceResultPage($messageKey, $tone)] + $this->pages->layoutContext());
     }
 
     /**
+     * @param bool $forPage Since 2.16.0: the form is shown (its hidden `shown_scopes` value is filled), not read from a post
+     * @param list<DeviceScopeRequest>|null $shownFamilies Since 2.16.0 (audit ZPK-v-1): the families the page shows, asked once by the caller (null = asked here)
+     *
      * @return FormInterface<mixed>
      */
-    private function decisionForm(DeviceAuthorization $authorization, string $decision, UserInterface $user): FormInterface
+    private function decisionForm(DeviceAuthorization $authorization, string $decision, UserInterface $user, bool $forPage = true, ?array $shownFamilies = null): FormInterface
     {
         // Since 2.7.0: the approve form of a multi-family request has one checkbox per family the user may approve.
         // Since 2.13.0 a family whose device token exchange is denied is not ticked beforehand, and has its box also when it
         // is the only one requested.
-        $approvable = $decision === 'approve' && $this->hasBoxes($authorization) ? $this->deviceService->approvableFamilies($authorization, $user) : [];
+        // Since 2.16.0 the families are asked for the page too (its shown scopes); a posted form only needs its boxes, so
+        // the host is asked no more often than before when the decision is read.
+        $boxes      = $this->hasBoxes($authorization);
+        $shown      = $decision === 'approve' && ($forPage || $boxes) ? ($shownFamilies ?? $this->deviceService->approvableFamilies($authorization, $user)) : [];
+        $approvable = $boxes ? $shown : [];
         $families   = $approvable === [] ? [] : $this->pages->familyChoices($approvable, $this->translator?->trans('device.family_time', [], 'NowoTimeTrackBundle'));
 
         return $this->factory()->createNamed('', DeviceDecisionType::class, ['decision' => $decision, 'request' => $authorization->getId()], [
@@ -265,6 +323,9 @@ final class TimeTrackDeviceVerificationController extends AbstractController
             'ticked'        => $this->deviceService->preselectedFamilies($approvable),
             // Since 2.14.0 (audit ZOD-v-L1): compared with the families to confirm when the form is sent.
             'confirmations' => $decision === 'approve' ? implode(',', $this->deviceService->confirmationsOf($authorization)) : null,
+            // Since 2.16.0 (audit ZPK-2): the scopes shown per family; approve() grants only those still visible.
+            // The posted value is read from the request (shownScopes()); the field only has to exist on the posted form.
+            'shown_scopes' => $decision === 'approve' ? ($forPage ? $this->shownScopesValue($shown) : '') : null,
             // A box ticked on a page shown before its family was withdrawn is no forged request: it is answered below.
             'allow_extra_fields' => $decision === 'approve' && $families === [],
         ]);

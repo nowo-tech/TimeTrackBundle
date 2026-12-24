@@ -8,6 +8,7 @@ use Doctrine\Bundle\DoctrineBundle\DependencyInjection\Configuration as Doctrine
 use Doctrine\Bundle\DoctrineBundle\DoctrineBundle;
 use Nowo\FormKitBundle\NowoFormKitBundle;
 use Nowo\TimeTrackBundle\Calendar\CalendarOAuthClients;
+use Nowo\TimeTrackBundle\Client\ClientScopeVisibilityInterface;
 use Nowo\TimeTrackBundle\DependencyInjection\Compiler\PrivateEntityManagerPass;
 use Nowo\TimeTrackBundle\Integration\ServiceAccountPolicyInterface;
 use Nowo\TimeTrackBundle\Integration\TimeEntryBillableDefaultProviderInterface;
@@ -262,6 +263,10 @@ final class FunctionalKernel extends Kernel implements CompilerPassInterface
             } else {
                 $container->services()->defaults()->autowire()->autoconfigure()
                     ->load($namespace, __DIR__ . '/../Fixtures/' . $path . '/*');
+                if ($this->serviceFixture === 'DeviceExchange/ScopeVisibility') {
+                    // Since 2.16.0: the host aliases the port to its service, as USAGE tells (the bundle's alias loses).
+                    $container->services()->alias(ClientScopeVisibilityInterface::class, $namespace . 'HookScopeVisibility');
+                }
             }
         }
         $container->extension('twig', [

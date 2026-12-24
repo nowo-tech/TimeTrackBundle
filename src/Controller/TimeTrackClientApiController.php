@@ -276,8 +276,15 @@ final readonly class TimeTrackClientApiController
 
             return $this->guard->moduleForbidden($request, DeviceScopeFamily::TIME, 'You may not use time tracking. No token was issued.');
         }
-        // Since 1.26 (Beacon Q5): a password never grants monitoring:write.
-        $token = $this->authService->issueToken($user, $clientType, $result->getCredentialId(), ClientScope::grantableByPassword($result->getScopes()));
+        // Since 1.26 (Beacon Q5): a password never grants monitoring:write. Since 2.16.0 only the scopes the person may
+        // hold (the host's ClientScopeVisibilityInterface, fail closed); none left: 403 module_forbidden, no token.
+        $scopes = $this->authService->passwordScopes($user, $result);
+        if ($scopes === null) {
+            $this->auditor->record(ClientApiAuditAction::RequestDenied, $user, $result->getCredentialId(), $clientType, $clientIp, ClientCapabilitiesResolver::MODULE_FORBIDDEN, DeviceScopeFamily::TIME);
+
+            return $this->guard->moduleForbidden($request, DeviceScopeFamily::TIME, 'You may not hold any time tracking scope. No token was issued.');
+        }
+        $token = $this->authService->issueToken($user, $clientType, $result->getCredentialId(), $scopes);
         $this->auditor->record(ClientApiAuditAction::TokenIssued, $user, $result->getCredentialId(), $clientType, $clientIp, null, $token['scopeFamily']);
         // Since 2.12.0: a desktop sign-in also gets the device's update credential (rotated; shown once).
         $update = $this->updateCredentials?->issueFor($token['token'], $this->string($payload, DesktopUpdateCredentials::FIELD), $clientIp);

@@ -55,6 +55,19 @@ final class DeviceFormTypesTest extends TestCase
         self::assertFalse(Forms::createFormFactory()->createNamed('', DeviceDecisionType::class, null, ['csrf_token_id' => 'x'])->has(DeviceDecisionType::CONFIRMATIONS), 'no field without the option');
     }
 
+    /** Since 2.16.0 (audit ZPK-2): the scopes the page shows, in a flat hidden field. */
+    public function testDecisionFormWithTheShownScopesWithoutFormKit(): void
+    {
+        $form = Forms::createFormFactory()->createNamed('', DeviceDecisionType::class, ['decision' => 'approve', 'request' => 'r-1'], ['csrf_token_id' => 'x', 'id_suffix' => 'approve', 'shown_scopes' => '{"chat":["chat:read"]}', 'csrf_protection' => false]);
+        $view = $form->createView();
+
+        self::assertSame(DeviceDecisionType::SHOWN_SCOPES, $view->children[DeviceDecisionType::SHOWN_SCOPES]->vars['full_name']);
+        self::assertSame('{"chat":["chat:read"]}', $view->children[DeviceDecisionType::SHOWN_SCOPES]->vars['value']);
+        $form->submit(['decision' => 'approve', 'request' => 'r-1', DeviceDecisionType::SHOWN_SCOPES => '{}']);
+        self::assertTrue($form->isValid());
+        self::assertFalse(Forms::createFormFactory()->createNamed('', DeviceDecisionType::class, null, ['csrf_token_id' => 'x'])->has(DeviceDecisionType::SHOWN_SCOPES), 'no field without the option');
+    }
+
     public function testUserCodeForm(): void
     {
         $form = Forms::createFormFactoryBuilder()->addExtension(new ValidatorExtension(Validation::createValidator()))->getFormFactory()->create(DeviceUserCodeType::class, ['user_code' => 'BCDF-GHJK']);
