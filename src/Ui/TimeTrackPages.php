@@ -34,6 +34,8 @@ use Symfony\Component\Form\FormView;
 use Twig\Environment;
 use Twig\Error\Error as TwigError;
 
+use function array_filter;
+use function array_values;
 use function implode;
 use function in_array;
 use function round;
@@ -214,9 +216,12 @@ final readonly class TimeTrackPages
      * @param DeviceAuthorization $authorization Pending request
      * @param FormView $approveForm CSRF form of Approve
      * @param FormView $denyForm CSRF form of Deny
+     * @param list<string>|null $visibleScopes Since 2.16.0: the scopes the person may hold (`DeviceAuthorizationService::approvableFamilies()`; null = every requested scope)
      */
-    public function deviceConfirmPage(DeviceAuthorization $authorization, FormView $approveForm, FormView $denyForm): ShowPage
+    public function deviceConfirmPage(DeviceAuthorization $authorization, FormView $approveForm, FormView $denyForm, ?array $visibleScopes = null): ShowPage
     {
+        $scopes = $visibleScopes === null ? $authorization->getScopeValues() : array_values(array_filter($authorization->getScopeValues(), static fn (string $scope): bool => in_array($scope, $visibleScopes, true)));
+
         return new ShowPage(
             new PageHeader(
                 self::label('page.device'),
@@ -233,9 +238,9 @@ final readonly class TimeTrackPages
                 new DetailItem(self::label('device.client_name'), '"' . $this->claimedName($authorization) . '"'),
                 new DetailItem(self::label('device.client_type'), self::label('reports.source_' . $authorization->getClientType()->value)),
                 new DetailItem(self::label('device.family'), $this->familyLabel($authorization->getScopeFamily())),
-                new DetailItem(self::label('device.scopes'), implode(', ', $this->scopeLabels($authorization))),
-                // Since 1.26 (audit PM-L9): the most sensitive scope is spelled out.
-                ...(in_array(ClientScope::MonitoringWrite, $authorization->getScopes(), true) ? [new DetailItem(self::label('device.scope_monitoring_write'), self::label('device.scope_monitoring_write_help'))] : []),
+                new DetailItem(self::label('device.scopes'), implode(', ', $this->scopeLabels($authorization, $scopes))),
+                // Since 1.26 (audit PM-L9): the most sensitive scope is spelled out (since 2.16.0 only when visible).
+                ...($authorization->getScopeFamily() === DeviceScopeFamily::TIME && in_array(ClientScope::MonitoringWrite->value, $scopes, true) ? [new DetailItem(self::label('device.scope_monitoring_write'), self::label('device.scope_monitoring_write_help'))] : []),
                 new DetailItem(self::label('device.requested_at'), $authorization->getCreatedAt()->format('Y-m-d H:i')),
                 new DetailItem(self::label('device.requested_from'), $authorization->getIpPrefix() ?? '—'),
                 new DetailItem(self::label('device.expires'), $authorization->getExpiresAt()->format('Y-m-d H:i')),
@@ -334,13 +339,15 @@ final readonly class TimeTrackPages
     /**
      * Since 2.2.0: the requested scopes as shown (time scopes by value, a host family's scopes by their label).
      *
+     * @param list<string> $scopes Since 2.16.0: the scopes to show (the visible ones)
+     *
      * @return list<string>
      */
-    private function scopeLabels(DeviceAuthorization $authorization): array
+    private function scopeLabels(DeviceAuthorization $authorization, array $scopes): array
     {
         $family = $authorization->getScopeFamily() === DeviceScopeFamily::TIME ? null : $this->families?->get($authorization->getScopeFamily());
         $labels = [];
-        foreach ($authorization->getScopeValues() as $scope) {
+        foreach ($scopes as $scope) {
             $labels[] = $family instanceof DeviceScopeFamily ? $family->labelOf($scope) : $scope;
         }
 

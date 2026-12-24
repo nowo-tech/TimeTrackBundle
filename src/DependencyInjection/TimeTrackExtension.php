@@ -28,6 +28,7 @@ use Nowo\TimeTrackBundle\Calendar\GoogleCalendarEventSource;
 use Nowo\TimeTrackBundle\Calendar\GoogleCalendarOAuthClient;
 use Nowo\TimeTrackBundle\Calendar\MicrosoftCalendarEventSource;
 use Nowo\TimeTrackBundle\Calendar\MicrosoftCalendarOAuthClient;
+use Nowo\TimeTrackBundle\Client\AllowAllClientScopeVisibility;
 use Nowo\TimeTrackBundle\Client\AllowAllUpdateCredentialState;
 use Nowo\TimeTrackBundle\Client\AlwaysActiveClientCredentialState;
 use Nowo\TimeTrackBundle\Client\ClientAccountChecker;
@@ -45,6 +46,7 @@ use Nowo\TimeTrackBundle\Client\ClientIdempotencyStore;
 use Nowo\TimeTrackBundle\Client\ClientLoginRateLimiter;
 use Nowo\TimeTrackBundle\Client\ClientMinSupportedVersionProviderInterface;
 use Nowo\TimeTrackBundle\Client\ClientResponseFactory;
+use Nowo\TimeTrackBundle\Client\ClientScopeVisibilityInterface;
 use Nowo\TimeTrackBundle\Client\ClientTaskPresenter;
 use Nowo\TimeTrackBundle\Client\ClientTokenRevoker;
 use Nowo\TimeTrackBundle\Client\ClientWorkingTimeContext;
@@ -1705,6 +1707,10 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
         $container->setParameter(ScopeFamilyMinterPass::ISSUER_PARAMETER, $api['credential_issuer']);
         $this->registerScopeFamilies($container, $api['device_flow']['scope_families'], $api['context'], $loggerRef, $api['capabilities']['provider'], $api['capabilities']['notifications_provider']);
 
+        // Since 2.16.0 (Beacon 2026-12-23): the scopes a person may hold (default: all of them); hosts override the alias.
+        $container->setDefinition(AllowAllClientScopeVisibility::class, new Definition(AllowAllClientScopeVisibility::class));
+        $container->setAlias(ClientScopeVisibilityInterface::class, AllowAllClientScopeVisibility::class);
+
         $container->setDefinition(DeviceAuthorizationService::class, (new Definition(DeviceAuthorizationService::class))
             ->setAutowired(true)
             ->setPublic(true)
@@ -1721,6 +1727,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
                 '$logger'              => $loggerRef,
                 '$capabilities'        => new Reference(ClientCapabilitiesResolver::class),
                 '$tokens'              => new Reference(ClientTokenRepositoryInterface::class),
+                '$scopeVisibility'     => new Reference(ClientScopeVisibilityInterface::class),
             ])
             ->addTag('monolog.logger', ['channel' => 'time_track']));
 

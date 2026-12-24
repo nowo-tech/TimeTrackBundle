@@ -15,6 +15,7 @@
   - [Register a family](#register-a-family)
   - [Shorter sessions for one family (2.15)](#shorter-sessions-for-one-family-215)
   - [What the token exchange may give (2.13)](#what-the-token-exchange-may-give-213)
+  - [Scopes a person may hold (2.16)](#scopes-a-person-may-hold-216)
   - [Your own approval code](#your-own-approval-code)
   - [Two approvals chained by the app (Q-BD-6)](#two-approvals-chained-by-the-app-q-bd-6)
   - [Authenticate another bundle's API with a family token](#authenticate-another-bundles-api-with-a-family-token)
@@ -756,6 +757,50 @@ yield new DeviceScopeFamily('vault', 'Vault', $vaultScopes, DeviceFamilyExchange
 - `session_idle_ttl` is at least 600 s (the last use is refreshed every 5 minutes at most).
 - A provider is asked on every request of a token of its family: keep it cheap and free of I/O that can fail. If it
   throws, the token is refused (`401 invalid_token`) and the failure is logged.
+
+### Scopes a person may hold (2.16)
+
+Some scopes of a family are for some people only, e.g. `chat:support` for support agents. Implement
+`Client\ClientScopeVisibilityInterface` and alias the interface to your service (the default,
+`AllowAllClientScopeVisibility`, shows and grants every requested scope):
+
+```php
+use Nowo\TimeTrackBundle\Client\ClientScopeVisibilityInterface;
+
+final readonly class SupportScopeVisibility implements ClientScopeVisibilityInterface
+{
+    public function __construct(private SupportAgents $agents)
+    {
+    }
+
+    public function visibleScopes(string $userId, array $requestedScopes): array
+    {
+        $agent = $this->agents->isAgent($userId);
+
+        return array_values(array_filter($requestedScopes, static fn (string $scope): bool => $scope !== 'chat:support' || $agent));
+    }
+}
+```
+
+```yaml
+# config/services.yaml
+services:
+    Nowo\TimeTrackBundle\Client\ClientScopeVisibilityInterface: '@App\Security\SupportScopeVisibility'
+```
+
+- `$userId` is the string form of the user's `getId()` (as in the bundle's `user_id` columns); `$requestedScopes` are
+  the scope values of one family, as the device asked for them. Return the ones the person may hold; anything else you
+  return is ignored.
+- **The approval page** lists only the visible scopes. **`approve()`** asks again under the request's row lock and keeps
+  only those scopes: the host credential and the token get no other, whatever the form posts.
+- **No visible scope left** in a family: it is refused like a family the person may not use (`scope_family_not_granted`);
+  the page answers "not granted". In a request of several families the others are still granted.
+- **Fail closed:** if your service throws, every requested scope of the family is hidden, nothing of it is granted, and
+  a warning (`scope_visibility_failed`, with the family and the exception class) is logged.
+- **Your own approval page:** show the scopes of `DeviceAuthorizationService::approvableFamilies()` (each family holds
+  only the visible scopes; a family with none is left out), or ask `visibleScopesOf($user, $family)`.
+- Not asked by the device token exchange or `POST login` (see [SECURITY](SECURITY.md#scopes-a-person-may-hold-216)).
+- Keep it read-only and cheap, with no request, user or tenant state between calls (FrankenPHP worker mode).
 
 ### What the token exchange may give (2.13)
 

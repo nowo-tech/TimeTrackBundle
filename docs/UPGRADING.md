@@ -2,6 +2,7 @@
 
 ## Table of contents
 
+- [To 2.16.0](#to-2160)
 - [To 2.15.0](#to-2150)
   - [Schema (2.15.0)](#schema-2150)
   - [What changes (2.15.0)](#what-changes-2150)
@@ -155,6 +156,22 @@
 - [To 1.3.0](#to-130)
   - [Twig Extra Bundle (REQ-TWIG-004)](#twig-extra-bundle-req-twig-004)
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
+
+## To 2.16.0
+
+From **2.15.0**. No schema change, no configuration key; nothing changes until you alias the new port.
+
+- **New host port** `Nowo\TimeTrackBundle\Client\ClientScopeVisibilityInterface::visibleScopes(string $userId, array
+  $requestedScopes): array`: which of the scopes a device request asks for the person may hold. The default,
+  `AllowAllClientScopeVisibility`, keeps every scope (2.15 behaviour). To use yours, alias the interface in your
+  services (see USAGE, [Scopes a person may hold](USAGE.md#scopes-a-person-may-hold-216)).
+- With your service: the bundle's approval page lists only the visible scopes, and `DeviceAuthorizationService::approve()`
+  grants only them (asked again under the request's lock). A family with no visible scope, or whose check throws, is
+  refused with `scope_family_not_granted`, as a family the capabilities provider refuses.
+- **Your own approval page**: show the scopes of `approvableFamilies()` (each family now holds only the visible scopes,
+  and a family with none is left out), not the request's; or ask `visibleScopesOf($user, $family)`.
+- `TimeTrackPages::deviceConfirmPage()` takes an optional fourth argument, the scopes to show (null = every requested
+  scope, as before).
 
 ## To 2.15.0
 

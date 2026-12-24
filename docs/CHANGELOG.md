@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+  - [Added (Unreleased)](#added-unreleased)
+  - [Documentation (Unreleased)](#documentation-unreleased)
 - [[2.15.0] - 2026-12-23](#2150---2026-12-23)
   - [Added (2.15.0, unreleased)](#added-2150-unreleased)
   - [Changed (2.15.0, unreleased)](#changed-2150-unreleased)
@@ -358,6 +360,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Documentation](#documentation-12)
 
 ## [Unreleased]
+
+### Added (Unreleased)
+
+- **Scopes a person may hold** (Beacon 2026-12-23): the host port `Client\ClientScopeVisibilityInterface`
+  (`visibleScopes(string $userId, array $requestedScopes): array`) decides which requested scopes the device approval
+  shows and grants, e.g. `chat:support` for support agents only. `DeviceAuthorizationService::approve()` asks it again
+  under the request's row lock and saves only the visible scopes, so the host credential and the token never hold a
+  hidden one. A family with no visible scope is refused with `scope_family_not_granted`; a hook that throws hides every
+  scope of the family (fail closed, neutral warning `scope_visibility_failed`). The default,
+  `AllowAllClientScopeVisibility`, keeps every scope (no change); alias the interface to use yours.
+- `DeviceAuthorizationService::visibleScopesOf()`; `approvableFamilies()` returns each family with its visible scopes
+  only. `DeviceAuthorization::narrowScopes()`. `TimeTrackPages::deviceConfirmPage()` takes the scopes to show (optional).
+
+### Documentation (Unreleased)
+
+- USAGE, SECURITY and UPGRADING "To 2.16.0": the scope visibility port. SECURITY: the session-window residual now
+  reads "once the device holds no token of the family (purged, signed out or revoked)".
 
 ## [2.15.0] - 2026-12-23
 

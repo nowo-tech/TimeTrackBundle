@@ -10,6 +10,7 @@
 - [Device token exchange (2.9)](#device-token-exchange-29)
   - [Families the exchange may not give (2.13)](#families-the-exchange-may-not-give-213)
 - [Voiding imported time (2.9)](#voiding-imported-time-29)
+- [Scopes a person may hold (2.16)](#scopes-a-person-may-hold-216)
 - [Session windows per family (2.15)](#session-windows-per-family-215)
 - [Sliding sessions and multi-family approval (2.7)](#sliding-sessions-and-multi-family-approval-27)
 - [Client capabilities (2.4)](#client-capabilities-24)
@@ -332,6 +333,29 @@ no total; only an explicit restore makes it count again.
   the reason the manager typed (the host should store its length, not the text, if it audits off-site); never a
   description, a task title or a person's name.
 
+## Scopes a person may hold (2.16)
+
+- **Host hook.** Since 2.16.0 `Client\ClientScopeVisibilityInterface::visibleScopes(string $userId, array
+  $requestedScopes): array` says which of the scopes a device request asks for the person may hold (e.g. `chat:support`
+  for support agents only). The default, `AllowAllClientScopeVisibility`, shows every scope (as up to 2.15); a host
+  aliases the interface to its own service.
+- **Shown and granted alike.** The approval page shows only the visible scopes, and `approve()` asks the hook again
+  under the request's row lock, after re-reading the request, and keeps only those scopes in the request before it is
+  saved: the host credential (`DeviceCredentialRequest::$scopes`) and the token the device fetches hold no hidden scope.
+  The form carries no scope list, so a forged post can tick a family, never add a scope; a request that asks for a
+  hidden scope gets the rest, or nothing.
+- **Nothing visible.** A family with no visible scope left is refused like a family the person may not use
+  (`scope_family_not_granted`, audited `device_denied` per family): the page shows "not granted" and denies the
+  request; `approve()` throws `DeviceAuthorizationRefusedException`. No 500.
+- **Fail closed.** A hook that throws hides every requested scope of that family: nothing of it is granted. A warning
+  is logged with the action `scope_visibility_failed`, the family and the exception class, never the person, the
+  message or a scope list. A user without an id sees nothing. Values the hook returns that the request did not ask for
+  are ignored (the hook can never add a scope).
+- **Not covered.** The device token exchange (`device/exchange`, `exchange_scopes`) and `POST login` do not ask the
+  hook: limit a scope that needs a person's role with the family's `exchange: denied` or `limited` (2.13), or the
+  capabilities provider (2.4). An issued token keeps its scopes when the person loses the role later; revoke it.
+- **Worker mode.** Nothing is kept between calls; the hook must be read-only and keep no request, user or tenant state.
+
 ## Session windows per family (2.15)
 
 - **Shorter windows for a sensitive family.** Since 2.15.0 a family may set its own idle window and cap
@@ -349,8 +373,8 @@ no total; only an explicit restore makes it count again.
   any, the start of the `time` token) and the device's last use of the family. The cap counts from that start and the
   idle window from that last use, so the exchange never starts the windows again. Past them the exchange answers
   `approval_required` for the family, mints nothing and keeps the device's tokens of the family, so a second exchange
-  answers the same. Only an approval (device flow) starts a new session of the family. Residual: once the device's
-  last token of the family has been purged, an exchange starts a new idle window (never a new cap, which still counts
+  answers the same. Only an approval (device flow) starts a new session of the family. Residual: once the device
+  holds no token of the family (purged, signed out or revoked), an exchange starts a new idle window (never a new cap, which still counts
   from the `time` token's start). For a limit that only an approval resets, set the family's `exchange: denied`.
 - **Only accepted requests count as use.** The last-used time is written only for a request that passed every check
   (account, credential, rate limit, family, scope, context, module): a client that keeps calling with a refused token

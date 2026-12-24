@@ -1,0 +1,99 @@
+# Feature Specification: Scopes a person may hold in the device approval (TimeTrack 2.16.0)
+
+**Feature Branch**: `feat/client-scope-visibility`  
+**Created**: 2026-12-24  
+**Status**: Implemented (2.16.0, unreleased)  
+**Input**: Beacon request 2026-12-23: a host hook that controls which scopes the device approval flow shows and grants
+(e.g. `chat:support` only for support agents).
+
+**Related docs**: [`docs/USAGE.md`](../../docs/USAGE.md#scopes-a-person-may-hold-216),
+[`docs/SECURITY.md`](../../docs/SECURITY.md#scopes-a-person-may-hold-216),
+[`docs/UPGRADING.md`](../../docs/UPGRADING.md#to-2160)  
+**Code inventory (traceability)**: [`code-inventory.md`](code-inventory.md)
+
+## Gap (2.15)
+
+- The capabilities provider (2.4) decides per **family** (module). Inside a family every requested scope is shown and
+  granted: a person who may use `chat` but is no support agent gets `chat:support` when the app asks for it.
+
+## User Scenarios & Testing
+
+### User Story 1 — A scope for some people only (P1)
+
+A host hides `chat:support` from people who are not support agents. **Acceptance**: the approval page lists
+`Read your conversations` only; after Approve the host credential and the token hold `chat:read` only. A support agent
+sees and gets both.
+
+### User Story 2 — A forged approval (P1)
+
+Code of the host, or a forged post, approves a request whose hidden scope the page never showed. **Acceptance**: the
+hidden scope is not granted; a family with nothing visible is refused (`scope_family_not_granted`), the other families
+of the request are granted.
+
+### User Story 3 — The hook fails (P1)
+
+**Acceptance**: every requested scope of the family is hidden, nothing of it is granted, the page answers "not granted"
+(no 500), and a neutral warning is logged.
+
+### User Story 4 — Nothing changes by default (P1)
+
+**Acceptance**: without an alias every scope is shown and granted; the existing tests pass unchanged.
+
+## Contract
+
+### FR-SV-001 The port
+
+- `Client\ClientScopeVisibilityInterface::visibleScopes(string $userId, array $requestedScopes): array`. `$userId` is the
+  bundle's user id type (the string form of `getId()`, as `TimeTrackUserRef::$id` and the `user_id` columns);
+  `$requestedScopes` the scope values of one family. Asked once per offered family.
+- Default `Client\AllowAllClientScopeVisibility` (every scope), registered and aliased by the extension; the host
+  overrides the alias (same wiring as `TimeEntryBillableDefaultProviderInterface`). The default is not even called.
+
+### FR-SV-002 What is shown
+
+- `DeviceAuthorizationService::visibleScopesOf(object $user, DeviceScopeRequest $family): list<string>`: the answer cut
+  down to the requested scopes, in the order asked. A user without an id: none.
+- `approvableFamilies()` returns each family with its visible scopes only and leaves out a family with none. The default
+  page builds both the single-family page (`deviceConfirmPage(..., $visibleScopes)`, the monitoring warning only when
+  `monitoring:write` is visible) and the family boxes from it. Nothing visible: the existing "not granted" refusal
+  (`denyNotGranted()` when the code is entered; a plain "not granted" answer when the page is shown again).
+
+### FR-SV-003 What is granted
+
+- `approve()` asks again inside `decide()`, i.e. under the request's row lock and after re-reading it
+  (`DoctrineOrmDeviceAuthorizationRepository::lockById()`), after the registry / capabilities refusal and before the
+  confirmation check of 2.13. Nothing visible: `FAMILY_NOT_GRANTED` for that family. Otherwise
+  `DeviceAuthorization::narrowScopes()` keeps only the visible scopes before the host credential is minted and before
+  the request is saved; the poll / token issue read the narrowed scopes.
+- `narrowScopes()` never adds a scope.
+
+### FR-SV-004 Fail closed
+
+- A `Throwable` from the hook hides every requested scope of the family. Logged once per ask at warning level:
+  message `TimeTrack hid the requested scopes: the scope visibility check failed.`, context `bundle`, `action`
+  (`scope_visibility_failed`), `family`, `exception` (class) — never the user, the message or the scopes.
+
+### FR-SV-005 Concurrency and worker mode (REQ-RUNTIME-002, REQ-RUNTIME-003)
+
+- No new query, insert or lock: the ask runs inside the existing unit (row lock + re-read of 1.27.0); no shared read
+  precedes an insert. Nothing is kept in a service between calls.
+
+### Out of scope (owner to confirm)
+
+- The device token exchange (`device/exchange`) and `POST login` do not ask the hook (documented in SECURITY); use the
+  family's `exchange: denied|limited` or the capabilities provider there.
+
+## Success criteria
+
+- SC-1: no call of `approve()` saves, mints or issues a scope the hook did not return.
+- SC-2: the existing test suite passes without a change.
+- SC-3: a throwing hook grants nothing and never answers 500.
+
+## Tasks
+
+- [x] T1 Port + default + alias wiring (`ClientScopeVisibilityInterface`, `AllowAllClientScopeVisibility`, extension).
+- [x] T2 `visibleScopesOf()`, `approvableFamilies()` narrowed, `approve()` under the lock, `DeviceAuthorization::narrowScopes()`.
+- [x] T3 Default page: single-family scopes and boxes from the visible scopes; nothing visible = "not granted".
+- [x] T4 Unit tests (`tests/Unit/Client/ClientScopeVisibilityTest.php`).
+- [x] T5 Functional tests (`tests/Functional/ClientScopeVisibilityTest.php`, fixture `tests/Fixtures/DeviceExchange/ScopeVisibility`): page hides, forged approve, failing hook; SQLite, MySQL 8.4, PostgreSQL 16.
+- [x] T6 Docs: USAGE, SECURITY (+ residual wording nit), UPGRADING "To 2.16.0", CHANGELOG `[Unreleased]`.

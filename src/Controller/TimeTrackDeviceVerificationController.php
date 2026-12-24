@@ -216,7 +216,13 @@ final class TimeTrackDeviceVerificationController extends AbstractController
             return $this->render(self::TEMPLATE_FAMILIES, ['page' => $this->pages->deviceFamiliesPage($authorization, $approve, $deny, $this->trans('reports.source_' . $authorization->getClientType()->value))] + $this->pages->layoutContext());
         }
 
-        return $this->render(self::TEMPLATE_CONFIRM, ['page' => $this->pages->deviceConfirmPage($authorization, $approve, $deny)] + $this->pages->layoutContext());
+        // Since 2.16.0 (Beacon 2026-12-23): only the scopes the person may hold are shown; approve() grants no other.
+        $approvable = $this->deviceService->approvableFamilies($authorization, $user);
+        if ($approvable === []) {
+            return $this->result('device.not_granted', 'warning');
+        }
+
+        return $this->render(self::TEMPLATE_CONFIRM, ['page' => $this->pages->deviceConfirmPage($authorization, $approve, $deny, $approvable[0]->scopes)] + $this->pages->layoutContext());
     }
 
     /**

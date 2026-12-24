@@ -1,0 +1,35 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Nowo\TimeTrackBundle\Tests\Fixtures\DeviceExchange\ScopeVisibility;
+
+use Nowo\TimeTrackBundle\Client\ClientScopeVisibilityInterface;
+use RuntimeException;
+use Symfony\Component\DependencyInjection\Attribute\Autoconfigure;
+
+use function array_filter;
+use function array_values;
+use function in_array;
+
+/**
+ * Since 2.16.0: the host's scope visibility (the only implementation, so the application's autodiscovery aliases the
+ * interface to it): `chat:support` for support agents only; `$fail` makes it throw.
+ */
+#[Autoconfigure(public: true)]
+final class HookScopeVisibility implements ClientScopeVisibilityInterface
+{
+    /** @var list<string> */
+    public array $supportAgents = [];
+
+    public bool $fail = false;
+
+    public function visibleScopes(string $userId, array $requestedScopes): array
+    {
+        if ($this->fail) {
+            throw new RuntimeException('directory down');
+        }
+
+        return array_values(array_filter($requestedScopes, fn (string $scope): bool => $scope !== 'chat:support' || in_array($userId, $this->supportAgents, true)));
+    }
+}

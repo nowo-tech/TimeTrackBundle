@@ -7,6 +7,7 @@ namespace Nowo\TimeTrackBundle\Entity;
 use App\Entity\User;
 use DateTimeImmutable;
 use Doctrine\ORM\Mapping as ORM;
+use Nowo\TimeTrackBundle\Client\ClientScopeVisibilityInterface;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamily;
 use Nowo\TimeTrackBundle\Client\DeviceScopeRequest;
 use Nowo\TimeTrackBundle\Enum\ClientScope;
@@ -139,6 +140,32 @@ class DeviceAuthorization
         }
         // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.
         $this->families = $offered;
+    }
+
+    /**
+     * Since 2.16.0: keeps of an offered family only the scopes given (the ones the person may hold,
+     * {@see ClientScopeVisibilityInterface}), in the order asked. Never adds a scope.
+     *
+     * @param list<string> $visible
+     */
+    public function narrowScopes(string $family, array $visible): void
+    {
+        $keep = static fn (array $scopes): array => array_values(array_filter($scopes, static fn (string $scope): bool => in_array($scope, $visible, true)));
+        if ($family === $this->scopeFamily) {
+            // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.
+            $this->scopes = $keep($this->scopes);
+        }
+        if ($this->families === null) {
+            return;
+        }
+        $families = $this->families;
+        foreach ($families as $index => $entry) {
+            if ($entry['family'] === $family) {
+                $families[$index]['scopes'] = $keep($entry['scopes']);
+            }
+        }
+        // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.
+        $this->families = $families;
     }
 
     /** Since 2.7.0: whether the request offers several families. */
