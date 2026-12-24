@@ -215,14 +215,15 @@ final class TimeTrackDeviceVerificationController extends AbstractController
 
     private function confirm(DeviceAuthorization $authorization, UserInterface $user): Response
     {
-        $approve = $this->decisionForm($authorization, 'approve', $user)->createView();
-        $deny    = $this->decisionForm($authorization, 'deny', $user)->createView();
+        // Since 2.16.0 (audit ZPK-v-1): asked once; the same list fills the form (boxes, shown_scopes) and the page.
+        $approvable = $this->deviceService->approvableFamilies($authorization, $user);
+        $approve    = $this->decisionForm($authorization, 'approve', $user, true, $approvable)->createView();
+        $deny       = $this->decisionForm($authorization, 'deny', $user)->createView();
         if ($this->hasBoxes($authorization)) {
             return $this->render(self::TEMPLATE_FAMILIES, ['page' => $this->pages->deviceFamiliesPage($authorization, $approve, $deny, $this->trans('reports.source_' . $authorization->getClientType()->value))] + $this->pages->layoutContext());
         }
 
         // Since 2.16.0 (Beacon 2026-12-23): only the scopes the person may hold are shown; approve() grants no other.
-        $approvable = $this->deviceService->approvableFamilies($authorization, $user);
         if ($approvable === []) {
             return $this->result('device.not_granted', 'warning');
         }
@@ -299,10 +300,11 @@ final class TimeTrackDeviceVerificationController extends AbstractController
 
     /**
      * @param bool $forPage Since 2.16.0: the form is shown (its hidden `shown_scopes` value is filled), not read from a post
+     * @param list<DeviceScopeRequest>|null $shownFamilies Since 2.16.0 (audit ZPK-v-1): the families the page shows, asked once by the caller (null = asked here)
      *
      * @return FormInterface<mixed>
      */
-    private function decisionForm(DeviceAuthorization $authorization, string $decision, UserInterface $user, bool $forPage = true): FormInterface
+    private function decisionForm(DeviceAuthorization $authorization, string $decision, UserInterface $user, bool $forPage = true, ?array $shownFamilies = null): FormInterface
     {
         // Since 2.7.0: the approve form of a multi-family request has one checkbox per family the user may approve.
         // Since 2.13.0 a family whose device token exchange is denied is not ticked beforehand, and has its box also when it
@@ -310,7 +312,7 @@ final class TimeTrackDeviceVerificationController extends AbstractController
         // Since 2.16.0 the families are asked for the page too (its shown scopes); a posted form only needs its boxes, so
         // the host is asked no more often than before when the decision is read.
         $boxes      = $this->hasBoxes($authorization);
-        $shown      = $decision === 'approve' && ($forPage || $boxes) ? $this->deviceService->approvableFamilies($authorization, $user) : [];
+        $shown      = $decision === 'approve' && ($forPage || $boxes) ? ($shownFamilies ?? $this->deviceService->approvableFamilies($authorization, $user)) : [];
         $approvable = $boxes ? $shown : [];
         $families   = $approvable === [] ? [] : $this->pages->familyChoices($approvable, $this->translator?->trans('device.family_time', [], 'NowoTimeTrackBundle'));
 

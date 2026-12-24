@@ -342,14 +342,16 @@ no total; only an explicit restore makes it count again.
 - **Shown and granted alike.** The approval page shows only the visible scopes, and `approve()` asks the hook again
   under the request's row lock, after re-reading the request, and keeps only those scopes in the request before it is
   saved: the host credential (`DeviceCredentialRequest::$scopes`) and the token the device fetches hold no hidden scope.
-  The approve form carries the scopes the page showed per family (hidden field `shown_scopes`, CSRF-bound like
-  `confirmations`); under the lock only scopes that were shown **and** are still visible are granted, so a scope the
-  host allows after the page was shown is never granted unseen (audit ZPK-2). A forged value can only narrow (it is
+  The approve form carries the scopes the page showed per family (hidden field `shown_scopes`, in the CSRF-protected
+  form; not signed: an edited value can only narrow); under the lock only scopes that were shown **and** are still
+  visible are granted, so a scope the host allows after the page was shown is never granted unseen (audit ZPK-2). A forged value can only narrow (it is
   intersected with what is visible now); a request that asks for a hidden scope gets the rest, or nothing. Host pages
   pass `$shownScopes` to `approve()` (null = every visible scope).
 - **Nothing visible.** A family with no visible scope left is refused like a family the person may not use
   (`scope_family_not_granted`, audited `device_denied` per family): the page shows "not granted" and denies the
-  request; `approve()` throws `DeviceAuthorizationRefusedException`. No 500.
+  request; `approve()` throws `DeviceAuthorizationRefusedException`. No 500. A database failure of the hook is not
+  this case: it follows the house storage-failure handling (409 `unavailable` for a transient one, else 500), and
+  nothing is issued.
 - **Fail closed.** A hook that throws hides every requested scope of that family: nothing of it is granted. A warning
   is logged with the action `scope_visibility_failed`, the family and the exception class, never the person, the
   message or a scope list. A return value that is not an array (a `TypeError`) counts as a throw. A **database**

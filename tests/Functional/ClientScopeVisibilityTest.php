@@ -29,6 +29,7 @@ use function array_map;
 use function array_values;
 use function in_array;
 use function is_array;
+use function str_contains;
 
 /**
  * Since 2.16.0 (Beacon 2026-12-23): the host's {@see ClientScopeVisibilityInterface} (an alias of the application) decides
@@ -226,6 +227,24 @@ final class ClientScopeVisibilityTest extends FunctionalTestCase
         $this->client->request('POST', $form->getUri(), ['shown_scopes' => '{"chat": "chat:read", "1": ["x"]'] + $form->getPhpValues());
         self::assertSelectorExists('[data-testid="time-track-device-result"]');
         self::assertSame('access_denied', $this->token($grant, 'chat')['error'] ?? null);
+    }
+
+    /** Audit ZPK-v-1: the page asks once, so the hidden field holds exactly the scopes it displays. */
+    public function testThePageShowsAndCarriesTheSameAnswerWhenTheHookChangesItsMind(): void
+    {
+        $this->hook()->flip = true;
+        $grant              = $this->code(['family' => 'chat', 'scopes' => ['chat:read', 'chat:support']]);
+        $page               = $this->openApproval($grant);
+        $form               = $page->filter('[data-testid="time-track-device-approve"]')->closest('form')?->form() ?? self::fail('no approve form');
+        $shown              = $form->getPhpValues()['shown_scopes'] ?? null;
+        $displayed          = str_contains($page->filter('body')->text(), 'Answer support tickets');
+        self::assertSame($displayed ? '{"chat":["chat:read","chat:support"]}' : '{"chat":["chat:read"]}', $shown);
+
+        $this->hook()->flip          = false;
+        $this->hook()->supportAgents = [(string) $this->user->getId()];
+        $this->client->submit($form);
+        self::assertSelectorTextContains('body', 'The device is connected');
+        self::assertSame($displayed ? ['chat:read', 'chat:support'] : ['chat:read'], $this->token($grant, 'chat')['scopes'] ?? null);
     }
 
     /** Audit ZPK-3: the role is lost between Approve and the device's fetch. */

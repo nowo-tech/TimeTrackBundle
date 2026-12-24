@@ -114,6 +114,9 @@ of the request are granted.
 - ZPK-3: `device/token` asks again: multi-family inside the poll unit under the request's lock, single family with the
   other grant checks just before the consuming unit; narrower = the token holds the visible scopes, none = refused
   `scope_family_not_granted` (`access_denied`, credential revoked).
+- ZPK-v-1: the confirm page asks `approvableFamilies()` once and uses that one answer for both the hidden
+  `shown_scopes` value and the scopes it displays, so a hook whose answer changes between calls cannot put an
+  undisplayed scope in the form.
 
 ### Accepted by the owner (2026-12-24)
 
@@ -134,5 +137,5 @@ of the request are granted.
 - [x] T4 Unit tests (`tests/Unit/Client/ClientScopeVisibilityTest.php`).
 - [x] T5 Functional tests (`tests/Functional/ClientScopeVisibilityTest.php`, fixture `tests/Fixtures/DeviceExchange/ScopeVisibility`): page hides, forged approve, failing hook; SQLite, MySQL 8.4, PostgreSQL 16.
 - [x] T7 Exchange and login (FR-SV-006..008): unit `ClientAuthServiceTest::testLoginGrantsOnlyTheVisibleScopes`; functional `ClientScopeVisibilityTest` (exchange, login, failing hook) and `ClientScopeVisibilityDefaultTest` (allow-all = 2.15); SQLite, MySQL 8.4, PostgreSQL 16.
-- [x] T8 Audit ZPK (FR-SV-009): unit tests for a DBAL exception and a wrong return type; functional tests for widening between page and Approve, a role lost before the fetch, exchange rotation and no memo between exchanges; SQLite, MySQL 8.4, PostgreSQL 16.
+- [x] T8 Audit ZPK (FR-SV-009): unit tests for a DBAL exception and a wrong return type; functional tests for widening between page and Approve, a hook answer that changes between calls (ZPK-v-1), a role lost before the fetch, exchange rotation and no memo between exchanges; SQLite, MySQL 8.4, PostgreSQL 16.
 - [x] T6 Docs: USAGE, SECURITY (+ residual wording nit), UPGRADING "To 2.16.0", CHANGELOG `[Unreleased]`.

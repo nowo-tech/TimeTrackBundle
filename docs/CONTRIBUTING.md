@@ -10,7 +10,8 @@ make release-check
 ```
 
 **Memory (audit PM-I7).** The full PHPUnit suite needs more than PHP's default 128 MB: `composer test` and
-`composer test-coverage` set `memory_limit=512M`; when you call PHPUnit directly use
+`composer test-coverage` set `memory_limit=1G` (since 2.16.0: the suite peaked at about 510 MB, the old 512 MB limit of
+`composer test` broke the CI dependency-floor job); when you call PHPUnit directly use
 `php -d memory_limit=1G vendor/bin/phpunit` (1 GB also covers the coverage run and the database variants).
 
 ## Table of contents
