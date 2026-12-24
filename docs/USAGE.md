@@ -799,7 +799,12 @@ services:
   a warning (`scope_visibility_failed`, with the family and the exception class) is logged.
 - **Your own approval page:** show the scopes of `DeviceAuthorizationService::approvableFamilies()` (each family holds
   only the visible scopes; a family with none is left out), or ask `visibleScopesOf($user, $family)`.
-- Not asked by the device token exchange or `POST login` (see [SECURITY](SECURITY.md#scopes-a-person-may-hold-216)).
+- **Device token exchange:** each family keeps only the visible scopes (asked under the time token's lock); none left,
+  or a failing check, answers `{"family": "chat", "refused": "not_allowed"}` for it.
+- **`POST login`:** the token holds only the visible `time` scopes; none left, or a failing check, answers
+  `403 module_forbidden` and no token. `ClientAuthService::passwordScopes()` gives the same list to code of your own.
+- A token issued earlier keeps its scopes when the person loses the role; revoke it if needed
+  (see [SECURITY](SECURITY.md#scopes-a-person-may-hold-216)).
 - Keep it read-only and cheap, with no request, user or tenant state between calls (FrankenPHP worker mode).
 
 ### What the token exchange may give (2.13)

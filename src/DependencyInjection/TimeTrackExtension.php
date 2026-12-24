@@ -1851,6 +1851,8 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
         $container->getDefinition(ClientAuthService::class)->setArgument('$capabilities', new Reference(ClientCapabilitiesResolver::class));
         // Since 2.15.0 (K2): a family's own session windows (scope_families.*.session_idle_ttl / session_absolute_ttl).
         $container->getDefinition(ClientAuthService::class)->setArgument('$families', new Reference(DeviceScopeFamilyRegistry::class));
+        // Since 2.16.0: POST login grants only the time scopes the person may hold.
+        $container->getDefinition(ClientAuthService::class)->setArgument('$scopeVisibility', new Reference(ClientScopeVisibilityInterface::class));
         $container->setDefinition(CurrentClientContext::class, (new Definition(CurrentClientContext::class))
             ->setAutowired(false)
             ->setPublic(true)

@@ -370,6 +370,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   hidden one. A family with no visible scope is refused with `scope_family_not_granted`; a hook that throws hides every
   scope of the family (fail closed, neutral warning `scope_visibility_failed`). The default,
   `AllowAllClientScopeVisibility`, keeps every scope (no change); alias the interface to use yours.
+- The same hook narrows the **device token exchange** (under the time token's row lock; a family with no visible scope
+  is refused `not_allowed`) and **`POST login`** (no visible `time` scope: `403 module_forbidden`, no token), so a hidden
+  scope is issued on no bundle route. `ClientAuthService::passwordScopes()`; `Client\ClientScopeVisibilityResolver`
+  (the shared fail-closed ask).
 - `DeviceAuthorizationService::visibleScopesOf()`; `approvableFamilies()` returns each family with its visible scopes
   only. `DeviceAuthorization::narrowScopes()`. `TimeTrackPages::deviceConfirmPage()` takes the scopes to show (optional).
 

@@ -78,14 +78,35 @@ of the request are granted.
 - No new query, insert or lock: the ask runs inside the existing unit (row lock + re-read of 1.27.0); no shared read
   precedes an insert. Nothing is kept in a service between calls.
 
-### Out of scope (owner to confirm)
+### FR-SV-006 Device token exchange (owner 2026-12-24)
 
-- The device token exchange (`device/exchange`) and `POST login` do not ask the hook (documented in SECURITY); use the
-  family's `exchange: denied|limited` or the capabilities provider there.
+- Inside `DeviceFamilyExchangeService::mint()`, under the time token's row lock and right after the exchange rules read
+  again there (`exchangeable()`), before the device's sessions are read: each granted family is cut down to
+  `visibleScopesOf()`; none left = refused `not_allowed` (`NOT_ALLOWED`, the endpoint's not-granted reason, 200 for the
+  call). The credential request, the token and the answer hold the narrowed scopes; rotation follows the granted family
+  as before (a device token holding a now-hidden scope is replaced by the narrower one). No new read or insert.
+
+### FR-SV-007 `POST login` (owner 2026-12-24)
+
+- `ClientAuthService::passwordScopes(UserInterface, ClientAuthResult): ?list<ClientScope>`: the authenticator's scopes
+  without `monitoring:write`, cut down to the visible ones. Null when a non-empty list became empty (hidden or failing
+  hook): `POST login` answers `403 module_forbidden` (audited `request_denied`, reason `module_forbidden`, family
+  `time`) and `ClientAuthService::login()` returns null. An authenticator list with nothing a password may give still
+  issues its empty token, as in 2.15.
+
+### FR-SV-008 Shared ask
+
+- `Client\ClientScopeVisibilityResolver` holds the fail-closed ask (FR-SV-004) for the three paths; each service builds
+  one from the port it is given (no service of its own, no state).
+
+### Accepted by the owner (2026-12-24)
+
+- The string user id, the reused `scope_family_not_granted` reason, and issued tokens keeping their scopes when the
+  person loses the role later.
 
 ## Success criteria
 
-- SC-1: no call of `approve()` saves, mints or issues a scope the hook did not return.
+- SC-1: no call of `approve()`, `device/exchange` or `POST login` saves, mints or issues a scope the hook did not return.
 - SC-2: the existing test suite passes without a change.
 - SC-3: a throwing hook grants nothing and never answers 500.
 
@@ -96,4 +117,5 @@ of the request are granted.
 - [x] T3 Default page: single-family scopes and boxes from the visible scopes; nothing visible = "not granted".
 - [x] T4 Unit tests (`tests/Unit/Client/ClientScopeVisibilityTest.php`).
 - [x] T5 Functional tests (`tests/Functional/ClientScopeVisibilityTest.php`, fixture `tests/Fixtures/DeviceExchange/ScopeVisibility`): page hides, forged approve, failing hook; SQLite, MySQL 8.4, PostgreSQL 16.
+- [x] T7 Exchange and login (FR-SV-006..008): unit `ClientAuthServiceTest::testLoginGrantsOnlyTheVisibleScopes`; functional `ClientScopeVisibilityTest` (exchange, login, failing hook) and `ClientScopeVisibilityDefaultTest` (allow-all = 2.15); SQLite, MySQL 8.4, PostgreSQL 16.
 - [x] T6 Docs: USAGE, SECURITY (+ residual wording nit), UPGRADING "To 2.16.0", CHANGELOG `[Unreleased]`.

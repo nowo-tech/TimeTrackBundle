@@ -7,13 +7,13 @@ namespace Nowo\TimeTrackBundle\Service;
 use DateInterval;
 use DateTimeImmutable;
 use Doctrine\DBAL\Exception\RetryableException;
-use Nowo\TimeTrackBundle\Client\AllowAllClientScopeVisibility;
 use Nowo\TimeTrackBundle\Client\ClientAccountChecker;
 use Nowo\TimeTrackBundle\Client\ClientApiAuditor;
 use Nowo\TimeTrackBundle\Client\ClientApiRateLimiter;
 use Nowo\TimeTrackBundle\Client\ClientCapabilitiesProviderInterface;
 use Nowo\TimeTrackBundle\Client\ClientCapabilitiesResolver;
 use Nowo\TimeTrackBundle\Client\ClientScopeVisibilityInterface;
+use Nowo\TimeTrackBundle\Client\ClientScopeVisibilityResolver;
 use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentials;
 use Nowo\TimeTrackBundle\Client\DeviceCredentialRequest;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamily;
@@ -133,6 +133,9 @@ final readonly class DeviceAuthorizationService
 
     private ClockInterface $clock;
 
+    /** Since 2.16.0: the host's scope visibility, fail closed. */
+    private ClientScopeVisibilityResolver $scopeVisibility;
+
     /**
      * @param int $codeTtlSeconds Lifetime of a request (`expiresIn`)
      * @param int $intervalSeconds Minimum polling interval (`interval`; faster polls get `slow_down`)
@@ -165,10 +168,11 @@ final readonly class DeviceAuthorizationService
         private LoggerInterface $logger = new NullLogger(),
         private ?ClientCapabilitiesResolver $capabilities = null,
         private ?ClientTokenRepositoryInterface $tokens = null,
-        private ?ClientScopeVisibilityInterface $scopeVisibility = null,
+        ?ClientScopeVisibilityInterface $scopeVisibility = null,
     ) {
-        $this->clock          = $clock ?? new NativeClock();
-        $this->userReferences = $userReferences ?? new PassThroughUserReferenceResolver();
+        $this->scopeVisibility = new ClientScopeVisibilityResolver($scopeVisibility, $this->logger);
+        $this->clock           = $clock ?? new NativeClock();
+        $this->userReferences  = $userReferences ?? new PassThroughUserReferenceResolver();
     }
 
     /**
@@ -290,28 +294,7 @@ final readonly class DeviceAuthorizationService
      */
     public function visibleScopesOf(object $user, DeviceScopeRequest $family): array
     {
-        $visibility = $this->scopeVisibility;
-        if (!$visibility instanceof ClientScopeVisibilityInterface || $visibility instanceof AllowAllClientScopeVisibility) {
-            return $family->scopes;
-        }
-        $userId = TimeTrackUserRefs::fromUser($user)->id;
-        if ($userId === null) {
-            return [];
-        }
-        try {
-            $answer = $visibility->visibleScopes($userId, $family->scopes);
-        } catch (Throwable $exception) {
-            $this->logger->warning('TimeTrack hid the requested scopes: the scope visibility check failed.', [
-                'bundle'    => 'time_track',
-                'action'    => 'scope_visibility_failed',
-                'family'    => $family->family,
-                'exception' => $exception::class,
-            ]);
-
-            return [];
-        }
-
-        return array_values(array_filter($family->scopes, static fn (string $scope): bool => in_array($scope, $answer, true)));
+        return $this->scopeVisibility->visibleScopes($user, $family->family, $family->scopes);
     }
 
     /**

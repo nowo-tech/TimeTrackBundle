@@ -14,13 +14,16 @@ use function in_array;
 
 /**
  * Since 2.16.0: the host's scope visibility (the only implementation, so the application's autodiscovery aliases the
- * interface to it): `chat:support` for support agents only; `$fail` makes it throw.
+ * interface to it): `chat:support` for support agents only, `$hidden` for nobody; `$fail` makes it throw.
  */
 #[Autoconfigure(public: true)]
 final class HookScopeVisibility implements ClientScopeVisibilityInterface
 {
     /** @var list<string> */
     public array $supportAgents = [];
+
+    /** @var list<string> Hidden from everybody. */
+    public array $hidden = [];
 
     public bool $fail = false;
 
@@ -30,6 +33,6 @@ final class HookScopeVisibility implements ClientScopeVisibilityInterface
             throw new RuntimeException('directory down');
         }
 
-        return array_values(array_filter($requestedScopes, fn (string $scope): bool => $scope !== 'chat:support' || in_array($userId, $this->supportAgents, true)));
+        return array_values(array_filter($requestedScopes, fn (string $scope): bool => !in_array($scope, $this->hidden, true) && ($scope !== 'chat:support' || in_array($userId, $this->supportAgents, true))));
     }
 }

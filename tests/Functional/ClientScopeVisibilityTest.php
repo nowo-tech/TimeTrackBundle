@@ -22,8 +22,12 @@ use Symfony\Component\DomCrawler\Crawler;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\HttpKernel\KernelInterface;
 
+use function array_diff;
+use function array_diff_key;
 use function array_map;
+use function array_values;
 use function in_array;
+use function is_array;
 
 /**
  * Since 2.16.0 (Beacon 2026-12-23): the host's {@see ClientScopeVisibilityInterface} (an alias of the application) decides
@@ -47,7 +51,7 @@ final class ClientScopeVisibilityTest extends FunctionalTestCase
     {
         return [
             'client_api' => [
-                'device_flow'       => ['enabled' => true],
+                'device_flow'       => ['enabled' => true, 'exchange' => ['enabled' => true]],
                 'credential_issuer' => ExchangeCredentialMinter::class,
             ],
         ];
@@ -146,6 +150,75 @@ final class ClientScopeVisibilityTest extends FunctionalTestCase
         self::assertSelectorNotExists('[data-testid="time-track-device-confirm"]');
         self::assertSame([], $this->minter()->requests);
         self::assertSame([], $this->audit, 'nothing decided');
+    }
+
+    /** Since 2.16.0 (owner 2026-12-24): the device token exchange gives no hidden scope either. */
+    public function testTheExchangeIssuesNoHiddenScope(): void
+    {
+        self::assertSame([['family' => 'chat', 'scopes' => ['chat:read']]], $this->exchanged($this->login(), ['chat']));
+        self::assertSame([['chat', ['chat:read']]], array_map(static fn (DeviceCredentialRequest $request): array => [$request->scopeFamily, $request->scopes], $this->minter()->requests));
+
+        // Asked by name too: the hidden scope alone is refused like a family the person may not use.
+        self::assertSame([['family' => 'chat', 'refused' => 'not_allowed']], $this->exchanged($this->login(), [['family' => 'chat', 'scopes' => ['chat:support']]]));
+
+        $this->hook()->supportAgents = [(string) $this->user->getId()];
+        self::assertSame([['family' => 'chat', 'scopes' => ['chat:read', 'chat:support']]], $this->exchanged($this->login(), ['chat']));
+    }
+
+    /** Since 2.16.0: POST login grants only the time scopes the person may hold. */
+    public function testLoginIssuesNoHiddenScope(): void
+    {
+        $all = $this->loginBody();
+        self::assertIsArray($all['scopes'] ?? null);
+        self::assertContains('timer:write', $all['scopes']);
+
+        $this->hook()->hidden = ['timer:write'];
+        $narrowed             = $this->loginBody();
+        self::assertSame(array_values(array_diff($all['scopes'], ['timer:write'])), $narrowed['scopes'] ?? null);
+        self::assertIsString($narrowed['token'] ?? null);
+        self::assertNotContains('timer:write', $this->api('GET', '/api/time-track/v1/me', null, $narrowed['token'])['scopes'] ?? ['timer:write']);
+    }
+
+    /** Since 2.16.0: a failing hook makes the exchange and the login issue nothing (fail closed), never a 500. */
+    public function testAFailingHookMakesTheExchangeAndTheLoginIssueNothing(): void
+    {
+        $time               = $this->login();
+        $this->hook()->fail = true;
+        self::assertSame([['family' => 'chat', 'refused' => 'not_allowed']], $this->exchanged($time, ['chat']));
+        self::assertSame([], $this->minter()->requests);
+        self::assertSame(['device_denied:chat:not_allowed'], $this->audit);
+
+        $body = $this->api('POST', '/api/time-track/login', ['username' => 'person@example.com', 'password' => 'secret', 'clientType' => 'desktop']);
+        self::assertResponseStatusCodeSame(403);
+        self::assertSame('module_forbidden', $body['error'] ?? null);
+        self::assertArrayNotHasKey('token', $body ?? []);
+    }
+
+    /**
+     * @param list<mixed> $families
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function exchanged(string $time, array $families): array
+    {
+        $body = $this->api('POST', '/api/time-track/v1/device/exchange', ['families' => $families], $time);
+        self::assertResponseIsSuccessful();
+        self::assertIsArray($body);
+        self::assertIsList($body['families'] ?? null);
+
+        return array_map(static fn (mixed $answer): array => is_array($answer) ? array_diff_key($answer, ['accessToken' => true, 'expiresAt' => true]) : [], $body['families']);
+    }
+
+    /**
+     * @return array<mixed>
+     */
+    private function loginBody(): array
+    {
+        $body = $this->api('POST', '/api/time-track/login', ['username' => 'person@example.com', 'password' => 'secret', 'clientType' => 'desktop']);
+        self::assertResponseIsSuccessful();
+        self::assertIsArray($body);
+
+        return $body;
     }
 
     /**

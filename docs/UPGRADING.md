@@ -168,6 +168,9 @@ From **2.15.0**. No schema change, no configuration key; nothing changes until y
 - With your service: the bundle's approval page lists only the visible scopes, and `DeviceAuthorizationService::approve()`
   grants only them (asked again under the request's lock). A family with no visible scope, or whose check throws, is
   refused with `scope_family_not_granted`, as a family the capabilities provider refuses.
+- With your service the **device token exchange** gives each family only the visible scopes (none left:
+  `refused: not_allowed` for that family), and **`POST login`** only the visible `time` scopes (none left:
+  `403 module_forbidden`, no token). `ClientAuthService::login()` returns null in that case.
 - **Your own approval page**: show the scopes of `approvableFamilies()` (each family now holds only the visible scopes,
   and a family with none is left out), not the request's; or ask `visibleScopesOf($user, $family)`.
 - `TimeTrackPages::deviceConfirmPage()` takes an optional fourth argument, the scopes to show (null = every requested

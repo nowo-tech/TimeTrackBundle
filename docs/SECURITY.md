@@ -351,9 +351,15 @@ no total; only an explicit restore makes it count again.
   is logged with the action `scope_visibility_failed`, the family and the exception class, never the person, the
   message or a scope list. A user without an id sees nothing. Values the hook returns that the request did not ask for
   are ignored (the hook can never add a scope).
-- **Not covered.** The device token exchange (`device/exchange`, `exchange_scopes`) and `POST login` do not ask the
-  hook: limit a scope that needs a person's role with the family's `exchange: denied` or `limited` (2.13), or the
-  capabilities provider (2.4). An issued token keeps its scopes when the person loses the role later; revoke it.
+- **Every path that issues scopes.** The device token exchange asks the hook too, under the time token's row lock with
+  the other exchange rules (after `exchange: limited` / `exchange_scopes`): each family keeps only the visible scopes,
+  and a family with none left (or whose check failed) is refused `not_allowed` and mints nothing. A device token of the
+  family that holds a scope now hidden is rotated into the narrower one. `POST login` grants only the visible `time`
+  scopes (after removing `monitoring:write`); none left, or a failing check, answers `403 module_forbidden` and issues
+  no token (`request_denied`, reason `module_forbidden`, audited). So a hidden scope is never issued on any bundle
+  route. A host route that calls `ClientAuthService::issueFamilyToken()` itself must ask the hook itself.
+- **Issued tokens.** A token keeps its scopes when the person loses the role later (accepted by the owner,
+  2026-12-24); revoke it (`ClientTokenRevoker`) if the role change must take effect at once.
 - **Worker mode.** Nothing is kept between calls; the hook must be read-only and keep no request, user or tenant state.
 
 ## Session windows per family (2.15)
