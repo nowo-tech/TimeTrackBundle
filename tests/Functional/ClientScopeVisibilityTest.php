@@ -7,6 +7,7 @@ namespace Nowo\TimeTrackBundle\Tests\Functional;
 use Nowo\TimeTrackBundle\Client\ClientScopeVisibilityInterface;
 use Nowo\TimeTrackBundle\Client\DeviceCredentialRequest;
 use Nowo\TimeTrackBundle\Client\DeviceScopeRequest;
+use Nowo\TimeTrackBundle\Entity\ClientToken;
 use Nowo\TimeTrackBundle\Entity\DeviceAuthorization;
 use Nowo\TimeTrackBundle\Enum\ClientApiAuditAction;
 use Nowo\TimeTrackBundle\Enum\ClientType;
@@ -192,6 +193,104 @@ final class ClientScopeVisibilityTest extends FunctionalTestCase
         self::assertResponseStatusCodeSame(403);
         self::assertSame('module_forbidden', $body['error'] ?? null);
         self::assertArrayNotHasKey('token', $body ?? []);
+    }
+
+    /** Audit ZPK-2: a scope the host allows after the page was shown is not granted by that page's Approve. */
+    public function testAScopeAllowedAfterThePageWasShownIsNotGranted(): void
+    {
+        $grant = $this->code(['family' => 'chat', 'scopes' => ['chat:read', 'chat:support']]);
+        $page  = $this->openApproval($grant);
+        self::assertStringNotContainsString('Answer support tickets', $page->filter('body')->text());
+
+        $this->hook()->supportAgents = [(string) $this->user->getId()];
+        $this->client->submit($page->filter('[data-testid="time-track-device-approve"]')->closest('form')?->form() ?? self::fail('no approve form'));
+        self::assertSelectorTextContains('body', 'The device is connected');
+        self::assertSame(['chat:read'], $this->token($grant, 'chat')['scopes'] ?? null);
+        self::assertSame([['chat:read']], array_map(static fn (DeviceCredentialRequest $request): array => $request->scopes, $this->minter()->requests));
+    }
+
+    /** ZPK-2: a form without the field (a page shown before 2.16.0) grants what is visible; an unreadable value grants nothing. */
+    public function testAFormWithoutOrWithABrokenShownScopesField(): void
+    {
+        $grant = $this->code(['family' => 'chat', 'scopes' => ['chat:read', 'chat:support']]);
+        $form  = $this->openApproval($grant)->filter('[data-testid="time-track-device-approve"]')->closest('form')?->form() ?? self::fail('no approve form');
+        self::assertSame('{"chat":["chat:read"]}', $form->getPhpValues()['shown_scopes'] ?? null);
+        $values = $form->getPhpValues();
+        unset($values['shown_scopes']);
+        $this->client->request('POST', $form->getUri(), $values);
+        self::assertSelectorTextContains('body', 'The device is connected');
+        self::assertSame(['chat:read'], $this->token($grant, 'chat')['scopes'] ?? null);
+
+        $grant = $this->code(['family' => 'chat', 'scopes' => ['chat:read']]);
+        $form  = $this->openApproval($grant)->filter('[data-testid="time-track-device-approve"]')->closest('form')?->form() ?? self::fail('no approve form');
+        $this->client->request('POST', $form->getUri(), ['shown_scopes' => '{"chat": "chat:read", "1": ["x"]'] + $form->getPhpValues());
+        self::assertSelectorExists('[data-testid="time-track-device-result"]');
+        self::assertSame('access_denied', $this->token($grant, 'chat')['error'] ?? null);
+    }
+
+    /** Audit ZPK-3: the role is lost between Approve and the device's fetch. */
+    public function testARoleLostBeforeTheFetchNarrowsOrRefusesTheToken(): void
+    {
+        $this->hook()->supportAgents = [(string) $this->user->getId()];
+        $grant                       = $this->code(['family' => 'chat', 'scopes' => ['chat:read', 'chat:support']]);
+        $this->approveOnPage($grant);
+        $this->hook()->supportAgents = [];
+        self::assertSame(['chat:read'], $this->token($grant, 'chat')['scopes'] ?? null);
+
+        $grant                       = $this->code(['family' => 'chat', 'scopes' => ['chat:support']]);
+        $this->hook()->supportAgents = [(string) $this->user->getId()];
+        $this->approveOnPage($grant);
+        $this->hook()->supportAgents = [];
+        self::assertSame('access_denied', $this->token($grant, 'chat')['error'] ?? null);
+        self::assertContains(['xcred-2', 'chat'], $this->minter()->revoked, 'its credential is revoked');
+        self::assertContains('device_denied:chat:scope_family_not_granted', $this->audit);
+    }
+
+    /** ZPK-6: the exchange rotates a device token that holds a now-hidden scope into the narrower one. */
+    public function testTheExchangeRotatesAHiddenScopeAway(): void
+    {
+        $time                        = $this->login();
+        $this->hook()->supportAgents = [(string) $this->user->getId()];
+        $grant                       = $this->api('POST', '/api/time-track/v1/device/code', ['clientType' => 'desktop', 'clientName' => 'Laptop', 'family' => 'chat', 'scopes' => ['chat:read', 'chat:support']], $time);
+        self::assertIsArray($grant);
+        $this->approveOnPage($grant);
+        self::assertSame(['chat:read', 'chat:support'], $this->token($grant, 'chat')['scopes'] ?? null);
+        self::assertSame([['chat:read', 'chat:support']], $this->chatSessions());
+
+        $this->hook()->supportAgents = [];
+        self::assertSame([['family' => 'chat', 'scopes' => ['chat:read']]], $this->exchanged($time, ['chat']));
+        self::assertSame([['chat:read']], $this->chatSessions(), 'the old token is gone, the new one is narrower');
+    }
+
+    /** ZPK-6: nothing is kept between two exchanges; each asks the hook of now. */
+    public function testNothingIsMemoisedBetweenExchanges(): void
+    {
+        $this->hook()->supportAgents = [(string) $this->user->getId()];
+        self::assertSame([['family' => 'chat', 'scopes' => ['chat:read', 'chat:support']]], $this->exchanged($this->login(), ['chat']));
+        $this->hook()->supportAgents = [];
+        self::assertSame([['family' => 'chat', 'scopes' => ['chat:read']]], $this->exchanged($this->login(), ['chat']));
+        $this->hook()->supportAgents = [(string) $this->user->getId()];
+        self::assertSame([['family' => 'chat', 'scopes' => ['chat:read', 'chat:support']]], $this->exchanged($this->login(), ['chat']));
+    }
+
+    /**
+     * @param array<mixed> $grant
+     */
+    private function approveOnPage(array $grant): void
+    {
+        $page = $this->openApproval($grant);
+        $this->client->submit($page->filter('[data-testid="time-track-device-approve"]')->closest('form')?->form() ?? self::fail('no approve form'));
+        self::assertSelectorTextContains('body', 'The device is connected');
+    }
+
+    /**
+     * @return list<list<string>>
+     */
+    private function chatSessions(): array
+    {
+        $this->clearEntityManagers();
+
+        return array_values(array_map(static fn (ClientToken $token): array => $token->getScopeValues(), $this->bundleEntityManager()->getRepository(ClientToken::class)->findBy(['scopeFamily' => 'chat'])));
     }
 
     /**

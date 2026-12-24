@@ -171,6 +171,11 @@ From **2.15.0**. No schema change, no configuration key; nothing changes until y
 - With your service the **device token exchange** gives each family only the visible scopes (none left:
   `refused: not_allowed` for that family), and **`POST login`** only the visible `time` scopes (none left:
   `403 module_forbidden`, no token). `ClientAuthService::login()` returns null in that case.
+- `DeviceAuthorizationService::approve()` takes an optional seventh argument, `$shownScopes` (family => scopes your
+  page showed): only those still visible are granted. The bundle's form carries them in the hidden field
+  `shown_scopes`; a form posted from a page shown before the upgrade has none (every visible scope, as shown then).
+- `device/token` asks the hook again at the fetch (a role lost since Approve narrows or refuses the token).
+- The hook must be read-only (no writes, no locking reads); a `Doctrine\DBAL\Exception` it throws is rethrown.
 - **Your own approval page**: show the scopes of `approvableFamilies()` (each family now holds only the visible scopes,
   and a family with none is left out), not the request's; or ask `visibleScopesOf($user, $family)`.
 - `TimeTrackPages::deviceConfirmPage()` takes an optional fourth argument, the scopes to show (null = every requested

@@ -80,7 +80,8 @@ use function is_string;
  *
  * Since 2.16.0 the host's {@see ClientScopeVisibilityInterface} is asked too, under the
  * time token's row lock: a family keeps only the scopes the person may hold; none left (or a failing check) is refused
- * {@see self::NOT_ALLOWED}. A token of the device that holds a scope now hidden is rotated into the narrower one.
+ * {@see self::NOT_ALLOWED}. Rotation follows the rules above: only a family the exchange gives a token rotates (a device
+ * token holding a now-hidden scope then gives way to the narrower one); a refused family keeps the device's tokens.
  *
  * Stateless (FrankenPHP worker mode, kernel reset false): every read goes to the store or the cache pool.
  */

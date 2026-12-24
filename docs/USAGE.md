@@ -791,12 +791,19 @@ services:
 - `$userId` is the string form of the user's `getId()` (as in the bundle's `user_id` columns); `$requestedScopes` are
   the scope values of one family, as the device asked for them. Return the ones the person may hold; anything else you
   return is ignored.
-- **The approval page** lists only the visible scopes. **`approve()`** asks again under the request's row lock and keeps
-  only those scopes: the host credential and the token get no other, whatever the form posts.
+- **The approval page** lists only the visible scopes, and its approve form carries them (`shown_scopes`).
+  **`approve()`** asks again under the request's row lock and keeps only scopes that were shown and are still visible:
+  the host credential and the token get no other, whatever the form posts. A host page passes the scopes it showed as
+  `approve(..., $shownScopes)` (family => scopes; null = every visible scope).
+- **`device/token`** asks again when the device fetches the token: a role lost since Approve narrows it, nothing left
+  refuses it (`access_denied`).
 - **No visible scope left** in a family: it is refused like a family the person may not use (`scope_family_not_granted`);
   the page answers "not granted". In a request of several families the others are still granted.
 - **Fail closed:** if your service throws, every requested scope of the family is hidden, nothing of it is granted, and
-  a warning (`scope_visibility_failed`, with the family and the exception class) is logged.
+  a warning (`scope_visibility_failed`, with the family and the exception class) is logged. A database exception
+  (`Doctrine\DBAL\Exception`) is rethrown instead (the bundle's transaction rolls back).
+- **Read-only:** no writes and no locking reads (`SELECT … FOR UPDATE` / `FOR SHARE`): the hook may run inside the
+  bundle's locked unit on the shared connection.
 - **Your own approval page:** show the scopes of `DeviceAuthorizationService::approvableFamilies()` (each family holds
   only the visible scopes; a family with none is left out), or ask `visibleScopesOf($user, $family)`.
 - **Device token exchange:** each family keeps only the visible scopes (asked under the time token's lock); none left,
@@ -805,7 +812,8 @@ services:
   `403 module_forbidden` and no token. `ClientAuthService::passwordScopes()` gives the same list to code of your own.
 - A token issued earlier keeps its scopes when the person loses the role; revoke it if needed
   (see [SECURITY](SECURITY.md#scopes-a-person-may-hold-216)).
-- Keep it read-only and cheap, with no request, user or tenant state between calls (FrankenPHP worker mode).
+- Keep it cheap, with no request, user or tenant state between calls (FrankenPHP worker mode). It is asked on each
+  page render (more than once per family) and again under the lock.
 
 ### What the token exchange may give (2.13)
 

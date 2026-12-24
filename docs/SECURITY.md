@@ -342,19 +342,33 @@ no total; only an explicit restore makes it count again.
 - **Shown and granted alike.** The approval page shows only the visible scopes, and `approve()` asks the hook again
   under the request's row lock, after re-reading the request, and keeps only those scopes in the request before it is
   saved: the host credential (`DeviceCredentialRequest::$scopes`) and the token the device fetches hold no hidden scope.
-  The form carries no scope list, so a forged post can tick a family, never add a scope; a request that asks for a
-  hidden scope gets the rest, or nothing.
+  The approve form carries the scopes the page showed per family (hidden field `shown_scopes`, CSRF-bound like
+  `confirmations`); under the lock only scopes that were shown **and** are still visible are granted, so a scope the
+  host allows after the page was shown is never granted unseen (audit ZPK-2). A forged value can only narrow (it is
+  intersected with what is visible now); a request that asks for a hidden scope gets the rest, or nothing. Host pages
+  pass `$shownScopes` to `approve()` (null = every visible scope).
 - **Nothing visible.** A family with no visible scope left is refused like a family the person may not use
   (`scope_family_not_granted`, audited `device_denied` per family): the page shows "not granted" and denies the
   request; `approve()` throws `DeviceAuthorizationRefusedException`. No 500.
 - **Fail closed.** A hook that throws hides every requested scope of that family: nothing of it is granted. A warning
   is logged with the action `scope_visibility_failed`, the family and the exception class, never the person, the
-  message or a scope list. A user without an id sees nothing. Values the hook returns that the request did not ask for
+  message or a scope list. A return value that is not an array (a `TypeError`) counts as a throw. A **database**
+  failure (`Doctrine\DBAL\Exception`, `TransientStorageFailure`) is not "hidden": it is rethrown, so the locked unit
+  it may run in rolls back (or is replayed) instead of going on after a failed statement (audit ZPK-1). The hook
+  must be read-only: no writes and no locking reads (`FOR UPDATE` / `FOR SHARE`). A user without an id sees nothing. Values the hook returns that the request did not ask for
   are ignored (the hook can never add a scope).
+- **At the token fetch.** When the device fetches an approved token (`device/token`), the hook is asked again, with the
+  other grant checks (inside the poll unit under the request's lock for a request of several families; just before the
+  consuming unit for one family, like the capabilities check): a role lost between Approve and the fetch narrows the
+  token, and nothing visible refuses it (`access_denied`, audited `scope_family_not_granted`, its credential revoked)
+  (audit ZPK-3).
 - **Every path that issues scopes.** The device token exchange asks the hook too, under the time token's row lock with
   the other exchange rules (after `exchange: limited` / `exchange_scopes`): each family keeps only the visible scopes,
-  and a family with none left (or whose check failed) is refused `not_allowed` and mints nothing. A device token of the
-  family that holds a scope now hidden is rotated into the narrower one. `POST login` grants only the visible `time`
+  and a family with none left (or whose check failed) is refused `not_allowed` and mints nothing. Rotation follows the
+  2.13 rules: only when the exchange gives the family a token is the device's previous token of the family replaced
+  (one that holds a now-hidden scope then gives way to the narrower one); when the family is refused (every scope
+  hidden, or a failing check), and in a `limited` family for a device token holding more than `exchange_scopes`, the
+  device's tokens are kept with their scopes (see **Issued tokens**). `POST login` grants only the visible `time`
   scopes (after removing `monitoring:write`); none left, or a failing check, answers `403 module_forbidden` and issues
   no token (`request_denied`, reason `module_forbidden`, audited). So a hidden scope is never issued on any bundle
   route. A host route that calls `ClientAuthService::issueFamilyToken()` itself must ask the hook itself.

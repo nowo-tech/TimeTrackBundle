@@ -6,6 +6,8 @@ namespace Nowo\TimeTrackBundle\Tests\Unit\Client;
 
 use ArrayObject;
 use DateTimeImmutable;
+use Doctrine\DBAL\Driver\AbstractException;
+use Doctrine\DBAL\Exception\DeadlockException;
 use Nowo\TimeTrackBundle\Client\AllowAllClientScopeVisibility;
 use Nowo\TimeTrackBundle\Client\ClientAccountChecker;
 use Nowo\TimeTrackBundle\Client\ClientAuthenticatorInterface;
@@ -31,10 +33,13 @@ use Nowo\TimeTrackBundle\Tests\Stub\StubClientScopeVisibility;
 use Nowo\TimeTrackBundle\Tests\Stub\TestUser;
 use Nowo\TimeTrackBundle\Tests\Support\ClientApiStack;
 use Nowo\TimeTrackBundle\Tests\Support\SwitchableUserChecker;
+use Nowo\TransactionContract\TransientStorageFailure;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\AbstractLogger;
 use stdClass;
 use Stringable;
+use Throwable;
+use TypeError;
 
 use function array_map;
 use function in_array;
@@ -190,6 +195,110 @@ final class ClientScopeVisibilityTest extends TestCase
         $multi->narrowScopes('time', []);
         self::assertSame([], $multi->getScopeValues());
         self::assertSame([['time', []], ['chat', ['chat:support']]], $this->families($multi->getOfferedFamilies()));
+    }
+
+    /** Audit ZPK-1: a database failure of the hook reaches the transaction runner; nothing is logged as "hidden". */
+    public function testADatabaseFailureIsRethrownNotHidden(): void
+    {
+        $deadlock = new DeadlockException(new class('Deadlock found') extends AbstractException {
+        }, null);
+        foreach ([$deadlock, new TransientStorageFailure()] as $failure) {
+            $hook = new class($failure) implements ClientScopeVisibilityInterface {
+                public function __construct(private readonly Throwable $failure)
+                {
+                }
+
+                public function visibleScopes(string $userId, array $requestedScopes): array
+                {
+                    throw $this->failure;
+                }
+            };
+            try {
+                $this->service($hook)->visibleScopesOf($this->user, $this->chat());
+                self::fail('rethrown');
+            } catch (Throwable $thrown) {
+                self::assertSame($failure, $thrown);
+            }
+        }
+        self::assertCount(0, $this->logs);
+
+        // Under approve()'s unit too: the request stays pending (nothing decided, nothing saved).
+        $service           = $this->service($hook);
+        [$grant, $pending] = $this->pending($service, [$this->chat()]);
+        $thrown            = null;
+        try {
+            $service->approve($pending, $this->user, null, ['chat']);
+        } catch (Throwable $thrown) {
+        }
+        self::assertInstanceOf(TransientStorageFailure::class, $thrown);
+        self::assertSame(DeviceAuthorizationStatus::Pending, $pending->getStatus());
+        self::assertSame('authorization_pending', $service->poll($grant->deviceCode, null, 'chat')->error);
+    }
+
+    /** ZPK-6: a hook that breaks its return type is a failing hook (fail closed). */
+    public function testAWrongReturnTypeIsFailClosed(): void
+    {
+        $hook = new class implements ClientScopeVisibilityInterface {
+            public mixed $answer = 'chat:read';
+
+            public function visibleScopes(string $userId, array $requestedScopes): array
+            {
+                /* @phpstan-ignore return.type */
+                return $this->answer;
+            }
+        };
+        self::assertSame([], $this->service($hook)->visibleScopesOf($this->user, $this->chat()));
+        self::assertSame('scope_visibility_failed', $this->logs[0][2]['action'] ?? null);
+        self::assertSame(TypeError::class, $this->logs[0][2]['exception'] ?? null);
+
+        $hook->answer = ['chat:support', 42, null, 'chat:support', ['chat:read']];
+        self::assertSame(['chat:support'], $this->service($hook)->visibleScopesOf($this->user, $this->chat()), 'only requested strings, once');
+    }
+
+    /** Audit ZPK-2: approve() grants only the scopes the page showed that are still visible. */
+    public function testApproveGrantsOnlyScopesShownAndStillVisible(): void
+    {
+        $this->visibility->hidden = ['chat:support'];
+        $service                  = $this->service();
+        [$grant, $pending]        = $this->pending($service, [$this->chat()]);
+        $shown                    = ['chat' => $service->approvableFamilies($pending, $this->user)[0]->scopes];
+        self::assertSame(['chat' => ['chat:read']], $shown);
+
+        $this->visibility->hidden = []; // the host allows chat:support after the page was shown
+        $service->approve($pending, $this->user, null, ['chat'], [], null, $shown);
+        self::assertSame(['chat:read'], $service->poll($grant->deviceCode, null, 'chat')->token['scopes'] ?? null);
+
+        // A family the page did not show at all is not granted.
+        [, $other] = $this->pending($service, [$this->time(), $this->chat()]);
+        $service->approve($other, $this->user, null, ['time', 'chat'], [], null, ['time' => ['timer:read']]);
+        self::assertSame(DeviceAuthorization::FAMILY_DENIED, $other->getFamilyState('chat'));
+        self::assertSame(['device_denied:chat:scope_family_not_granted', 'device_approved:time:'], $this->audit());
+    }
+
+    /** Audit ZPK-3: a role lost between Approve and the device's fetch narrows the token, or refuses it. */
+    public function testTheFetchAsksAgain(): void
+    {
+        $service           = $this->service();
+        [$grant, $pending] = $this->pending($service, [$this->chat()]);
+        $service->approve($pending, $this->user, null, ['chat']);
+        $this->visibility->hidden = ['chat:support'];
+        self::assertSame(['chat:read'], $service->poll($grant->deviceCode, null, 'chat')->token['scopes'] ?? null);
+
+        $this->visibility->hidden = [];
+        [$grant, $pending]        = $this->pending($service, [$this->time(), $this->chat()]);
+        $service->approve($pending, $this->user, null, ['time', 'chat']);
+        $this->visibility->hidden = ['chat:support'];
+        self::assertSame(['chat:read'], $service->poll($grant->deviceCode, null, 'chat')->token['scopes'] ?? null);
+        $this->visibility->fail = true;
+        self::assertSame('access_denied', $service->poll($grant->deviceCode, null, 'time')->error);
+        self::assertContains('device_denied:time:scope_family_not_granted', $this->audit());
+
+        $this->visibility->fail = false;
+        [$grant, $pending]      = $this->pending($service, [$this->chat()]);
+        $service->approve($pending, $this->user, null, ['chat']);
+        $this->visibility->hidden = ['chat:read', 'chat:support'];
+        self::assertSame('access_denied', $service->poll($grant->deviceCode, null, 'chat')->error);
+        self::assertContains('device_denied:chat:scope_family_not_granted', $this->audit());
     }
 
     private function service(?ClientScopeVisibilityInterface $visibility = null, bool $useStub = true): DeviceAuthorizationService

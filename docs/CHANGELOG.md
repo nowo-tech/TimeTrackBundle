@@ -374,6 +374,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is refused `not_allowed`) and **`POST login`** (no visible `time` scope: `403 module_forbidden`, no token), so a hidden
   scope is issued on no bundle route. `ClientAuthService::passwordScopes()`; `Client\ClientScopeVisibilityResolver`
   (the shared fail-closed ask).
+- Audit ZPK: the approve form carries the scopes it showed (`shown_scopes`; `approve(..., $shownScopes)`) and only
+  scopes shown and still visible are granted (ZPK-2); `device/token` asks the hook again at the fetch (ZPK-3); a
+  database exception from the hook is rethrown so the locked unit rolls back, and the hook must be read-only (ZPK-1).
 - `DeviceAuthorizationService::visibleScopesOf()`; `approvableFamilies()` returns each family with its visible scopes
   only. `DeviceAuthorization::narrowScopes()`. `TimeTrackPages::deviceConfirmPage()` takes the scopes to show (optional).
 

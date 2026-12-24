@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Nowo\TimeTrackBundle\Client;
 
+use Doctrine\DBAL\Exception as DBALException;
 use Nowo\TimeTrackBundle\Port\TimeTrackUserRefs;
+use Nowo\TransactionContract\TransientStorageFailure;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Throwable;
@@ -32,8 +34,12 @@ final readonly class ClientScopeVisibilityResolver
     /**
      * The scopes of one family the person may hold, in the order given; never a scope not given. Fail closed: a
      * failing host check, or a user without an id, hides every scope (the failure is logged without the person).
+     * Since audit ZPK-1 a database failure (`Doctrine\DBAL\Exception`, `TransientStorageFailure`) is rethrown instead,
+     * so the caller's transaction rolls back (or is replayed) rather than going on after a failed statement.
      *
      * @param list<string> $scopes Scope values of `$family`
+     *
+     * @throws DBALException|TransientStorageFailure When the hook's own database access failed
      *
      * @return list<string>
      */
@@ -49,6 +55,10 @@ final readonly class ClientScopeVisibilityResolver
         }
         try {
             $answer = $visibility->visibleScopes($userId, $scopes);
+        } catch (DBALException|TransientStorageFailure $failure) {
+            // Since 2.16.0 (audit ZPK-1): a database failure is not "hidden": the ask may run inside the bundle's locked
+            // unit on the shared connection, so it reaches the transaction runner (rollback, transient replay).
+            throw $failure;
         } catch (Throwable $exception) {
             $this->logger->warning('TimeTrack hid the requested scopes: the scope visibility check failed.', [
                 'bundle'    => 'time_track',

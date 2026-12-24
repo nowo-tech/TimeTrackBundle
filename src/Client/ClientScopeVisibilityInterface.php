@@ -20,8 +20,12 @@ use Nowo\TimeTrackBundle\Service\DeviceAuthorizationService;
  *
  * The answer is cut down to the requested scopes (anything else is ignored, it never adds a scope). An exception is
  * treated as "every requested scope hidden" (fail closed): nothing of that family is granted and a neutral warning is
- * logged. Must be read-only and cheap; keep no request, user or tenant data in the service between calls (FrankenPHP
- * worker mode, kernel reset false).
+ * logged. A database failure (`Doctrine\DBAL\Exception`) is not treated as hidden: it is rethrown, so the bundle's
+ * transaction rolls back (audit ZPK-1).
+ *
+ * Must be read-only and cheap: no writes and no locking reads (`SELECT … FOR UPDATE` / `FOR SHARE`), since it may run
+ * inside the bundle's locked unit on the shared connection. Keep no request, user or tenant data in the service between
+ * calls (FrankenPHP worker mode, kernel reset false).
  */
 interface ClientScopeVisibilityInterface
 {
