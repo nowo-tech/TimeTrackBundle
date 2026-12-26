@@ -2,6 +2,7 @@
 
 ## Table of contents
 
+- [To 2.17.1](#to-2171)
 - [To 2.17.0](#to-2170)
 - [To 2.16.0](#to-2160)
 - [To 2.15.0](#to-2150)
@@ -157,6 +158,12 @@
 - [To 1.3.0](#to-130)
   - [Twig Extra Bundle (REQ-TWIG-004)](#twig-extra-bundle-req-twig-004)
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
+
+## To 2.17.1
+
+From **2.17.0**. No database schema or configuration change. `ClientSeason::$greetingAnonymous` may now be `''` and the season
+JSON then carries `"greeting_anonymous": ""` (the key stays present; `docs/schemas/season.v1.json` is `minLength: 0`).
+Clients must treat `""` as "no anonymous greeting" instead of rejecting the season.
 
 ## To 2.17.0
 

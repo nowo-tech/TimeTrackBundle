@@ -351,7 +351,9 @@ no total; only an explicit restore makes it count again.
   label rules) and capped (120 / 150 characters, 480 / 600 bytes); nothing is HTML-escaped (the value is JSON) and the
   clients render them as text only. An SVG ornament is rendered with `<img>` only, never inline. `greeting` may hold the
   first word of the person's display name (as `displayName` already does); `greeting_anonymous` never does, for the
-  lock screen. Clients keep both in memory only.
+  lock screen (and may be `""` since 2.17.1). Clients keep both in memory only.
+- **Asset URL origin.** Without `client_api.task_url.origin`, relative asset URLs, and absolute ones accepted as
+  same-origin, follow the request Host; set `task_url.origin` or `framework.trusted_hosts`.
 - **Never fails the response.** A source that throws omits the key; the warning carries the exception class only
   (its message may hold host data). Drops are logged with a reason and no value (no URL, key or text).
 - **Bounded.** `validUntil` at most 31 days ahead (a longer one is dropped, not clamped), so a forgotten season expires

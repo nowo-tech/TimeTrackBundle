@@ -366,6 +366,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (2.17.1, unreleased)
+
+- **`greeting_anonymous` may be empty** (Beacon spec 324 block C, D-20261226-10): `ClientSeason::$greetingAnonymous`
+  accepts `''` (also a text of only invisible characters), so a personal-only day (e.g. a birthday outside any season)
+  no longer makes the adapter return null and the client lose the whole season. It is sent as
+  `"greeting_anonymous": ""` (the key is always present); a non-empty one keeps every rule (plain text, 120
+  characters, 480 bytes, cleaning). `greeting` stays required. `docs/schemas/season.v1.json`: `minLength: 0`.
+  Clients treat `""` as "no anonymous greeting".
+
+### Tests (2.17.1, unreleased)
+
+- Value object, presenter, functional (schema-validated) and stub-source tests for the empty `greeting_anonymous`.
+
+### Documentation (2.17.1, unreleased)
+
+- CLIENT-API, USAGE, SECURITY (also a note on relative asset URLs, `task_url.origin` and `framework.trusted_hosts`),
+  UPGRADING and spec 018.
+
 ## [2.17.0] - 2026-12-26
 
 ### Added (2.17.0, unreleased)

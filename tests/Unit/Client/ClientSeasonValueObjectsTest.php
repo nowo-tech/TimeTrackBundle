@@ -83,6 +83,16 @@ final class ClientSeasonValueObjectsTest extends TestCase
         new ClientSeasonOrnament($key, '/o.svg');
     }
 
+    public function testTheAnonymousGreetingMayBeEmptyButTheGreetingMayNot(): void
+    {
+        self::assertSame('', $this->season(greetingAnonymous: '')->greetingAnonymous);
+        self::assertSame('', $this->season(greetingAnonymous: " \u{00A0}\t\u{200B}\u{202E}")->greetingAnonymous, 'blank or invisible only: empty');
+        self::assertSame('Hola', $this->season(greeting: 'Hola', greetingAnonymous: '')->greeting, 'the personal greeting is unchanged');
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->season(greeting: '');
+    }
+
     public function testGreetingsArePlainTextOfAtMost120Characters(): void
     {
         $season = $this->season(greeting: "  Hola\tAna\u{202E}\u{200B}  <b>!</b>\n", greetingAnonymous: "\u{FEFF}Hola");
@@ -102,7 +112,7 @@ final class ClientSeasonValueObjectsTest extends TestCase
             'anonymous 121'           => fn (): ClientSeason => $this->season(greetingAnonymous: str_repeat('a', 121)),
             'empty'                   => fn (): ClientSeason => $this->season(greeting: ''),
             'blank'                   => fn (): ClientSeason => $this->season(greeting: " \u{00A0}\t"),
-            'only invisible'          => fn (): ClientSeason => $this->season(greetingAnonymous: "\u{200B}\u{202E}"),
+            'blank greeting'          => fn (): ClientSeason => $this->season(greeting: "\u{200B}\u{202E}"),
             'too many bytes'          => fn (): ClientSeason => $this->season(greeting: str_repeat("e\u{0301}\u{0302}\u{0303}", 120)),
             'invalid UTF-8'           => fn (): ClientSeason => $this->season(greeting: "Hola \xC3"),
             'invalid UTF-8 anonymous' => fn (): ClientSeason => $this->season(greetingAnonymous: "\xFF"),

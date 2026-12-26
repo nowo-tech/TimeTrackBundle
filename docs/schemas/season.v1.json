@@ -41,9 +41,9 @@
       "maxLength": 480
     },
     "greeting_anonymous": {
-      "description": "The same greeting without the person's name (lock screen). Same rules as greeting.",
+      "description": "The same greeting without the person's name (lock screen). Same rules as greeting, but it may be the empty string (always present): clients treat \"\" as no anonymous greeting. Since 2.17.1.",
       "type": "string",
-      "minLength": 1,
+      "minLength": 0,
       "maxLength": 480
     },
     "ornament": {

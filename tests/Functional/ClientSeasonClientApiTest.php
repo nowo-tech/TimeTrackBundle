@@ -89,6 +89,23 @@ final class ClientSeasonClientApiTest extends FunctionalTestCase
         self::assertSame([['person@example.com', 'es', null], ['person@example.com', 'es', null]], $this->source()->asked, 'once per GET me; no context header = null');
     }
 
+    public function testTheSeasonIsServedWithAnEmptyAnonymousGreeting(): void
+    {
+        $this->source()->noAnonymous = true;
+        $token                       = $this->login();
+        /** @var array<string, mixed> $schema */
+        $schema = json_decode((string) file_get_contents(dirname(__DIR__, 2) . '/docs/schemas/season.v1.json'), true, 512, JSON_THROW_ON_ERROR);
+
+        $body = $this->api('GET', '/api/time-track/v1/me', null, $token, ['HTTP_ACCEPT_LANGUAGE' => 'es'] + self::HTTPS);
+
+        self::assertResponseIsSuccessful();
+        self::assertIsArray($body['season'] ?? null, 'the season is not lost');
+        self::assertArrayHasKey('greeting_anonymous', $body['season']);
+        self::assertSame('', $body['season']['greeting_anonymous']);
+        self::assertSame('Hello person (es)', $body['season']['greeting'] ?? null);
+        self::assertSame([], JsonSchemaSubset::validate($body['season'], $schema));
+    }
+
     public function testTheContextIsTheRequestsMeContext(): void
     {
         $token = $this->login();

@@ -359,7 +359,8 @@ final readonly class SeasonSource implements ClientUserSeasonSourceInterface
 - **Value objects** check their values in their constructors and throw `InvalidArgumentException`: `key` and
   `ornament.key` are open slugs (`^[a-z0-9]+(?:-[a-z0-9]+)*$`, 1–40 characters; only the shape is checked);
   `greeting` / `greetingAnonymous` are plain text of 1–120 characters (control and invisible characters removed, never
-  cut: a longer text throws); `scene.alt` is at most 150 characters or `''` for a decorative image; `width` / `height`
+  cut: a longer text throws); since 2.17.1 `greetingAnonymous` may be `''` (no anonymous greeting; sent as
+  `"greeting_anonymous": ""`); `scene.alt` is at most 150 characters or `''` for a decorative image; `width` / `height`
   1–4096; URLs at most 2048 bytes with no whitespace, control character or backslash. `validUntil` is kept in UTC.
 - **URLs**: send root-relative paths (one leading `/`, no `..`, no fragment); the bundle makes them absolute on
   `client_api.task_url.origin`, else the request origin (which must be https). Absolute URLs must be https, without

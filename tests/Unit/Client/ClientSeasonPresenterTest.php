@@ -72,6 +72,18 @@ final class ClientSeasonPresenterTest extends TestCase
         self::assertSame([], $this->logger->records);
     }
 
+    public function testAnEmptyAnonymousGreetingIsServedAsAnEmptyString(): void
+    {
+        $season = new ClientSeason('winter', new ClientSeasonScene('https://beacon.test/s.webp', 1920, 1080, ''), 'Hello Ana', '', new DateTimeImmutable('2027-01-06 00:00:00+01:00'));
+
+        $body = $this->presenter()->present($season, $this->request());
+
+        self::assertIsArray($body);
+        self::assertArrayHasKey('greeting_anonymous', $body);
+        self::assertSame('', $body['greeting_anonymous']);
+        self::assertSame('Hello Ana', $body['greeting']);
+    }
+
     public function testRelativeUrlsUseTheTaskUrlOriginBeforeTheRequestOrigin(): void
     {
         $body = $this->presenter(origin: 'https://App.Example.com:443')->present($this->season('/s.webp', '/o.svg'), $this->request('http://internal:8080'));
