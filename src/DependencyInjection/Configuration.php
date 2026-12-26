@@ -1210,6 +1210,41 @@ final class Configuration implements ConfigurationInterface
         $this->addClientApiCapabilitiesSection($clientApi);
         $this->addClientApiCorrectionsSection($clientApi);
         $this->addClientApiUpdateCredentialSection($clientApi);
+        $this->addClientApiSeasonSection($clientApi);
+    }
+
+    /**
+     * Since 2.17.0 (Beacon spec 324): adds the `season` section (`GET me.season`, the seasonal scene and greetings).
+     */
+    private function addClientApiSeasonSection(ArrayNodeDefinition $clientApi): void
+    {
+        $clientApi
+            ->children()
+                ->arrayNode('season')
+                    ->info('Since 2.17.0: GET me.season, the seasonal scene and greetings of the clients, from a host Client\\ClientUserSeasonSourceInterface asked once per successful GET me. Off without a provider: GET me is exactly the 2.16 body (no season key, no features.season).')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->scalarNode('provider')
+                            ->info('Service id implementing Client\\ClientUserSeasonSourceInterface (null = off). The build fails when the service does not implement it.')
+                            ->defaultNull()
+                            ->validate()
+                                ->ifTrue(static fn (mixed $v): bool => $v !== null && (!is_string($v) || trim($v) === ''))
+                                ->thenInvalid('client_api.season.provider must be a service id or null, got %s.')
+                            ->end()
+                        ->end()
+                        ->arrayNode('allowed_origins')
+                            ->info('Exact origins "https://host[:port]" the season images may also be served from, besides the client API origin (client_api.task_url.origin, else the request origin). Default none. Clients may restrict origins further (Beacon Desktop loads them from the Beacon origin only).')
+                            ->scalarPrototype()
+                                ->validate()
+                                    ->ifTrue(static fn (mixed $v): bool => !is_string($v) || preg_match(self::HTTPS_ORIGIN_PATTERN, $v) !== 1)
+                                    ->thenInvalid('client_api.season.allowed_origins takes exact origins "https://host[:port]" (no path, query, trailing slash or credentials), got %s.')
+                                ->end()
+                            ->end()
+                            ->defaultValue([])
+                        ->end()
+                    ->end()
+                ->end()
+            ->end();
     }
 
     /**

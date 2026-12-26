@@ -10,6 +10,7 @@
 
 ## Table of contents
 
+- [Re-audit 2.17 (season in GET me, Beacon spec 324)](#re-audit-217-season-in-get-me-beacon-spec-324)
 - [Re-audit 2.4 (client capabilities, Beacon spec 262)](#re-audit-24-client-capabilities-beacon-spec-262)
 - [Re-audit 2.2 (device-flow scope families, Beacon Desktop BD-2)](#re-audit-22-device-flow-scope-families-beacon-desktop-bd-2)
 - [Re-audit 1.37 (entry access by id)](#re-audit-137-entry-access-by-id)
@@ -30,6 +31,21 @@
 - [Findings](#findings)
 - [Usage recommendations in worker mode](#usage-recommendations-in-worker-mode)
 - [Re-audit triggers](#re-audit-triggers)
+
+## Re-audit 2.17 (season in GET me, Beacon spec 324)
+
+- `ClientSeasonPresenter` is `final readonly` with only collaborators and configuration (the host source, the
+  configured origin, the normalised allow-list, the clock, the logger). The source is asked on every successful
+  `GET me`, the request origin is read from the request of each call, and nothing about a request, user, locale,
+  context or season is kept in the service, a static or a memo.
+- `ClientSeason`, `ClientSeasonScene` and `ClientSeasonOrnament` are `final readonly` value objects; `ClientSeasonRules`
+  has no property (pure functions). The controller only gained a reference to the presenter and the default locale.
+- The host `ClientUserSeasonSourceInterface` must keep no per-user state in its properties (documented on the port);
+  in-memory rules or a PSR-6 cache entry shared by everyone are fine.
+- Tests: `ClientSeasonClientApiTest::testWorkerModeTwoPeopleTakingTurnsGetTheirOwnSeason` (kernel kept, debug off,
+  requests straight through `http_kernel` without the services resetter): two people and two locales take turns for
+  20 rounds and each gets their own season only; `ClientSeasonPresenterTest::testWorkerModeOneInstanceServesEveryRequestAndUserOnItsOwn`
+  (one instance, two users, two request origins); `ClientSeasonValueObjectsTest::testTheSeasonClassesAreImmutableAndStateless`.
 
 ## Re-audit 2.4 (client capabilities, Beacon spec 262)
 

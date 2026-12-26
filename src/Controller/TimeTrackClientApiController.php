@@ -24,6 +24,7 @@ use Nowo\TimeTrackBundle\Client\ClientMinSupportedVersionProviderInterface;
 use Nowo\TimeTrackBundle\Client\ClientNotificationCapabilitiesProviderInterface;
 use Nowo\TimeTrackBundle\Client\ClientPrivacyNormalizer;
 use Nowo\TimeTrackBundle\Client\ClientResponseFactory;
+use Nowo\TimeTrackBundle\Client\ClientSeasonPresenter;
 use Nowo\TimeTrackBundle\Client\ClientTaskPresenter;
 use Nowo\TimeTrackBundle\Client\ClientWorkingHoursNormalizer;
 use Nowo\TimeTrackBundle\Client\ClientWorkingTimeContext;
@@ -191,6 +192,8 @@ final readonly class TimeTrackClientApiController
      * @param ClientContextResolver|null $contexts Since 2.2.0: `me.contexts` / `me.context` with a context policy (null = no keys)
      * @param ClientCapabilitiesResolver|null $capabilities Since 2.4.0: `GET me/capabilities` and the module check of `login` (null = every registered family usable)
      * @param DesktopUpdateCredentials|null $updateCredentials Since 2.12.0: the desktop update credential of a desktop `login` and `POST updates/desktop/credential/revoke` (null = off)
+     * @param ClientSeasonPresenter|null $season Since 2.17.0: `me.season` and `me.features.season` from `client_api.season.provider` (null = off: no keys)
+     * @param string $defaultLocale Since 2.17.0: `%kernel.default_locale%`, the last fallback of the season locale
      */
     // @phpstan-ignore constructor.unusedParameter, constructor.unusedParameter
     public function __construct(
@@ -224,6 +227,8 @@ final readonly class TimeTrackClientApiController
         private ?ClientCapabilitiesResolver $capabilities = null,
         private ?DeviceSessionCascade $deviceCascade = null,
         private ?DesktopUpdateCredentials $updateCredentials = null,
+        private ?ClientSeasonPresenter $season = null,
+        private string $defaultLocale = 'en',
     ) {
         $this->clock             = $clock ?? new NativeClock();
         $this->logger            = $logger ?? new NullLogger();
@@ -357,7 +362,9 @@ final readonly class TimeTrackClientApiController
      * shape ({@see ClientWorkingHoursNormalizer}), and (1.15) `privacy` when the profile provider implements
      * {@see ClientUserPrivacyProviderInterface} (no key otherwise), and (1.22, spec 204) `features.leave` and
      * `links.leave` and `leave` days in `daysOff` only with a `client_api.leave_provider` (no keys otherwise), and (2.2.0)
-     * `contexts` and `context` only with a `client_api.context.policy` (no keys otherwise).
+     * `contexts` and `context` only with a `client_api.context.policy` (no keys otherwise), and (2.17.0, Beacon spec 324)
+     * `features.season` and `season` only with a `client_api.season.provider` (no keys otherwise; `season` only while the
+     * host has a valid one: {@see ClientSeasonPresenter}).
      */
     #[Route('/api/time-track/me', name: 'nowo_time_track_api_me', methods: ['GET', 'OPTIONS'])]
     public function me(Request $request): Response
@@ -425,6 +432,11 @@ final readonly class TimeTrackClientApiController
         $features['monitoring'] = $monitoring !== null;
         // Since 2.1.0 (contract v0.4, spec 256): subject types, activity types and the allocation requirements.
         $features += $this->allocations?->features($this->userLocale($user)) ?? ['subjects' => [], 'activityTypes' => false, 'requireAllocation' => false, 'requireActivityType' => false];
+        // Since 2.17.0 (Beacon spec 324): the server supports `season` (only with a source: the 2.16 body otherwise).
+        $seasonEnabled = $this->season?->isEnabled() ?? false;
+        if ($seasonEnabled) {
+            $features['season'] = true;
+        }
 
         $body['features'] = $features;
         $body['limits']   = [
@@ -452,6 +464,13 @@ final readonly class TimeTrackClientApiController
         if ($contexts !== null) {
             $body['contexts'] = $contexts;
             $body['context']  = $principal->contextKey;
+        }
+        // Since 2.17.0 (Beacon spec 324): the season, asked once here, after every check passed; never fails the response.
+        if ($seasonEnabled) {
+            $season = $this->season?->seasonFor($user, $this->seasonLocale($request, $body['locale']), $principal->contextKey, $request);
+            if ($season !== null) {
+                $body['season'] = $season;
+            }
         }
 
         return $this->responseFactory->json($body, Response::HTTP_OK, $request);
@@ -878,6 +897,17 @@ final readonly class TimeTrackClientApiController
         $locale = $request->getPreferredLanguage($this->enabledLocales === [] ? null : $this->enabledLocales);
 
         return is_string($locale) && preg_match(self::LOCALE_PATTERN, $locale) === 1 ? $locale : null;
+    }
+
+    /**
+     * Since 2.17.0: the locale the season is asked in, never empty: the best match of `Accept-Language` among the
+     * enabled locales, else `me.locale`, else `%kernel.default_locale%` (`en` when that is empty).
+     */
+    private function seasonLocale(Request $request, ?string $userLocale): string
+    {
+        $locale = $this->privacyLocale($request) ?? $userLocale ?? trim($this->defaultLocale);
+
+        return $locale !== '' ? $locale : 'en';
     }
 
     /**

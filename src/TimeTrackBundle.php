@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\TimeTrackBundle;
 
+use Nowo\TimeTrackBundle\DependencyInjection\Compiler\ClientSeasonSourcePass;
 use Nowo\TimeTrackBundle\DependencyInjection\Compiler\ClientUserCheckerPass;
 use Nowo\TimeTrackBundle\DependencyInjection\Compiler\PrivateEntityManagerPass;
 use Nowo\TimeTrackBundle\DependencyInjection\Compiler\RemovedPortsPass;
@@ -40,6 +41,8 @@ final class TimeTrackBundle extends Bundle
         $container->addCompilerPass(new TimeSubjectProvidersPass());
         // Since 2.2.0 (audit ZBV-I1): a non-time scope family needs a family-aware credential minter.
         $container->addCompilerPass(new ScopeFamilyMinterPass());
+        // Since 2.17.0 (Beacon spec 324): client_api.season.provider must implement ClientUserSeasonSourceInterface.
+        $container->addCompilerPass(new ClientSeasonSourcePass());
         // Since 1.29: client_api.user_checker → security.user_checker.<firewall>.
         $container->addCompilerPass(new ClientUserCheckerPass());
         // Since 1.23.0: before DoctrineBundle's MiddlewaresPass (the rollback middleware of the private entity manager).

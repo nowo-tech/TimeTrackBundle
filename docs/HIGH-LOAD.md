@@ -143,6 +143,12 @@ the ids byte for byte (`===`) before it counts, pages or groups rows, so `'42 '`
   shared manager a failed write closed. The boundary subscriber (`PrivateEntityManagerSubscriber`, every mode since
   1.27.0) calls it at the start and end of every main request, Messenger message and outermost console command.
 - No static or per-process cache was added; nothing of a request survives in a service.
+- Since 2.17.0 the season of `GET me` (`client_api.season.provider`) costs at most one host call per successful
+  `GET me` (none on `OPTIONS`, `401`, `403`, `429`, `me/capabilities` or another route) plus constant-time checks: no
+  database, cache or HTTP access by the bundle. The host source should answer from in-memory rules or one PSR-6 cache
+  entry in under 1 ms, with no per-user query. A season image is fetched by every client: serve it immutable (a content
+  hash in the name) from your own origin, and clients fetch `GET me` again only at `valid_until` plus a 0–300 s jitter,
+  so a season change does not make every client call at once.
 
 ## Known issues
 

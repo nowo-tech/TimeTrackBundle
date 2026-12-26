@@ -10,6 +10,7 @@
 - [Device token exchange (2.9)](#device-token-exchange-29)
   - [Families the exchange may not give (2.13)](#families-the-exchange-may-not-give-213)
 - [Voiding imported time (2.9)](#voiding-imported-time-29)
+- [Season in GET me (2.17)](#season-in-get-me-217)
 - [Scopes a person may hold (2.16)](#scopes-a-person-may-hold-216)
 - [Session windows per family (2.15)](#session-windows-per-family-215)
 - [Sliding sessions and multi-family approval (2.7)](#sliding-sessions-and-multi-family-approval-27)
@@ -332,6 +333,31 @@ no total; only an explicit restore makes it count again.
 - **Events** (`TimeEntryVoidedEvent`, `TimeEntryUnvoidedEvent`, `ImportedTimeEntriesVoidedEvent`) carry ids, counts and
   the reason the manager typed (the host should store its length, not the text, if it audits off-site); never a
   description, a task title or a person's name.
+
+## Season in GET me (2.17)
+
+- **Off by default.** Without `client_api.season.provider` nothing changes. With it, `GET me` carries a seasonal scene
+  and greetings from the host's `Client\ClientUserSeasonSourceInterface`. Nothing about the season is returned before
+  sign-in: `GET me` needs a valid time token and every check of the client API (account, credential state, context,
+  module, rate limit) runs before the source is asked; no other route exposes it.
+- **No third-party tracking.** Image URLs are published only as absolute https on the client API origin
+  (`client_api.task_url.origin`, else the request origin) or on an exact origin of `client_api.season.allowed_origins`
+  (default none). `http:`, `data:`, `javascript:`, protocol-relative `//host`, other hosts and ports, userinfo,
+  fragments and `..` segments (also percent-encoded) are refused, so a host mistake cannot make every client fetch an
+  image from a third party (privacy) or break the clients' CSP `img-src`. A refused scene drops the whole season; a
+  refused ornament is sent as `null`. Same origin rule as the task URLs of `ClientTaskPresenter`. Clients may restrict
+  origins further (Beacon Desktop: the Beacon origin only).
+- **Plain text.** The greetings and `scene.alt` are cleaned of control, bidi and zero-width characters (the `daysOff`
+  label rules) and capped (120 / 150 characters, 480 / 600 bytes); nothing is HTML-escaped (the value is JSON) and the
+  clients render them as text only. An SVG ornament is rendered with `<img>` only, never inline. `greeting` may hold the
+  first word of the person's display name (as `displayName` already does); `greeting_anonymous` never does, for the
+  lock screen. Clients keep both in memory only.
+- **Never fails the response.** A source that throws omits the key; the warning carries the exception class only
+  (its message may hold host data). Drops are logged with a reason and no value (no URL, key or text).
+- **Bounded.** `validUntil` at most 31 days ahead (a longer one is dropped, not clamped), so a forgotten season expires
+  on the clients. The source is asked at most once per successful `GET me` and the bundle's checks are constant-time.
+- **Worker mode.** The presenter and the value objects are immutable and keep nothing between calls; the request origin
+  is read per call. The host source must keep no per-user state in its properties.
 
 ## Scopes a person may hold (2.16)
 

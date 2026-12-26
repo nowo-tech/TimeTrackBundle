@@ -10,6 +10,9 @@ defaults (`clients.routes.*`, `route_prefix`). Host wiring: [USAGE](USAGE.md#hos
 
 - [Paths and versions (1.29)](#paths-and-versions-129)
 - [Account check on every token use (1.29)](#account-check-on-every-token-use-129)
+- [Changes in 2.17 (season in GET me)](#changes-in-217-season-in-get-me)
+  - [GET me: `season`](#get-me-season)
+  - [Client checklist (2.17)](#client-checklist-217)
 - [Changes in 2.13 (families that need an approval)](#changes-in-213-families-that-need-an-approval)
 - [Changes in 2.12 (desktop update credential)](#changes-in-212-desktop-update-credential)
   - [Issuance and rotation](#issuance-and-rotation)
@@ -198,6 +201,56 @@ signs in again. With `revoke_tokens: false` the token works again as soon as the
 after the token lookup and before the last-used update, `ClientCredentialStateInterface`, the rate limit and the scope
 check. Options:
 [CONFIGURATION](CONFIGURATION.md#client-api-129).
+
+## Changes in 2.17 (season in GET me)
+
+Additive (Beacon spec 324); contract v0.5 is kept. Only with a host `client_api.season.provider`
+([USAGE](USAGE.md#seasonal-scene-and-greetings-217)): without one `GET me` is byte for byte the 2.16 body. With one,
+`GET me` sends `features.season: true` (the server supports the key) and, while the host has a valid season, the key
+`season`. No other route, field, header or status changes; nothing about the season is returned before sign-in.
+
+### GET me: `season`
+
+```json
+"features": {"…": true, "season": true},
+"season": {
+  "key": "winter",
+  "scene": {"url": "https://beacon.example.com/api/time-track/v1/season/assets/9f2c….webp", "width": 1920, "height": 1080, "alt": "Snow on the hills"},
+  "greeting": "Good morning, Ana",
+  "greeting_anonymous": "Good morning",
+  "ornament": {"key": "snowflake", "url": "https://beacon.example.com/api/time-track/v1/season/assets/41ab….svg"},
+  "valid_until": "2027-01-07T00:00:00+00:00"
+}
+```
+
+Schema: [`schemas/season.v1.json`](schemas/season.v1.json).
+
+- **Presence:** `season` is present only while the host has a valid season; it is never `null`. A failing host, a
+  `valid_until` in the past or more than 31 days ahead, or a scene image the server may not publish all leave the key
+  out (the response is still `200`).
+- **`key`** and **`ornament.key`** are OPEN lists (`^[a-z0-9]+(?:-[a-z0-9]+)*$`, 1–40 characters; e.g. `winter`,
+  `autumn`, `halloween`, `snowflake`, `leaf`, `pumpkin`). A key you do not know: still show the scene and the greetings,
+  never fail. A new `key` means a new season.
+- **`greeting`** may hold the first word of the person's display name; **`greeting_anonymous`** is the same greeting
+  without it (lock screen). Both are plain text of 1–120 characters (grapheme clusters, at most 480 bytes), cleaned of
+  control and invisible characters. Render them as text only and keep them in memory only.
+- **`scene.alt`** is plain text of at most 150 characters, or `""` for a decorative image (render as text only).
+  `width` / `height` are 1–4096 pixels.
+- **URLs** are always absolute https, on the client API origin or one of the host's `client_api.season.allowed_origins`
+  (the host may send root-relative paths; the server makes them absolute). Images are immutable (hashed names). An
+  ornament may be SVG: render it only with `<img>`, never inline. **`ornament`** is `null` when there is none or its URL
+  may not be published (the season is kept). A client may load images from fewer origins than the server allows
+  (Beacon Desktop: only the Beacon origin, under `/api/time-track/v1/season/assets/`); it then still shows the greetings.
+- **`valid_until`** is RFC 3339 with an offset, always UTC (`+00:00`), at most 31 days ahead.
+- **Headers** of `GET me` are unchanged (`Cache-Control: no-cache, private`).
+
+### Client checklist (2.17)
+
+- Show the season while `now < valid_until`; at `valid_until` hide it and fetch `GET me` again after a 0–300 s random
+  jitter.
+- Remove the season when a `GET me` has no `season` key.
+- Treat a missing `features.season` as `false` (an older server or no host source).
+- Ignore unknown keys inside `season` and unknown key values.
 
 ## Changes in 2.13 (families that need an approval)
 
@@ -1538,6 +1591,10 @@ when the user class has one. Values that are not a locale (`^[A-Za-z]{2,3}([_-][
 (`de`, `en`, `es`, `fr`, `it`, `nl`, `pt`; since 1.12), else into the host's default locale. Since 1.12 a user
 `getLocale()` that needs arguments is ignored. A masked entry (`taskVisible: false`) has `description: null` (and an
 empty CSV `description` cell) since 1.12.
+
+Since 2.17, only with a host `client_api.season.provider`, the body also carries `features.season: true` and, while the
+host has a valid season, `season: {key, scene: {url, width, height, alt}, greeting, greeting_anonymous, ornament:
+{key, url} | null, valid_until}` (absent otherwise, never `null`): see [Changes in 2.17](#changes-in-217-season-in-get-me).
 
 Since 1.15 the body has `privacy` when the host's profile provider also implements `ClientUserPrivacySourceInterface`, and
 no such key otherwise: an object (usually `url`, `version`, `controllerName`, `dpoContact`, `noticeSummary`) or `null`. It is
