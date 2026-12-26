@@ -47,6 +47,7 @@ use Nowo\TimeTrackBundle\Client\ClientLoginRateLimiter;
 use Nowo\TimeTrackBundle\Client\ClientMinSupportedVersionProviderInterface;
 use Nowo\TimeTrackBundle\Client\ClientResponseFactory;
 use Nowo\TimeTrackBundle\Client\ClientScopeVisibilityInterface;
+use Nowo\TimeTrackBundle\Client\ClientSeasonPresenter;
 use Nowo\TimeTrackBundle\Client\ClientTaskPresenter;
 use Nowo\TimeTrackBundle\Client\ClientTokenRevoker;
 use Nowo\TimeTrackBundle\Client\ClientWorkingTimeContext;
@@ -79,6 +80,7 @@ use Nowo\TimeTrackBundle\Controller\TimeTrackManageController;
 use Nowo\TimeTrackBundle\Controller\TimeTrackMeetingsApiController;
 use Nowo\TimeTrackBundle\Controller\TimeTrackMonitoringApiController;
 use Nowo\TimeTrackBundle\Controller\TimeTrackWorkingTimeApiController;
+use Nowo\TimeTrackBundle\DependencyInjection\Compiler\ClientSeasonSourcePass;
 use Nowo\TimeTrackBundle\DependencyInjection\Compiler\ClientUserCheckerPass;
 use Nowo\TimeTrackBundle\DependencyInjection\Compiler\PrivateEntityManagerPass;
 use Nowo\TimeTrackBundle\DependencyInjection\Compiler\ScopeFamilyMinterPass;
@@ -1583,7 +1585,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
      */
     private function registerClientApi(ContainerBuilder $container, array $config): void
     {
-        /** @var array{routes: array{include: list<string>}, allowed_origins: list<string>, allow_tauri_webview_origins: bool|null, allow_metadata: bool, settings_provider: string|null, credential_state: string|null, credential_issuer: string|null, task_access_checker: string|null, profile_provider: string|null, backdate: array{max_seconds: int, clock_skew_seconds: int}, idle: array{allow_reassign: bool}, idle_check: array{enabled: bool, threshold_minutes: int, answer_timeout_minutes: int, user_can_disable: bool, provider: string|null}, task_url: array{origin: string|null}, rate_limit: array{cache_pool: string, per_token: int, per_ip: int, device_per_ip: int, window_seconds: int}, audit: array{denial_interval_seconds: int}, device_flow: array{enabled: bool, default_page: bool, verification_uri: string|null, code_ttl: int, interval: int, lookup_limit: int, lookup_window_seconds: int, max_pending_per_prefix: int, max_pending: int, exchange: array{enabled: bool, client_types: list<string>, rate_limit: int, rate_limit_window_seconds: int, replay_window_seconds: int}, scope_families: array<string, array{label: string, scopes: array<string, string>, exchange?: string, exchange_scopes?: list<string>}>}, prefix: string, user_checker: array{enabled: bool, service: string|null, firewall: string|null, revoke_tokens: bool, required: bool}, context: array{policy: string|null, header: string, required: bool}, capabilities: array{provider: string|null, notifications_provider: string|null}, corrections: array{enabled: bool}, update_credential: array{enabled: bool, state: string|null, max_per_user: int, ttl: int, rate_limit: array{per_credential: int, per_ip: int, window_seconds: int}}} $api */
+        /** @var array{routes: array{include: list<string>}, allowed_origins: list<string>, allow_tauri_webview_origins: bool|null, allow_metadata: bool, settings_provider: string|null, credential_state: string|null, credential_issuer: string|null, task_access_checker: string|null, profile_provider: string|null, backdate: array{max_seconds: int, clock_skew_seconds: int}, idle: array{allow_reassign: bool}, idle_check: array{enabled: bool, threshold_minutes: int, answer_timeout_minutes: int, user_can_disable: bool, provider: string|null}, task_url: array{origin: string|null}, rate_limit: array{cache_pool: string, per_token: int, per_ip: int, device_per_ip: int, window_seconds: int}, audit: array{denial_interval_seconds: int}, device_flow: array{enabled: bool, default_page: bool, verification_uri: string|null, code_ttl: int, interval: int, lookup_limit: int, lookup_window_seconds: int, max_pending_per_prefix: int, max_pending: int, exchange: array{enabled: bool, client_types: list<string>, rate_limit: int, rate_limit_window_seconds: int, replay_window_seconds: int}, scope_families: array<string, array{label: string, scopes: array<string, string>, exchange?: string, exchange_scopes?: list<string>}>}, prefix: string, user_checker: array{enabled: bool, service: string|null, firewall: string|null, revoke_tokens: bool, required: bool}, context: array{policy: string|null, header: string, required: bool}, capabilities: array{provider: string|null, notifications_provider: string|null}, corrections: array{enabled: bool}, update_credential: array{enabled: bool, state: string|null, max_per_user: int, ttl: int, rate_limit: array{per_credential: int, per_ip: int, window_seconds: int}}, season: array{provider: string|null, allowed_origins: list<string>}} $api */
         $api = $config['client_api'];
         /** @var array{provider: string|null, extension: array<string, string|null>, desktop: array<string, string|null>, min_supported_version: array{provider: string|null, extension: string|null, desktop: string|null, web: string|null}} $distribution */
         $distribution = $config['client_distribution'];
@@ -1771,6 +1773,20 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
                 '$logger'        => $loggerRef,
             ])
             ->addTag('monolog.logger', ['channel' => 'time_track']));
+        // Since 2.17.0 (Beacon spec 324): GET me.season from a host source (off without one); its type is checked by
+        // ClientSeasonSourcePass.
+        $seasonProvider = $api['season']['provider'];
+        $seasonProvider = is_string($seasonProvider) && $seasonProvider !== '' ? $seasonProvider : null;
+        $container->setParameter(ClientSeasonSourcePass::PROVIDER_PARAMETER, $seasonProvider);
+        $container->setDefinition(ClientSeasonPresenter::class, (new Definition(ClientSeasonPresenter::class))
+            ->setArguments([
+                '$source'         => $seasonProvider !== null ? new Reference($seasonProvider) : null,
+                '$taskUrlOrigin'  => $api['task_url']['origin'],
+                '$allowedOrigins' => array_values(array_unique($api['season']['allowed_origins'])),
+                '$clock'          => $clockRef,
+                '$logger'         => $loggerRef,
+            ])
+            ->addTag('monolog.logger', ['channel' => 'time_track']));
         $idleProvider = $api['idle_check']['provider'];
         $container->setDefinition(IdleCheckSettingsResolver::class, (new Definition(IdleCheckSettingsResolver::class))
             ->setArguments([
@@ -1789,7 +1805,9 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
             ->setArgument('$idleCheckResolver', new Reference(IdleCheckSettingsResolver::class))
             ->setArgument('$translator', new Reference('translator', ContainerInterface::NULL_ON_INVALID_REFERENCE))
             ->setArgument('$contexts', new Reference(ClientContextResolver::class))
-            ->setArgument('$capabilities', new Reference(ClientCapabilitiesResolver::class));
+            ->setArgument('$capabilities', new Reference(ClientCapabilitiesResolver::class))
+            ->setArgument('$season', new Reference(ClientSeasonPresenter::class))
+            ->setArgument('$defaultLocale', '%kernel.default_locale%');
         $container->getDefinition(TimeTrackClientDeviceController::class)
             ->setArgument('$verificationUri', $device['verification_uri'])
             ->setArgument('$verificationRoute', $device['default_page'] ? $routes['device_verify']['name'] : null)

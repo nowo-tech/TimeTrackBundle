@@ -16,6 +16,7 @@ All options under `nowo_time_track` in `config/packages/nowo_time_track.yaml`.
 - [Device-flow scope families and tenant context (2.2)](#device-flow-scope-families-and-tenant-context-22)
   - [Session windows of a family (2.15)](#session-windows-of-a-family-215)
 - [Client capabilities (2.4)](#client-capabilities-24)
+- [Season in GET me (2.17)](#season-in-get-me-217)
 - [Client API 1.10](#client-api-110)
 - [Client API 1.29](#client-api-129)
 - [Client distribution](#client-distribution)
@@ -407,6 +408,27 @@ nowo_time_track:
         capabilities:
             provider: App\TimeTrack\Client\WebPermissionCapabilities
             notifications_provider: App\TimeTrack\Client\PreviewMaximums   # since 2.5.1
+```
+
+## Season in GET me (2.17)
+
+Since 2.17.0 (Beacon spec 324). Off by default: `GET me` is exactly the 2.16 body (no `season` key, no
+`features.season`). Host side: [USAGE](USAGE.md#seasonal-scene-and-greetings-217); wire format:
+[CLIENT-API](CLIENT-API.md#changes-in-217-season-in-get-me).
+
+| Key | Default | Description |
+|---|---|---|
+| `client_api.season.provider` | `null` | Service id implementing `Client\ClientUserSeasonSourceInterface` (`seasonFor(TimeTrackUserRef $user, string $locale, ?string $context): ?ClientSeason`), asked once per successful `GET me`. The container build fails when the service does not implement it. Set: `features.season: true`, and `season` while the host returns a valid one |
+| `client_api.season.allowed_origins` | `[]` | Exact origins `https://host[:port]` the season images may also come from, besides the client API origin (`client_api.task_url.origin`, else the request origin). Anything else (`http:`, a path, a trailing slash, credentials, a wildcard) fails the build. Clients may restrict origins further (Beacon Desktop loads images from the Beacon origin only, so Beacon keeps this empty) |
+
+```yaml
+nowo_time_track:
+    client_api:
+        task_url:
+            origin: '%beacon.app_url%'            # relative season image paths are sent absolute on this origin
+        season:
+            provider: App\TimeTrack\Client\SeasonSource
+            allowed_origins: []                   # e.g. ['https://cdn.example.com'] (exact origins only)
 ```
 
 ## Client API 1.10

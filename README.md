@@ -42,6 +42,10 @@ standard Symfony project, and a DDD / hexagonal host can use it opt-in ([USAGE.m
   optional activity type; framework-free provider ports (`canLog`, batched `describe`, `search`), masking on every read
   surface, bounded totals, a read-only back-fill check and client API v0.4
   ([USAGE](docs/USAGE.md#time-subjects-and-activity-types-21-beacon-spec-256), [UPGRADING](docs/UPGRADING.md#to-210)).
+- **Seasonal scene and greetings (2.17, opt-in)**: `GET me.season` from a host `ClientUserSeasonSourceInterface`
+  (background image, plain-text greetings, optional ornament, `valid_until` at most 31 days ahead), images only from
+  the client API origin or an allow-list, a response that never fails because of it
+  ([USAGE](docs/USAGE.md#seasonal-scene-and-greetings-217), [CLIENT-API](docs/CLIENT-API.md#changes-in-217-season-in-get-me)).
 
 ## Installation
 

@@ -2,6 +2,7 @@
 
 ## Table of contents
 
+- [To 2.17.0](#to-2170)
 - [To 2.16.0](#to-2160)
 - [To 2.15.0](#to-2150)
   - [Schema (2.15.0)](#schema-2150)
@@ -156,6 +157,25 @@
 - [To 1.3.0](#to-130)
   - [Twig Extra Bundle (REQ-TWIG-004)](#twig-extra-bundle-req-twig-004)
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
+
+## To 2.17.0
+
+From **2.16.0**. No schema change; nothing changes until you set `client_api.season.provider`.
+
+- **New host port** `Nowo\TimeTrackBundle\Client\ClientUserSeasonSourceInterface::seasonFor(TimeTrackUserRef $user,
+  string $locale, ?string $context): ?ClientSeason` and the options `client_api.season.provider` (null) and
+  `client_api.season.allowed_origins` (`[]`). See USAGE, [Seasonal scene and greetings](USAGE.md#seasonal-scene-and-greetings-217).
+- With a provider, `GET me` gains `features.season: true` and, while you return a valid season, `season`
+  ([CLIENT-API](CLIENT-API.md#changes-in-217-season-in-get-me)). Without one the body is unchanged.
+- The service must implement the port: anything else fails the container build. Its value objects throw on a bad value;
+  `GET me` then still answers 200 without the key (one warning with the exception class).
+- Send image paths root-relative (`/api/…/season/assets/<hash>.webp`): they are sent absolute on
+  `client_api.task_url.origin` (set it behind a proxy, else the request origin is used and must be https). Absolute
+  URLs on another origin need that exact origin in `client_api.season.allowed_origins`.
+- Keep the source cheap and stateless (in-memory rules or one PSR-6 cache entry, no per-user query, no per-user state in
+  properties: FrankenPHP worker mode).
+- `TimeTrackClientApiController` takes two optional constructor arguments at the end, `$season` and `$defaultLocale`
+  (only relevant if you build it yourself).
 
 ## To 2.16.0
 

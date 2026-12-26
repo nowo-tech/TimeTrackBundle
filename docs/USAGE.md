@@ -7,6 +7,7 @@
 - [Translations (REQ-I18N-001)](#translations-req-i18n-001)
 - [API (clients)](#api-clients)
 - [Host integration (client API 1.9)](#host-integration-client-api-19)
+  - [Seasonal scene and greetings (2.17)](#seasonal-scene-and-greetings-217)
 - [Imported entries (1.11)](#imported-entries-111)
 - [Entries with no user (1.15)](#entries-with-no-user-115)
 - [Read ports and personal data (1.35)](#read-ports-and-personal-data-135)
@@ -302,6 +303,73 @@ Since 2.2.1 `device_denied` also covers an exchange refused after the approval (
 `scope_family_unavailable`, `credentialId` = the orphaned credential; see `OrphanedCredentialRevokerInterface`).
 
 **Cron** — `nowo:time-track:client-tokens:purge` also deletes expired device requests.
+
+### Seasonal scene and greetings (2.17)
+
+Since 2.17.0 (Beacon spec 324). Implement `Nowo\TimeTrackBundle\Client\ClientUserSeasonSourceInterface` and set
+`client_api.season.provider` ([CONFIGURATION](CONFIGURATION.md#season-in-get-me-217)). `GET me` then sends
+`features.season: true` and, while you return a valid season, `season` ([CLIENT-API](CLIENT-API.md#changes-in-217-season-in-get-me)).
+
+```php
+use Nowo\TimeTrackBundle\Client\ClientSeason;
+use Nowo\TimeTrackBundle\Client\ClientSeasonOrnament;
+use Nowo\TimeTrackBundle\Client\ClientSeasonScene;
+use Nowo\TimeTrackBundle\Client\ClientUserSeasonSourceInterface;
+use Nowo\TimeTrackBundle\ValueObject\TimeTrackUserRef;
+
+final readonly class SeasonSource implements ClientUserSeasonSourceInterface
+{
+    public function __construct(private SeasonRules $rules) // in-memory rules or one PSR-6 cache entry
+    {
+    }
+
+    public function seasonFor(TimeTrackUserRef $user, string $locale, ?string $context): ?ClientSeason
+    {
+        $season = $this->rules->current($context); // no per-user query
+        if ($season === null) {
+            return null;
+        }
+
+        return new ClientSeason(
+            key: $season->key,                                  // open slug: winter, autumn, halloween, ...
+            scene: new ClientSeasonScene('/api/time-track/v1/season/assets/' . $season->sceneHash . '.webp', 1920, 1080, $season->alt($locale)),
+            greeting: $season->greeting($locale, $this->firstName($user)),
+            greetingAnonymous: $season->greeting($locale, null), // the lock screen: no name
+            validUntil: $season->endsAt,                         // at most 31 days ahead
+            ornament: new ClientSeasonOrnament('snowflake', '/api/time-track/v1/season/assets/' . $season->ornamentHash . '.svg'),
+        );
+    }
+
+    /** The first word of the display name, from the signed-in user object (no query). */
+    private function firstName(TimeTrackUserRef $user): ?string
+    {
+        $account = $user->user();
+
+        return $account instanceof AppUser ? strtok($account->getDisplayName(), ' ') ?: null : null;
+    }
+}
+```
+
+- **Asked once per successful `GET me`**, never on `OPTIONS`, `401`, `403`, `429`, `me/capabilities` or another route,
+  and never before sign-in. `$locale` is never empty: the best match of `Accept-Language` among
+  `framework.enabled_locales`, else `me.locale`, else `%kernel.default_locale%`. `$context` is the request's `me.context`
+  (with `client_api.context.policy`; null otherwise), so a season may differ per organisation.
+- **Keep it cheap**: in-memory rules or one PSR-6 cache entry, under 1 ms, no per-user query. The bundle only runs
+  constant-time checks (no database, cache or HTTP).
+- **Value objects** check their values in their constructors and throw `InvalidArgumentException`: `key` and
+  `ornament.key` are open slugs (`^[a-z0-9]+(?:-[a-z0-9]+)*$`, 1–40 characters; only the shape is checked);
+  `greeting` / `greetingAnonymous` are plain text of 1–120 characters (control and invisible characters removed, never
+  cut: a longer text throws); `scene.alt` is at most 150 characters or `''` for a decorative image; `width` / `height`
+  1–4096; URLs at most 2048 bytes with no whitespace, control character or backslash. `validUntil` is kept in UTC.
+- **URLs**: send root-relative paths (one leading `/`, no `..`, no fragment); the bundle makes them absolute on
+  `client_api.task_url.origin`, else the request origin (which must be https). Absolute URLs must be https, without
+  userinfo or fragment, on that origin or one of `client_api.season.allowed_origins`. Serve the images yourself,
+  immutable (a content hash in the name); serving them is not the bundle's job.
+- **It never fails `GET me`**: an exception (also from a value object) omits the key and logs one warning with the
+  exception class only; a `validUntil` in the past omits it (debug); more than 31 days ahead, or a scene URL that may
+  not be published, drops the season with a warning that carries the reason only; an ornament URL that may not be
+  published sends `ornament: null` and keeps the season.
+- **Worker mode** (FrankenPHP, kernel reset false): keep no per-user value in the service's properties.
 
 ## Imported entries (1.11)
 

@@ -49,6 +49,12 @@ services:
             - '../../Client/DeviceSessionCascade.php'
             # Since 2.12.0: desktop update credentials (scalar settings, defined by the extension).
             - '../../Client/DesktopUpdateCredentials.php'
+            # Since 2.17.0: the season presenter is defined by the extension (value objects and rules excluded too).
+            - '../../Client/ClientSeason.php'
+            - '../../Client/ClientSeasonScene.php'
+            - '../../Client/ClientSeasonOrnament.php'
+            - '../../Client/ClientSeasonRules.php'
+            - '../../Client/ClientSeasonPresenter.php'
             - '../../Service/ImportedTimeEntryVoidService.php'
             - '../../Entity/'
             - '../../Enum/'

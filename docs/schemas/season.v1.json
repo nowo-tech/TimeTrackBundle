@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/nowo-tech/TimeTrackBundle/docs/schemas/season.v1.json",
+  "title": "TimeTrack client API: the season key of GET /api/time-track/v1/me (200), v1 (TimeTrack 2.17)",
+  "description": "Only with client_api.season.provider, and only while the host has a valid season: the key is absent otherwise, never null. GET me then also sends features.season: true. Show the season while now < valid_until; fetch me again at valid_until plus a 0-300 s jitter; remove the season when the key is absent; a new key means a new season. Render greeting, greeting_anonymous and scene.alt as text only. Ignore unknown keys and unknown key values (open lists). Clients may load the images from fewer origins than the server allows (Beacon Desktop: the Beacon origin only).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["key", "scene", "greeting", "greeting_anonymous", "ornament", "valid_until"],
+  "properties": {
+    "key": {
+      "description": "Season key, an OPEN list (e.g. winter, autumn, halloween): only its shape is fixed.",
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+      "minLength": 1,
+      "maxLength": 40
+    },
+    "scene": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "width", "height", "alt"],
+      "properties": {
+        "url": {
+          "description": "Absolute https URL of the background image, on the client API origin or one of client_api.season.allowed_origins. Immutable (hashed name).",
+          "type": "string",
+          "pattern": "^https://[^\\s\\\\#]+$",
+          "maxLength": 2048
+        },
+        "width": {"type": "integer", "minimum": 1, "maximum": 4096},
+        "height": {"type": "integer", "minimum": 1, "maximum": 4096},
+        "alt": {
+          "description": "Plain text for screen readers, at most 150 characters (grapheme clusters, 600 bytes); \"\" for a decorative image.",
+          "type": "string",
+          "maxLength": 600
+        }
+      }
+    },
+    "greeting": {
+      "description": "Plain text, 1-120 characters (grapheme clusters, at most 480 bytes). May hold the first word of the person's display name. Keep in memory only.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 480
+    },
+    "greeting_anonymous": {
+      "description": "The same greeting without the person's name (lock screen). Same rules as greeting.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 480
+    },
+    "ornament": {
+      "description": "A small decoration (possibly SVG: render it only with <img>, never inline), or null when there is none or its URL may not be published.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["key", "url"],
+      "properties": {
+        "key": {
+          "description": "Ornament key, an OPEN list (e.g. snowflake, leaf, pumpkin).",
+          "type": "string",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "url": {
+          "description": "Same rules as scene.url.",
+          "type": "string",
+          "pattern": "^https://[^\\s\\\\#]+$",
+          "maxLength": 2048
+        }
+      }
+    },
+    "valid_until": {
+      "description": "RFC 3339 date-time with an offset, always UTC (+00:00), at most 31 days ahead of the response.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\+00:00$"
+    }
+  }
+}

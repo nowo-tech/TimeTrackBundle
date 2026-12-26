@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+  - [Added (2.17.0, unreleased)](#added-2170-unreleased)
+  - [Tests (2.17.0, unreleased)](#tests-2170-unreleased)
+  - [Documentation (2.17.0, unreleased)](#documentation-2170-unreleased)
 - [[2.16.0] - 2026-12-24](#2160---2026-12-24)
   - [Added (Unreleased)](#added-unreleased)
   - [Documentation (Unreleased)](#documentation-unreleased)
@@ -361,6 +364,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Documentation](#documentation-12)
 
 ## [Unreleased]
+
+### Added (2.17.0, unreleased)
+
+- **Season in `GET me`** (Beacon spec 324, owner approval 2026-12-26): the host port
+  `Client\ClientUserSeasonSourceInterface::seasonFor(TimeTrackUserRef $user, string $locale, ?string $context): ?ClientSeason`
+  and the option `client_api.season.provider` (null by default). With it, `GET me` sends `features.season: true` and,
+  while the host returns a valid season, `season: {key, scene: {url, width, height, alt}, greeting, greeting_anonymous,
+  ornament: {key, url} | null, valid_until}`. Without it the body is byte for byte the 2.16 one. Contract v0.5 is kept.
+- Value objects `Client\ClientSeason`, `ClientSeasonScene` and `ClientSeasonOrnament` (final readonly, checks in the
+  constructors): `key` and `ornament.key` are OPEN slugs (`^[a-z0-9]+(?:-[a-z0-9]+)*$`, 1–40 characters; shape only,
+  so `autumn`, `halloween`, `leaf`, `pumpkin` of Beacon spec 327 need no change); `greeting` and `greetingAnonymous`
+  are plain text of 1–120 characters, cleaned with the `daysOff` label rules and never cut; `scene.alt` is at most 150
+  characters or `""` (decorative); `width` / `height` 1–4096; URLs at most 2048 bytes with no whitespace, control
+  character or backslash; `validUntil` kept in UTC and sent as RFC 3339 with an offset (`+00:00`).
+- URL rule at response time: a root-relative path (no `..`, no fragment) is sent absolute on
+  `client_api.task_url.origin`, else the request origin (https only); an absolute https URL (no userinfo, no fragment)
+  only on that origin or one of the new `client_api.season.allowed_origins` (exact `https://host[:port]`, default `[]`).
+  Anything else is refused.
+- The response never fails: a throwing source omits the key with one warning carrying the exception class only; a
+  `valid_until` past or now omits it (debug); more than 31 days ahead, or a refused scene URL, drops the season (warning
+  with the reason, no value); a refused ornament URL sends `ornament: null`. The source is asked at most once per
+  successful `GET me` (never on `OPTIONS`, `401`, `403`, `429`, `me/capabilities` or another route), in the locale
+  `Accept-Language` → `me.locale` → `%kernel.default_locale%`, with the request's `me.context`.
+- The container build fails when the service of `client_api.season.provider` does not implement the port
+  (`DependencyInjection\Compiler\ClientSeasonSourcePass`).
+
+### Tests (2.17.0, unreleased)
+
+- `ClientSeasonValueObjectsTest` (boundaries, open keys, text cleaning, immutability), `ClientSeasonPresenterTest`
+  (URL rule, horizon, ornament fallout, failing source, log reasons, worker mode), `ClientApiV217SeasonTest` (2.16 body
+  without a source, one call per `GET me`, locale order, context), `ClientSeasonConfigurationTest` (defaults, wiring,
+  wrong service type, `allowed_origins` validation), functional `ClientSeasonClientApiTest` (v1 and legacy paths against
+  `docs/schemas/season.v1.json`, failing source, no call on errors or other routes, two people in one worker kernel).
+
+### Documentation (2.17.0, unreleased)
+
+- CLIENT-API "Changes in 2.17" and the `GET me` paragraph, `docs/schemas/season.v1.json`; CONFIGURATION, USAGE,
+  SECURITY, HIGH-LOAD, FRANKENPHP-WORKER-AUDIT, README; UPGRADING "To 2.17.0"; spec 018.
 
 ## [2.16.0] - 2026-12-24
 

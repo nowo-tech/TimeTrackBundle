@@ -35,6 +35,7 @@ use Nowo\TimeTrackBundle\Tests\Stub\StubClientBalanceSource;
 use Nowo\TimeTrackBundle\Tests\Stub\StubClientCapabilitiesProvider;
 use Nowo\TimeTrackBundle\Tests\Stub\StubClientContextPolicy;
 use Nowo\TimeTrackBundle\Tests\Stub\StubClientNotificationCapabilitiesProvider;
+use Nowo\TimeTrackBundle\Tests\Stub\StubClientSeasonSource;
 use Nowo\TimeTrackBundle\Tests\Stub\StubCorrelationIdProvider;
 use Nowo\TimeTrackBundle\Tests\Stub\StubLeaveProvider;
 use Nowo\TimeTrackBundle\Tests\Stub\StubMeetingProvider;
@@ -203,6 +204,8 @@ final class FunctionalKernel extends Kernel implements CompilerPassInterface
         $container->services()->set(StubClientContextPolicy::class)->public();
         $container->services()->set(StubClientCapabilitiesProvider::class)->public();
         $container->services()->set(StubClientNotificationCapabilitiesProvider::class)->public();
+        // Since 2.17.0: the season source (used where a test sets client_api.season.provider).
+        $container->services()->set(StubClientSeasonSource::class)->public();
         $container->services()->set(RecordingFamilyCredentialMinter::class)->public();
         // Since 2.9.0: the reasoned capabilities provider and the revoking minter of the device token exchange tests.
         $container->services()->set(ReasonedClientCapabilitiesProvider::class)->public();

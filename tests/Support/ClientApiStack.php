@@ -13,6 +13,7 @@ use Nowo\TimeTrackBundle\Client\ClientCredentialStateInterface;
 use Nowo\TimeTrackBundle\Client\ClientLoginRateLimiter;
 use Nowo\TimeTrackBundle\Client\ClientMinSupportedVersionProviderInterface;
 use Nowo\TimeTrackBundle\Client\ClientResponseFactory;
+use Nowo\TimeTrackBundle\Client\ClientSeasonPresenter;
 use Nowo\TimeTrackBundle\Client\ClientTaskPresenter;
 use Nowo\TimeTrackBundle\Client\ConfigClientApiSettingsProvider;
 use Nowo\TimeTrackBundle\Client\IdleCheckSettingsResolver;
@@ -103,6 +104,7 @@ final readonly class ClientApiStack
 
     /**
      * @param list<string> $enabledLocales
+     * @param ClientSeasonPresenter|null $season since 2.17.0: `me.season` (null = off)
      */
     public function apiController(
         ?TaskAccessCheckerInterface $taskAccess = null,
@@ -113,6 +115,8 @@ final readonly class ClientApiStack
         ?ClientUserProfileProviderInterface $profileProvider = null,
         ?TranslatorInterface $translator = null,
         array $enabledLocales = [],
+        ?ClientSeasonPresenter $season = null,
+        string $defaultLocale = 'en',
     ): TimeTrackClientApiController {
         return new TimeTrackClientApiController(
             $this->authService,
@@ -133,6 +137,8 @@ final readonly class ClientApiStack
             idleCheckResolver: $idleCheckResolver,
             translator: $translator,
             enabledLocales: $enabledLocales,
+            season: $season,
+            defaultLocale: $defaultLocale,
         );
     }
 
