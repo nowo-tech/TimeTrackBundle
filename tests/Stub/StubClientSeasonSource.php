@@ -30,6 +30,8 @@ final class StubClientSeasonSource implements ClientUserSeasonSourceInterface
 
     public bool $fail = false;
 
+    public bool $noAnonymous = false;
+
     public string $key = 'winter';
 
     public string $sceneUrl = '/api/time-track/v1/season/assets/0123abcd.webp';
@@ -55,7 +57,7 @@ final class StubClientSeasonSource implements ClientUserSeasonSourceInterface
             $this->key,
             new ClientSeasonScene($this->sceneUrl, 1920, 1080, 'Snow on the hills'),
             sprintf('Hello %s (%s)', explode('@', $user->identifier)[0], $locale),
-            sprintf('Hello (%s)', $locale),
+            $this->noAnonymous ? '' : sprintf('Hello (%s)', $locale),
             new DateTimeImmutable($this->validUntil),
             $this->ornamentUrl !== null ? new ClientSeasonOrnament('snowflake', $this->ornamentUrl) : null,
         );
@@ -65,6 +67,7 @@ final class StubClientSeasonSource implements ClientUserSeasonSourceInterface
     {
         $this->none        = false;
         $this->fail        = false;
+        $this->noAnonymous = false;
         $this->key         = 'winter';
         $this->sceneUrl    = '/api/time-track/v1/season/assets/0123abcd.webp';
         $this->ornamentUrl = '/api/time-track/v1/season/assets/4567ef01.svg';

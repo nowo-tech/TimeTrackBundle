@@ -18,7 +18,9 @@ use InvalidArgumentException;
  *   scene and the greetings; a new key means a new season.
  * - `greeting`: plain text, at most {@see self::GREETING_MAX_LENGTH} characters; it may hold the first word of the
  *   person's display name.
- * - `greetingAnonymous`: the same greeting without the person's name (the desktop lock screen), same rules.
+ * - `greetingAnonymous`: the same greeting without the person's name (the desktop lock screen), same rules, but since
+ *   2.17.1 it may be empty (`''`, also when the text is only invisible characters): a day with a personal greeting only
+ *   (e.g. a birthday outside any season) has no anonymous one. `greeting` stays required.
  * - `validUntil`: converted to UTC. Past or now: the season is not sent. More than
  *   {@see ClientSeasonPresenter::HORIZON_DAYS} days ahead: the season is dropped (warning).
  *
@@ -53,7 +55,7 @@ final readonly class ClientSeason
         $this->key               = ClientSeasonRules::key($key, 'The season key');
         $this->scene             = $scene;
         $this->greeting          = ClientSeasonRules::text($greeting, 'The season greeting', self::GREETING_MAX_LENGTH, self::GREETING_MAX_BYTES);
-        $this->greetingAnonymous = ClientSeasonRules::text($greetingAnonymous, 'The season greeting_anonymous', self::GREETING_MAX_LENGTH, self::GREETING_MAX_BYTES);
+        $this->greetingAnonymous = ClientSeasonRules::text($greetingAnonymous, 'The season greeting_anonymous', self::GREETING_MAX_LENGTH, self::GREETING_MAX_BYTES, true);
         $this->validUntil        = DateTimeImmutable::createFromInterface($validUntil)->setTimezone(new DateTimeZone('UTC'));
         $this->ornament          = $ornament;
     }

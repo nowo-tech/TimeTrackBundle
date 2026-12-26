@@ -45,7 +45,8 @@ exception class, never a value.
 - **FR-SE-002 Value objects** (final readonly, checks in the constructors, `InvalidArgumentException`): `ClientSeason{key,
   scene, greeting, greetingAnonymous, validUntil, ornament?}`, `ClientSeasonScene{url, width, height, alt}`,
   `ClientSeasonOrnament{key, url}`. Keys: open slugs `^[a-z0-9]+(?:-[a-z0-9]+)*$`, 1–40 (shape only). Greetings: plain
-  text, `daysOff` label cleaning, 1–120 grapheme clusters and at most 480 bytes, never cut. `alt`: `""` or at most 150
+  text, `daysOff` label cleaning, 1–120 grapheme clusters and at most 480 bytes, never cut; since 2.17.1 `greetingAnonymous`
+  (only) may be `''` (a personal-only day has no anonymous greeting; sent as `""`, key always present). `alt`: `""` or at most 150
   grapheme clusters / 600 bytes. Width / height 1–4096. URLs: 1–2048 bytes, no whitespace, control character or
   backslash. `validUntil` converted to UTC.
 - **FR-SE-003 URL rule** (per request): root-relative path (single leading `/`, no `..` segment also percent-encoded, no
