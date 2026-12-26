@@ -235,7 +235,7 @@ Schema: [`schemas/season.v1.json`](schemas/season.v1.json).
   without it (lock screen). Both are plain text of at most 120 characters (grapheme clusters, at most 480 bytes),
   cleaned of control and invisible characters; `greeting` is never empty. Since 2.17.1 `greeting_anonymous` may be
   `""` (the key is always present): on a day with a personal greeting only (e.g. a birthday outside any season) there is
-  no anonymous one, so treat `""` as "no anonymous greeting" (show none, or your own default) and still show the
+  no anonymous one, so treat `""` as "no anonymous greeting" (show none, or your own default; never fall back to `greeting` on the lock screen) and still show the
   season. Render both as text only and keep them in memory only.
 - **`scene.alt`** is plain text of at most 150 characters, or `""` for a decorative image (render as text only).
   `width` / `height` are 1–4096 pixels.

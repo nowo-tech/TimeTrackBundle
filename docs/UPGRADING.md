@@ -161,7 +161,7 @@
 
 ## To 2.17.1
 
-From **2.17.0**. No schema or configuration change. `ClientSeason::$greetingAnonymous` may now be `''` and the season
+From **2.17.0**. No database schema or configuration change. `ClientSeason::$greetingAnonymous` may now be `''` and the season
 JSON then carries `"greeting_anonymous": ""` (the key stays present; `docs/schemas/season.v1.json` is `minLength: 0`).
 Clients must treat `""` as "no anonymous greeting" instead of rejecting the season.
 
