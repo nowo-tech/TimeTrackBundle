@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Nowo\TimeTrackBundle\Client;
 
 use DateInterval;
-use DateTimeZone;
 use Nowo\TimeTrackBundle\Port\TimeTrackUserRefs;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
@@ -126,13 +125,14 @@ final readonly class ClientSeasonPresenter
      */
     public function present(ClientSeason $season, Request $request): ?array
     {
-        $now = $this->clock->now()->setTimezone(new DateTimeZone('UTC'));
+        $now = $this->clock->now();
         if ($season->validUntil <= $now) {
             $this->logger->debug('TimeTrack client season expired; not sent.', ['bundle' => 'time_track', 'action' => 'client_season', 'reason' => 'expired']);
 
             return null;
         }
-        if ($season->validUntil > $now->add(new DateInterval(sprintf('P%dD', self::HORIZON_DAYS)))) {
+        // validUntil is UTC, so the day arithmetic happens in UTC whatever the clock's zone.
+        if ($season->validUntil->sub(new DateInterval(sprintf('P%dD', self::HORIZON_DAYS))) > $now) {
             return $this->dropped('horizon');
         }
 
