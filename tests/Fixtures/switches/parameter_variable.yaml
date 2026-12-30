@@ -1,0 +1,6 @@
+parameters:
+    app.open: '%env(bool:NOWO_TEST_SWITCH)%'
+
+nowo_time_track:
+    security:
+        allow_unauthenticated: '%app.open%'

@@ -245,6 +245,7 @@ use function implode;
 use function in_array;
 use function interface_exists;
 use function is_array;
+use function is_bool;
 use function is_string;
 use function rtrim;
 use function sprintf;
@@ -289,6 +290,8 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
         $emName            = (string) $config['database']['entity_manager'];
         $clients           = $config['clients'];
         $security          = $config['security'];
+
+        self::assertLiteralBooleans(['security.allow_unauthenticated' => $security['allow_unauthenticated']]);
 
         $container->setParameter('nowo_time_track.user_class', $config['user_class']);
         $container->setParameter('nowo_time_track.user_mapping', $config['user_mapping']);
@@ -467,11 +470,11 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
         $container->setDefinition(ClientLoginRateLimiter::class, (new Definition(ClientLoginRateLimiter::class))
             ->setAutowired(false)
             ->setArgument('$cache', new Reference((string) $loginRateLimit['cache_pool']))
-            ->setArgument('$maxAttempts', (int) $loginRateLimit['max_attempts'])
-            ->setArgument('$intervalSeconds', (int) $loginRateLimit['interval_seconds'])
+            ->setArgument('$maxAttempts', $loginRateLimit['max_attempts'])
+            ->setArgument('$intervalSeconds', $loginRateLimit['interval_seconds'])
             ->setArgument('$enabled', (bool) $loginRateLimit['enabled'])
-            ->setArgument('$maxAttemptsPerIp', $loginRateLimit['max_attempts_per_ip'] !== null ? (int) $loginRateLimit['max_attempts_per_ip'] : null)
-            ->setArgument('$maxAttemptsPerUsername', $loginRateLimit['max_attempts_per_username'] !== null ? (int) $loginRateLimit['max_attempts_per_username'] : null));
+            ->setArgument('$maxAttemptsPerIp', $loginRateLimit['max_attempts_per_ip'])
+            ->setArgument('$maxAttemptsPerUsername', $loginRateLimit['max_attempts_per_username']));
 
         $authenticatorId = $clients['authenticator'] ?? null;
         if (!is_string($authenticatorId) || $authenticatorId === '') {
@@ -499,7 +502,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
             ->setArgument('$teamContext', new Reference(TeamContextProviderInterface::class))
             ->setArgument('$eventDispatcher', new Reference('event_dispatcher'))
             ->setArgument('$adminRoles', $security['admin_roles'])
-            ->setArgument('$managerCanViewEntries', (bool) $security['manager_can_view_entries'])
+            ->setArgument('$managerCanViewEntries', $security['manager_can_view_entries'])
             ->setArgument('$managerCanEditEntries', true)
             ->setArgument('$managerRegistry', new Reference('doctrine', ContainerInterface::NULL_ON_INVALID_REFERENCE)));
 
@@ -1927,10 +1930,25 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
         return Configuration::ALIAS;
     }
 
+    /**
+     * Switches that decide what the container holds: an environment variable is a placeholder string here, so its value is
+     * not known.
+     *
+     * @param array<string, mixed> $switches path below the root key => processed value
+     */
+    private static function assertLiteralBooleans(array $switches): void
+    {
+        foreach ($switches as $path => $value) {
+            if (!is_bool($value)) {
+                throw new InvalidConfigurationException(sprintf('"%s.%s" must be a literal true or false (or a %%parameter%% that holds one): it is read while the container is built, so an environment variable such as "%%env(bool:NAME)%%" cannot change it. To set it per environment, use when@<env> or config/packages/<env>/.', Configuration::ALIAS, $path));
+            }
+        }
+    }
+
     /** @param array<string, mixed> $security */
     private function registerAccessChecker(ContainerBuilder $container, array $security): void
     {
-        if ($security['allow_unauthenticated']) {
+        if ($security['allow_unauthenticated'] === true) {
             $accessCheckerId = 'nowo_time_track.access_checker.allow_all';
             $container->setDefinition($accessCheckerId, new Definition(AllowAllTimeTrackAccessChecker::class));
             $container->setAlias(TimeTrackAccessCheckerInterface::class, $accessCheckerId);

@@ -2,6 +2,7 @@
 
 ## Table of contents
 
+- [Unreleased](#unreleased)
 - [To 2.17.1](#to-2171)
 - [To 2.17.0](#to-2170)
 - [To 2.16.0](#to-2160)
@@ -158,6 +159,42 @@
 - [To 1.3.0](#to-130)
   - [Twig Extra Bundle (REQ-TWIG-004)](#twig-extra-bundle-req-twig-004)
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
+
+## Unreleased
+
+From **2.17.1**. No database schema change. Nothing to do when `security.allow_unauthenticated`,
+`security.manager_can_view_entries` and `clients.login_rate_limit.*` are unset, literals or a `%parameter%` that holds a
+literal.
+
+**`security.allow_unauthenticated` as an environment variable** (`%env(bool:NAME)%`), directly or through a parameter: the
+build now stops with `"nowo_time_track.security.allow_unauthenticated" must be a literal true or false`. The option counted as
+`true` whatever the variable said, also when `security.access_checker` was set: the timer, history, timesheet, report and
+device approval pages did not ask your roles or your checker. Remove it, or write the value in the environment that needs it:
+
+```yaml
+when@dev:
+    nowo_time_track:
+        security:
+            allow_unauthenticated: true # local demos only
+```
+
+**Users without the right role get 403 from these pages from now on, and visitors are sent to the login page:** access
+follows `security.access_checker` or `security.access_roles` (default `[ROLE_USER]`). Clear and warm up the cache of each
+environment before you deploy.
+
+**These options now follow the variable.** It must exist in every environment: if it does not, the service that uses it fails
+with `Environment variable not found` (error 500).
+
+| Key | Until now, with an environment variable | From now on |
+| --- | --- | --- |
+| `security.manager_can_view_entries` | `true` | The value of the variable. With `false` managers no longer see the entries of their team. Text that is not a boolean counts as `false` |
+| `clients.login_rate_limit.max_attempts` | `0`: failed client logins were not limited | The value of the variable: **clients get `429 rate_limited` after that number of failed logins** |
+| `clients.login_rate_limit.max_attempts_per_ip`, `max_attempts_per_username` | `0`: that budget was not applied | The value of the variable |
+| `clients.login_rate_limit.interval_seconds` | `0`: a window of 60 seconds | The value of the variable, 60 seconds or more |
+
+The range check of the configuration does not see the value of a variable. A budget of 0 or a negative number throws an
+`InvalidArgumentException` that names the key, and client login answers 500 until you correct it. To turn the limit off, write
+`clients.login_rate_limit.enabled: false`.
 
 ## To 2.17.1
 

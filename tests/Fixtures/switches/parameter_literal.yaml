@@ -1,0 +1,10 @@
+parameters:
+    app.open: false
+
+nowo_time_track:
+    security:
+        allow_unauthenticated: '%app.open%'
+
+when@on:
+    parameters:
+        app.open: true

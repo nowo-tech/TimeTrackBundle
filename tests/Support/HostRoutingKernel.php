@@ -28,7 +28,8 @@ use const PHP_VERSION_ID;
  * `controllers: { resource: routing.controllers }` and, when `$importBundleRoutes` is true, the documented import of
  * the bundle routes (`type: nowo_time_track` route loader). `$timeTrackConfig` is added to the `nowo_time_track`
  * configuration (the route fixture test boots it with custom prefixes, names and paths). `$routeType` is the import
- * type (since 1.29 also `nowo_time_track_api`, the client API only).
+ * type (since 1.29 also `nowo_time_track_api`, the client API only). `$configFile` is a YAML file of tests/Fixtures/switches
+ * with `when@<env>` blocks, read for `$environment`.
  */
 final class HostRoutingKernel extends Kernel
 {
@@ -37,9 +38,9 @@ final class HostRoutingKernel extends Kernel
     /**
      * @param array<string, mixed> $timeTrackConfig merged into the `nowo_time_track` configuration (route fixture test)
      */
-    public function __construct(private readonly string $dir, private readonly bool $importBundleRoutes, private readonly array $timeTrackConfig = [], private readonly string $routeType = 'nowo_time_track')
+    public function __construct(private readonly string $dir, private readonly bool $importBundleRoutes, private readonly array $timeTrackConfig = [], private readonly string $routeType = 'nowo_time_track', private readonly ?string $configFile = null, string $environment = 'test')
     {
-        parent::__construct('test', false);
+        parent::__construct($environment, false);
     }
 
     public function registerBundles(): iterable
@@ -98,6 +99,9 @@ final class HostRoutingKernel extends Kernel
             'firewalls' => ['main' => ['lazy' => true]],
         ]);
         $container->extension('nowo_time_track', ['user_class' => HostUser::class] + $this->timeTrackConfig);
+        if ($this->configFile !== null) {
+            $container->import(__DIR__ . '/../Fixtures/switches/' . $this->configFile . '.yaml');
+        }
     }
 
     /**

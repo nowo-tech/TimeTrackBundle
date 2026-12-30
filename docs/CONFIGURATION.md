@@ -213,12 +213,15 @@ prepend its default. The stock profile adds no classes.
 | `clients.idle_threshold_seconds` | `300` | Desktop idle threshold |
 | `clients.cors_allowed_origins` | `[]` | Exact CORS origins, merged with `client_api.allowed_origins`. `*` fails the container build since 2.0 (deprecated since 1.9). No `Access-Control-Allow-Credentials` is sent (Bearer auth) |
 | `clients.cors_allow_any_extension_origin` | (removed) | **Removed in 2.0** (deprecated since 1.9): `true` fails the container build, `false` is a deprecated no-op (removed in 3.0). List the exact origins in `client_api.allowed_origins` |
-| `clients.login_rate_limit.enabled` | `true` | Throttle failed `POST` logins |
+| `clients.login_rate_limit.enabled` | `true` | Throttle failed `POST` logins. Literal value: an environment variable counts as `true` |
 | `clients.login_rate_limit.cache_pool` | `cache.app` | PSR-6 pool shared by all workers (no atomic increment: put a proxy/firewall limit in front for hard guarantees) |
 | `clients.login_rate_limit.max_attempts` | `10` | Failed logins per IP + username within the interval |
 | `clients.login_rate_limit.max_attempts_per_ip` | `null` | Failed logins per IP (any username) within the interval; `null` = 5 × `max_attempts`. Not cleared by a successful login |
 | `clients.login_rate_limit.max_attempts_per_username` | `null` | Failed logins per username (any IP) within the interval; `null` = 5 × `max_attempts`. Cleared by a successful login (1.9). Usernames are NFKC-normalised (ext-intl), trimmed, lower-cased. Anyone can spend a user's budget and lock them out of client login for `interval_seconds` (tokens and web login unaffected): raise it, or set `enabled: false` and use a proxy limit. IPv6 clients count per /64 in every bucket (IPv4-mapped addresses as IPv4) |
 | `clients.login_rate_limit.interval_seconds` | `900` | Window (min. 60) |
+
+The four numbers of `login_rate_limit` accept `%env(int:NAME)%`, read at run time. A budget below 1 in the variable throws an
+`InvalidArgumentException` when the limiter is created (`enabled: false` is the way to turn the limit off).
 
 ### Session runtime settings (2.7.0, REQ-RUNTIME-004)
 
@@ -754,9 +757,9 @@ nowo_time_track:
 |--------|---------|-------------|
 | `security.access_checker` | `null` | Custom `TimeTrackAccessCheckerInterface` service id |
 | `security.access_roles` | `[ROLE_USER]` | Open manage UI (hosts may set `ROLE_ADMIN` for admin-only) |
-| `security.allow_unauthenticated` | `false` | DEV/DEMO only — wires AllowAll checker; production MUST keep `false` |
+| `security.allow_unauthenticated` | `false` | DEV/DEMO only — wires AllowAll checker; production MUST keep `false`. Configuration file only, literal `true` or `false`, or a `%parameter%` that holds one: it chooses the access checker while the container is built, so `%env(bool:NAME)%` is refused, also when `access_checker` is set. Use `when@dev` or `config/packages/dev/` to set it per environment |
 | `security.admin_roles` | `[ROLE_ADMIN]` | Full report access via `TeamAccessGuard` |
-| `security.manager_can_view_entries` | `true` | Managers see team entries |
+| `security.manager_can_view_entries` | `true` | Managers see team entries. Accepts `%env(bool:NAME)%`, read at run time |
 | `security.manager_can_edit_entries` | (removed) | **Removed in 2.0** (deprecated since 1.5): team managers may edit in `TeamAccessGuard::canEditEntry()` (host code; the bundle ships no entry edit route). Refuse them in a `nowo_time_track.time_entry.access_check` listener. `false` fails the container build, `true` is a deprecated no-op (removed in 3.0) |
 
 Manage UI requires `symfony/security-bundle` when `allow_unauthenticated` is `false` (compile-time `LogicException` otherwise).
