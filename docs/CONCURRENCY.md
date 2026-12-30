@@ -55,7 +55,7 @@ first lock of a unit ([One lock order](HIGH-LOAD.md#one-lock-order)).
 | Void / restore of imported entries (2.9.0, `imports.voidable`; one entry or in bulk) | One entry: the owner's lock (`inUserTransaction`) or, ownerless, one unit of the runner, the row `FOR UPDATE` and read again. Bulk: one unit per batch, ids read by keyset (no lock), then the rows locked by primary key in id order and read again | The target state and the criteria are checked again on the locked row: of two parallel voids one changes the entry (one revision), the other counts it as already voided; locks in id order (no deadlock between two batches) | A lock wait: `TransientStorageFailure`, nothing of the batch written; retry with the same cursor |
 | Import removal vs a void (2.9.0) | The removal deletes a row it read not voided only `WHERE voided_at IS NULL` | A void committed between the read and the `DELETE` wins: the row stays, counted as kept | None |
 
-**Subjects and activity types (2.1.0, Beacon spec 256).** No new lock: the timer writes keep the order owner → timer →
+**Subjects and activity types (2.1.0, host application spec 256).** No new lock: the timer writes keep the order owner → timer →
 entries, and the host providers (`canLog`, `describe`, activity types) are asked **before** the owner's lock, so a slow
 provider never holds the bundle's rows.
 

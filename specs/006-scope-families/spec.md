@@ -1,12 +1,12 @@
-# Feature Specification: Device-flow scope families (Beacon Desktop BD-2)
+# Feature Specification: Device-flow scope families (the desktop client BD-2)
 
 **Feature Branch**: `feat/2.2-scope-families`  
 **Created**: 2026-11-25  
 **Status**: Implemented (2.2.0, unreleased)  
-**Input**: Beacon Desktop design (`time-track-desktop` `docs/design/BEACON_DESKTOP.md`, BD-0) §4 and §7 (BD-2); owner
-answers Q-BD-1..19 as recommended (2026-11-25); Beacon's fixed requirements R3 (tokens), R4 (tenant), R7 (worker).
+**Input**: the desktop client design (`time-track-desktop` `docs/design/BEACON_DESKTOP.md`, BD-0) §4 and §7 (BD-2); owner
+answers Q-BD-1..19 as recommended (2026-11-25); the host application's fixed requirements R3 (tokens), R4 (tenant), R7 (worker).
 
-**Related docs**: [`docs/USAGE.md`](../../docs/USAGE.md#device-flow-scope-families-22-beacon-desktop),
+**Related docs**: [`docs/USAGE.md`](../../docs/USAGE.md#device-flow-scope-families-22-the-desktop-client),
 [`docs/CLIENT-API.md`](../../docs/CLIENT-API.md#changes-in-22-scope-families-contract-v05),
 [`docs/UPGRADING.md`](../../docs/UPGRADING.md#to-220), [`docs/SECURITY.md`](../../docs/SECURITY.md#scope-families-and-tenant-context-22),
 [`docs/CONFIGURATION.md`](../../docs/CONFIGURATION.md#device-flow-scope-families-and-tenant-context-22)  

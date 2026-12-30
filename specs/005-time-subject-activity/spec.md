@@ -1,12 +1,12 @@
-# Feature Specification: Time subject and activity type (Beacon spec 256)
+# Feature Specification: Time subject and activity type (host application spec 256)
 
 **Feature Branch**: `feat/2.1.0-time-subject`  
 **Created**: 2026-11-25  
 **Status**: Implemented (2.1.0, unreleased)  
-**Input**: Beacon spec 256 (owner-approved D-20261123-16); design and owner decisions Q-TS-1..22 (2026-11-23) in
+**Input**: host application spec 256 (owner-approved D-20261123-16); design and owner decisions Q-TS-1..22 (2026-11-23) in
 [`docs/design/TIME_SUBJECT_ACTIVITY.md`](../../docs/design/TIME_SUBJECT_ACTIVITY.md).
 
-**Related docs**: [`docs/USAGE.md`](../../docs/USAGE.md#time-subjects-and-activity-types-21-beacon-spec-256),
+**Related docs**: [`docs/USAGE.md`](../../docs/USAGE.md#time-subjects-and-activity-types-21-host-application-spec-256),
 [`docs/CLIENT-API.md`](../../docs/CLIENT-API.md#changes-in-21-subjects-and-activity-types-spec-256),
 [`docs/UPGRADING.md`](../../docs/UPGRADING.md#to-210), [`docs/CONCURRENCY.md`](../../docs/CONCURRENCY.md),
 [`docs/CONFIGURATION.md`](../../docs/CONFIGURATION.md)  

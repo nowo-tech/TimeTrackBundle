@@ -3,12 +3,12 @@
 **Feature Branch**: `feat/2.4.0-client-capabilities`  
 **Created**: 2026-11-27  
 **Status**: Implemented (2.4.0, unreleased)  
-**Input**: Beacon request `docs/ops/BUNDLES-REQUESTS/2026-11-27-desktop-permission-parity.md` (spec 262 block B,
-T004–T006, owner decision D-20261127-04, Beacon v1.181): "Beacon Desktop shows only the modules the person can use on
+**Input**: host application request `docs/ops/BUNDLES-REQUESTS/2026-11-27-desktop-permission-parity.md` (spec 262 block B,
+T004–T006, owner decision D-20261127-04, the host application v1.181): "the desktop client shows only the modules the person can use on
 the web".
 
-**Related docs**: [`docs/CLIENT-API.md`](../../docs/CLIENT-API.md#changes-in-24-capabilities-beacon-spec-262),
-[`docs/USAGE.md`](../../docs/USAGE.md#modules-the-person-may-use-24-beacon-spec-262),
+**Related docs**: [`docs/CLIENT-API.md`](../../docs/CLIENT-API.md#changes-in-24-capabilities-host-application-spec-262),
+[`docs/USAGE.md`](../../docs/USAGE.md#modules-the-person-may-use-24-host-application-spec-262),
 [`docs/CONFIGURATION.md`](../../docs/CONFIGURATION.md#client-capabilities-24),
 [`docs/SECURITY.md`](../../docs/SECURITY.md#client-capabilities-24), [`docs/UPGRADING.md`](../../docs/UPGRADING.md#to-240),
 [`docs/schemas/capabilities.v1.json`](../../docs/schemas/capabilities.v1.json)  

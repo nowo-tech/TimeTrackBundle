@@ -18,8 +18,8 @@
   - [Running timers: `Query\RunningTimerQueryInterface`](#running-timers-queryrunningtimerqueryinterface)
   - [Client sessions and device sign-ins: `Query\ClientAccessQueryInterface`](#client-sessions-and-device-sign-ins-queryclientaccessqueryinterface)
   - [Personal data: `PersonalData\TimeTrackPersonalDataInterface`](#personal-data-personaldatatimetrackpersonaldatainterface)
-- [Entries without a task (1.36, Beacon spec 250)](#entries-without-a-task-136-beacon-spec-250)
-- [Device-flow scope families (2.2, Beacon Desktop)](#device-flow-scope-families-22-beacon-desktop)
+- [Entries without a task (1.36, host application spec 250)](#entries-without-a-task-136-host-application-spec-250)
+- [Device-flow scope families (2.2, the desktop client)](#device-flow-scope-families-22-the-desktop-client)
   - [Register a family](#register-a-family)
   - [Shorter sessions for one family (2.15)](#shorter-sessions-for-one-family-215)
   - [What the token exchange may give (2.13)](#what-the-token-exchange-may-give-213)
@@ -28,9 +28,9 @@
   - [Two approvals chained by the app (Q-BD-6)](#two-approvals-chained-by-the-app-q-bd-6)
   - [Authenticate another bundle's API with a family token](#authenticate-another-bundles-api-with-a-family-token)
   - [Tenant context header (Q-BD-7)](#tenant-context-header-q-bd-7)
-  - [Modules the person may use (2.4, Beacon spec 262)](#modules-the-person-may-use-24-beacon-spec-262)
+  - [Modules the person may use (2.4, host application spec 262)](#modules-the-person-may-use-24-host-application-spec-262)
   - [Connected apps (Q-BD-19)](#connected-apps-q-bd-19)
-- [Time subjects and activity types (2.1, Beacon spec 256)](#time-subjects-and-activity-types-21-beacon-spec-256)
+- [Time subjects and activity types (2.1, host application spec 256)](#time-subjects-and-activity-types-21-host-application-spec-256)
   - [Standard Symfony host](#standard-symfony-host)
   - [DDD / hexagonal host](#ddd--hexagonal-host)
   - [Rules worth knowing](#rules-worth-knowing)
@@ -270,7 +270,7 @@ public function revoke(string $id, Request $request, ClientTokenRevoker $revoker
   does); otherwise it throws `LogicException`.
 
 **`TaskAccessPolicyInterface::mayTrack(TimeTrackUserRef $user, string $taskId): bool`** — per `timer/start` and
-`timer/switch`. Deny by default; return true only when the user may track the task now (Beacon:
+`timer/switch`. Deny by default; return true only when the user may track the task now (the host application:
 `project.tasks.track_time` on the task's project). Missing and foreign tasks both answer `403 task_forbidden`.
 
 **`ClientCredentialMinterInterface::mintForDevice(TimeTrackUserRef $user, ClientType $clientType, string $clientName, array $scopes): string`** —
@@ -305,7 +305,7 @@ vacations from today to today + 60 days). `workingHoursOf()` may return the `slo
 always sends `slots` ([CLIENT-API](CLIENT-API.md#working-hours-normalised-since-112)).
 **`ClientMinSupportedVersionProviderInterface::getMinSupportedVersion(ClientType): ?string`** (1.9.1) — `GET me`'s
 `minSupportedVersion` for the token's client type (`null` = key absent). Default: `client_distribution.min_supported_version.*`;
-a host with a release manifest backs it there (Beacon reads its `stable.json`) and sets
+a host with a release manifest backs it there (the host application reads its `stable.json`) and sets
 `client_distribution.min_supported_version.provider` to its service id. Return semver only.
 
 **Custom active timer store** — implement `ConditionalActiveTimerRepositoryInterface` (1.9.1): `removeIfPresent()`
@@ -329,7 +329,7 @@ Since 2.2.1 `device_denied` also covers an exchange refused after the approval (
 
 ### Seasonal scene and greetings (2.17)
 
-Since 2.17.0 (Beacon spec 324). Implement `Nowo\TimeTrackBundle\Client\ClientUserSeasonSourceInterface` and set
+Since 2.17.0 (host application spec 324). Implement `Nowo\TimeTrackBundle\Client\ClientUserSeasonSourceInterface` and set
 `client_api.season.provider` ([CONFIGURATION](CONFIGURATION.md#season-in-get-me-217)). `GET me` then sends
 `features.season: true` and, while you return a valid season, `season` ([CLIENT-API](CLIENT-API.md#changes-in-217-season-in-get-me)).
 
@@ -726,7 +726,7 @@ $result   = $personalData->erase($userId, TimeEntryErasure::FreeText); // keep t
   of your string user ids, `erase('ABC')` never touches `abc`'s rows. An id the owner column cannot hold (`'nobody'`
   with integer ids) owns nothing.
 
-## Entries without a task (1.36, Beacon spec 250)
+## Entries without a task (1.36, host application spec 250)
 
 Opt-in (`entries.allow_without_task: true`, default false). Use case: a salesperson who uses no task boards times a
 customer from the host's CRM area; the host links the entry to the customer on its own side by the ids it gets back,
@@ -765,9 +765,9 @@ $manualEntries->create($user, null, $start, $end, TimeEntrySource::Manual, descr
 - Idle decisions on such a timer: `split` continues it without a task (same description and scope); `reassign` gives
   the span to a task and `continue` resumes without one.
 
-## Device-flow scope families (2.2, Beacon Desktop)
+## Device-flow scope families (2.2, the desktop client)
 
-Since 2.2.0 (Beacon Desktop BD-2, design `time-track-desktop` `docs/design/BEACON_DESKTOP.md` §4). The device flow can
+Since 2.2.0 (the desktop client BD-2, design `time-track-desktop` `docs/design/BEACON_DESKTOP.md` §4). The device flow can
 issue tokens for **another bundle's client API** (e.g. ChatKit's `/api/chat/v1`) next to the time API:
 
 - a **scope family** is a named set of scopes; TimeTrack owns `time` (every `ClientScope`), the host registers others
@@ -1060,14 +1060,14 @@ alone; the time API's `logout` likewise revokes `time` tokens only).
 
 ### Tenant context header (Q-BD-7)
 
-With `client_api.context.policy` set, a client names its tenant on every request in the context header (Beacon:
-`X-Beacon-Context: personal` or `org:<uuid>`). The `ClientContextPolicyInterface` is asked **on every request**
+With `client_api.context.policy` set, a client names its tenant on every request in the context header (the host application:
+`X-App-Context: personal` or `org:<uuid>`). The `ClientContextPolicyInterface` is asked **on every request**
 (`contextFor()`): an unknown, revoked or non-existent context answers `403 context_forbidden`. The policy must be
 read-only: it never changes the user's stored web context. On the time API the allowed key is a request attribute
 that host services read through `CurrentClientContext::key()`; `GET me` lists `contexts` (`contextsOf()`) and the
 `context` of the request. For another family the key is `ClientFamilyPrincipal::$contextKey`.
 
-### Modules the person may use (2.4, Beacon spec 262)
+### Modules the person may use (2.4, host application spec 262)
 
 Implement `ClientCapabilitiesProviderInterface` from your web permission checks and set
 `client_api.capabilities.provider`:
@@ -1096,7 +1096,7 @@ final readonly class WebPermissionCapabilities implements ClientCapabilitiesProv
 least one context"), the context a request runs in (the header's, or your policy's default when there is none), or
 `null` without a context policy. Clients read `GET me/capabilities`; a lost module answers `403 module_forbidden` on every request of its
 tokens. Host approval pages call `DeviceAuthorizationService::isGrantableTo()` before showing a request. See
-[CLIENT-API.md](CLIENT-API.md#changes-in-24-capabilities-beacon-spec-262).
+[CLIENT-API.md](CLIENT-API.md#changes-in-24-capabilities-host-application-spec-262).
 
 ### Connected apps (Q-BD-19)
 
@@ -1105,7 +1105,7 @@ one `ConnectedDeviceView` per device with `scopeFamilies` (badges, `time` first)
 `ClientSessionView`s (each with `scopeFamily`). Revoke one badge with `ClientTokenRevoker::revokeById($session->id, $actor)`
 or the credential with `revokeByCredential()`. `ClientSessionView` and `DeviceSignInView` carry `scopeFamily` too.
 
-## Time subjects and activity types (2.1, Beacon spec 256)
+## Time subjects and activity types (2.1, host application spec 256)
 
 Time can be logged on a **subject** — a customer (a phone call), the organisation itself under an internal category —
 alone or next to a task ("this task, for customer X"), with an optional **activity type** (`support_call`,
@@ -1456,7 +1456,7 @@ $revoker->revokeAllForUser($userId);              // "sign out everywhere": how 
 
 ## Task time follows a board move (Unreleased)
 
-Owner decision (Beacon spec 217 FR-008): **the time follows the task.** When TaskBoard moves a task and its subtasks to another board,
+Owner decision (host application spec 217 FR-008): **the time follows the task.** When TaskBoard moves a task and its subtasks to another board,
 also in another tenant, the entries' `board_id_snapshot` and `scope_key` move with it, so the source's reports stop counting those hours
 and the target's count them, billing included. `TaskTimeMover` is a public service with no route; the host authorises the move.
 
@@ -1563,7 +1563,7 @@ $periodLockGuard->assertWritable($user, $scopeKey, $entryStart, WriteKind::Edit)
 $timesheets->withdraw($user, 'org-a', $week, AuditClient::Web, 'The Tuesday hours are wrong.');  // reason_required (422)
 ```
 
-**Period lock, timesheets (2.8.0, Beacon spec 273).**
+**Period lock, timesheets (2.8.0, host application spec 273).**
 
 - *Periods per scope.* `TimesheetScope::$periods` (`'Y-m-d' => TimesheetPeriodKind`) gives each scope its own week /
   month periods and first period; implement `TimesheetScopeLookupInterface::scope($key)` on your scope policy so every
@@ -1764,7 +1764,7 @@ final readonly class InstanceSettingsCalendarOAuthApps implements CalendarOAuthA
 
 ## Billable entries (1.21)
 
-`TimeEntry::$billable` (nullable boolean, since 1.11) was set only by imports. Since 1.21 (Beacon D-20261111-12) it is
+`TimeEntry::$billable` (nullable boolean, since 1.11) was set only by imports. Since 1.21 (the host application D-20261111-12) it is
 editable, and new live entries can take a default from your application. No schema change: the column exists.
 
 ### A default for new entries
@@ -2060,7 +2060,7 @@ The client API routes are `PATCH entries/{id}` (correction), `POST entries/{id}/
 
 ## Leave on the clients (1.22, spec 204)
 
-The clients show *On leave until …* and send no reminders on leave days (Beacon spec 204 FR-029). Leave itself —
+The clients show *On leave until …* and send no reminders on leave days (host application spec 204 FR-029). Leave itself —
 requests, approvals, balances, the team calendar — stays in your application and on the web. Two optional pieces:
 
 **1. Today's leave** (`GET workday.leave`, `GET me` `features.leave` / `links.leave`). Implement
@@ -2126,7 +2126,7 @@ labels for public holiday names.
 
 ## Timer for token principals and service accounts (1.25)
 
-Since 1.25.0 (Beacon spec 234, AI Flow on Beacon tasks) a principal without an app password, such as an API token or an
+Since 1.25.0 (host application spec 234, AI Flow on the host application tasks) a principal without an app password, such as an API token or an
 MCP session, can start, stop and read its timer through `Timer\HostTimerApi`, a public service your own controllers
 call. The app-password client API is unchanged.
 

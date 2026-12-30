@@ -100,7 +100,7 @@
 - [To 1.19.1](#to-1191)
 - [To 1.19.0](#to-1190)
   - [Behaviour change: wrapper security users need `accepted_user_classes` (JV-T3)](#behaviour-change-wrapper-security-users-need-accepted_user_classes-jv-t3)
-  - [Calendar readers for your meeting sync (Beacon spec 210)](#calendar-readers-for-your-meeting-sync-beacon-spec-210)
+  - [Calendar readers for your meeting sync (host application spec 210)](#calendar-readers-for-your-meeting-sync-host-application-spec-210)
   - [Other additions](#other-additions)
 - [To 1.18.0](#to-1180)
 - [To 1.17.1](#to-1171)
@@ -224,7 +224,7 @@ roll back, deploy 2.14 first, then run the down script.
 MySQL 8.4 (`mysql-up.sql`):
 
 ```sql
--- TimeTrackBundle 2.15.0, MySQL 8.4, default table prefix. Session windows per scope family (Beacon spec 318, audit ZPH-1): one nullable column on the client tokens with the start of the device's session of the family, carried by the tokens the device token exchange mints. Existing rows keep NULL (their issue time counts). No row is rewritten.
+-- TimeTrackBundle 2.15.0, MySQL 8.4, default table prefix. Session windows per scope family (host application spec 318, audit ZPH-1): one nullable column on the client tokens with the start of the device's session of the family, carried by the tokens the device token exchange mints. Existing rows keep NULL (their issue time counts). No row is rewritten.
 ALTER TABLE time_track_client_tokens ADD origin_issued_at DATETIME DEFAULT NULL, ALGORITHM=INSTANT;
 ```
 
@@ -238,7 +238,7 @@ ALTER TABLE time_track_client_tokens DROP origin_issued_at;
 MariaDB 10.6+ / 11.4 (`mariadb-up.sql`):
 
 ```sql
--- TimeTrackBundle 2.15.0, MariaDB 10.6+ / 11.4, default table prefix. Session windows per scope family (Beacon spec 318, audit ZPH-1): one nullable column on the client tokens with the start of the device's session of the family, carried by the tokens the device token exchange mints. Existing rows keep NULL (their issue time counts). No row is rewritten.
+-- TimeTrackBundle 2.15.0, MariaDB 10.6+ / 11.4, default table prefix. Session windows per scope family (host application spec 318, audit ZPH-1): one nullable column on the client tokens with the start of the device's session of the family, carried by the tokens the device token exchange mints. Existing rows keep NULL (their issue time counts). No row is rewritten.
 ALTER TABLE time_track_client_tokens ADD origin_issued_at DATETIME DEFAULT NULL, ALGORITHM=INSTANT;
 ```
 
@@ -252,7 +252,7 @@ ALTER TABLE time_track_client_tokens DROP origin_issued_at;
 PostgreSQL 16 (`postgresql-up.sql`):
 
 ```sql
--- TimeTrackBundle 2.15.0, PostgreSQL 16 (default table prefix). Session windows per scope family (Beacon spec 318, audit ZPH-1): one nullable column on the client tokens with the start of the device's session of the family, carried by the tokens the device token exchange mints. Existing rows keep NULL (their issue time counts). No row is rewritten. Adding a nullable column is metadata-only. Run with psql.
+-- TimeTrackBundle 2.15.0, PostgreSQL 16 (default table prefix). Session windows per scope family (host application spec 318, audit ZPH-1): one nullable column on the client tokens with the start of the device's session of the family, carried by the tokens the device token exchange mints. Existing rows keep NULL (their issue time counts). No row is rewritten. Adding a nullable column is metadata-only. Run with psql.
 \set ON_ERROR_STOP on
 BEGIN;
 ALTER TABLE time_track_client_tokens ADD origin_issued_at TIMESTAMP(0) WITHOUT TIME ZONE DEFAULT NULL;
@@ -272,7 +272,7 @@ COMMIT;
 SQLite 3.35+ (`sqlite-up.sql`):
 
 ```sql
--- TimeTrackBundle 2.15.0, SQLite 3.35+ (default table prefix). Session windows per scope family (Beacon spec 318, audit ZPH-1): one nullable column on the client tokens with the start of the device's session of the family, carried by the tokens the device token exchange mints. Existing rows keep NULL (their issue time counts). No row is rewritten. ADD COLUMN needs no table rebuild. Run with the sqlite3 CLI.
+-- TimeTrackBundle 2.15.0, SQLite 3.35+ (default table prefix). Session windows per scope family (host application spec 318, audit ZPH-1): one nullable column on the client tokens with the start of the device's session of the family, carried by the tokens the device token exchange mints. Existing rows keep NULL (their issue time counts). No row is rewritten. ADD COLUMN needs no table rebuild. Run with the sqlite3 CLI.
 .bail on
 BEGIN;
 ALTER TABLE time_track_client_tokens ADD COLUMN origin_issued_at DATETIME DEFAULT NULL;
@@ -514,7 +514,7 @@ From **2.10.x** (a minor: no schema change, no BC break). Nothing changes until 
 - **The claim's `scopeKey` now carries authorization meaning (audit ZHZ-L1).** It says "the entries stored under this
   scope may move to this user": pass exactly the scope you stored the person's rows under at import (the board's tenant
   key), and only for a user entitled to that board's tenant. Pass in `allowedTargetScopes` only the scopes that user is
-  entitled to for that board (Beacon: `org-<uuid>` for active members with project access; a personal project's
+  entitled to for that board (the host application: `org-<uuid>` for active members with project access; a personal project's
   `user-<claimant>` for project members only; otherwise none). A claimant outside the tenant may be keyed by your
   provider to a personal fallback: leave it out of the list and the hours stay in the tenant.
 - **Unmapping (same mode):** `moveToPerson($from, new ImportedTimeEntryPerson($ref, $name, $tenantKey))` also takes the
@@ -718,7 +718,7 @@ From **2.7.0** (a patch: no schema change, no code change needed).
 ## To 2.7.0
 
 From **2.6.x** (a minor: one schema change, no code change needed). TimeTrack 2.7.0 can keep client sessions alive while
-they are used (sliding expiry, **off by default**) and lets one device approval mint several scope families (Beacon
+they are used (sliding expiry, **off by default**) and lets one device approval mint several scope families (the host application
 Desktop Q-BD-6 option B).
 
 ### Schema (2.7.0)
@@ -731,7 +731,7 @@ a single-family request. The sliding expiry needs no column: its absolute cap co
 MySQL 8.4 (`mysql-up.sql`):
 
 ```sql
--- TimeTrackBundle 2.7.0, MySQL 8.4, default table prefix. Multi-family device approval (Beacon Desktop Q-BD-6 option B): one nullable JSON column on the device requests that lists the families one approval offers, each with its state and the credential the host minted. Existing rows keep NULL (a single-family request, unchanged). No row is rewritten. The sliding client-token expiry needs no column: it caps at created_at (the issue time).
+-- TimeTrackBundle 2.7.0, MySQL 8.4, default table prefix. Multi-family device approval (desktop client Q-BD-6 option B): one nullable JSON column on the device requests that lists the families one approval offers, each with its state and the credential the host minted. Existing rows keep NULL (a single-family request, unchanged). No row is rewritten. The sliding client-token expiry needs no column: it caps at created_at (the issue time).
 ALTER TABLE time_track_device_codes ADD families JSON DEFAULT NULL, ALGORITHM=INSTANT;
 ```
 
@@ -745,14 +745,14 @@ ALTER TABLE time_track_device_codes DROP families;
 MariaDB 10.6+ / 11.4 (`mariadb-up.sql`):
 
 ```sql
--- TimeTrackBundle 2.7.0, MariaDB 10.6+ / 11.4, default table prefix. Multi-family device approval (Beacon Desktop Q-BD-6 option B): one nullable JSON column on the device requests that lists the families one approval offers, each with its state and the credential the host minted. Existing rows keep NULL (a single-family request, unchanged). No row is rewritten. The sliding client-token expiry needs no column: it caps at created_at (the issue time).
+-- TimeTrackBundle 2.7.0, MariaDB 10.6+ / 11.4, default table prefix. Multi-family device approval (desktop client Q-BD-6 option B): one nullable JSON column on the device requests that lists the families one approval offers, each with its state and the credential the host minted. Existing rows keep NULL (a single-family request, unchanged). No row is rewritten. The sliding client-token expiry needs no column: it caps at created_at (the issue time).
 ALTER TABLE time_track_device_codes ADD families JSON DEFAULT NULL, ALGORITHM=INSTANT;
 ```
 
 PostgreSQL 16 (`postgresql-up.sql`):
 
 ```sql
--- TimeTrackBundle 2.7.0, PostgreSQL 16 (default table prefix). Multi-family device approval (Beacon Desktop Q-BD-6 option B): one nullable JSON column on the device requests that lists the families one approval offers, each with its state and the credential the host minted. Existing rows keep NULL (a single-family request, unchanged). No row is rewritten. The sliding client-token expiry needs no column: it caps at created_at (the issue time). Adding a nullable column is metadata-only. Run with psql.
+-- TimeTrackBundle 2.7.0, PostgreSQL 16 (default table prefix). Multi-family device approval (desktop client Q-BD-6 option B): one nullable JSON column on the device requests that lists the families one approval offers, each with its state and the credential the host minted. Existing rows keep NULL (a single-family request, unchanged). No row is rewritten. The sliding client-token expiry needs no column: it caps at created_at (the issue time). Adding a nullable column is metadata-only. Run with psql.
 \set ON_ERROR_STOP on
 BEGIN;
 ALTER TABLE time_track_device_codes ADD families JSON DEFAULT NULL;
@@ -762,7 +762,7 @@ COMMIT;
 SQLite 3.35+ (`sqlite-up.sql`):
 
 ```sql
--- TimeTrackBundle 2.7.0, SQLite 3.35+ (default table prefix). Multi-family device approval (Beacon Desktop Q-BD-6 option B): one nullable JSON column on the device requests that lists the families one approval offers, each with its state and the credential the host minted. Existing rows keep NULL (a single-family request, unchanged). No row is rewritten. The sliding client-token expiry needs no column: it caps at created_at (the issue time). ADD COLUMN needs no table rebuild. Run with the sqlite3 CLI.
+-- TimeTrackBundle 2.7.0, SQLite 3.35+ (default table prefix). Multi-family device approval (desktop client Q-BD-6 option B): one nullable JSON column on the device requests that lists the families one approval offers, each with its state and the credential the host minted. Existing rows keep NULL (a single-family request, unchanged). No row is rewritten. The sliding client-token expiry needs no column: it caps at created_at (the issue time). ADD COLUMN needs no table rebuild. Run with the sqlite3 CLI.
 .bail on
 BEGIN;
 ALTER TABLE time_track_device_codes ADD COLUMN families CLOB DEFAULT NULL;
@@ -774,7 +774,7 @@ COMMIT;
 - **Off by default: nothing changes** unless you set `clients.session_sliding: true`. A token expires
   `clients.token_ttl` after sign-in, used or not, exactly as in 2.6, whatever `session_idle_ttl` /
   `session_absolute_ttl` say.
-- **Beacon (and any host that wants it) opts in explicitly:**
+- **The host application (and any host that wants it) opts in explicitly:**
 
   ```yaml
   nowo_time_track:
@@ -788,7 +788,7 @@ COMMIT;
   the token's last use (at most every 5 minutes) moves its expiry to min(now + `session_idle_ttl`, issued +
   `session_absolute_ttl`). A token used at least once per idle window stays signed in up to the absolute cap.
 - **With sliding on, `clients.token_ttl` is the initial expiry only** (capped at `session_absolute_ttl`): the lifetime
-  of a token that is never used after sign-in. Hosts that raised it to keep people signed in (for example Beacon's
+  of a token that is never used after sign-in. Hosts that raised it to keep people signed in (for example the host application's
   `token_ttl: 43200`) can drop it. A `token_ttl` above the idle window is never shortened by the slide.
 - No combination of the three keys fails the build: an idle window above the cap is used as the cap (so setting only
   `session_absolute_ttl` works). Both are 60 s to 10 years; `token_ttl` above 10 years is used as 10 years.
@@ -806,7 +806,7 @@ COMMIT;
 
 - **Nothing to do for existing clients:** `device/code` without `families` and `device/token` without `scopeFamily`
   behave as in 2.6. The `device/code` answer gains a `families` list (one entry for a single-family request).
-- **Hosts with their own approval page (Beacon):** `DeviceAuthorizationService::approve()` takes a new optional
+- **Hosts with their own approval page (the host application):** `DeviceAuthorizationService::approve()` takes a new optional
   `$families` argument (the ticked family keys). Without it only the request's own family is approved, so a page that
   does not know about families never grants one the person did not see. To support several families: list
   `approvableFamilies($request, $user)` (already filtered by the capabilities provider), show one checkbox per family,
@@ -993,7 +993,7 @@ From **2.3.x** (a minor: no schema change, nothing required).
 - **Nothing changes by default.** Without `client_api.capabilities.provider` every registered scope family is granted
   and usable, as in 2.3. The new route `me_capabilities` (`GET /api/time-track/v1/me/capabilities` and the unversioned
   alias) is published with the others; a host with `client_api.routes.include` adds `me_capabilities` to its list.
-- **Hosts that want permission parity (Beacon spec 262).** Implement `ClientCapabilitiesProviderInterface::canUse()`
+- **Hosts that want permission parity (host application spec 262).** Implement `ClientCapabilitiesProviderInterface::canUse()`
   from the same checks as the web (time tracking, Messages, Tasks), answer `false` for a family you do not know, keep it
   read-only and cheap (it runs on every client API request), and set `client_api.capabilities.provider`. Then:
   - your own approval page should call `DeviceAuthorizationService::isGrantableTo($request, $user)` before showing a
@@ -1006,21 +1006,21 @@ From **2.3.x** (a minor: no schema change, nothing required).
     context only;
   - **hosts with a context policy and `client_api.context.required: false`** (audit ZDB-v-1): the **first** entry of
     `ClientContextPolicyInterface::contextsOf()` must now be the context you serve a request without the header in
-    (for Beacon: the remembered organisation, `OrganizationContext::current()`, not `personal` unless that is where a
+    (for the host application: the remembered organisation, `OrganizationContext::current()`, not `personal` unless that is where a
     header-less request runs). The capabilities provider is asked for that context on such requests; if your first
     entry is another context, a person refused in the real context passes the module check. If you cannot list it
     first, set `client_api.context.required: true` once your clients send the header;
-  - **host adapters of family APIs** (Beacon's ChatKit and TaskBoard principal adapters, audit ZDB-I3): when you map a
+  - **host adapters of family APIs** (the host application's ChatKit and TaskBoard principal adapters, audit ZDB-I3): when you map a
     `ClientFamilyAuthentication` refusal yourself, use its `status()` (403 for `module_forbidden`), `headers()` and
     `body()` (adds `module`) — answer `{"error": $auth->error, "message": …} + $auth->body()`. Never map an unknown
     code to `401`: a `401` signs the device out. A family API with its own guard must answer a lost permission as
     `403 {"error": "module_forbidden", "module": "<family>"}` the same way;
   - the scope checks inside each module on every call stay yours (and the owning bundle's);
   - `ClientAuthService::login()` (if you call it) now returns null for a person who may not use time tracking.
-- **Clients** (Beacon Desktop 0.12): read `GET me/capabilities` after pairing, on start, on resume and after any `403`;
+- **Clients** (the desktop client 0.12): read `GET me/capabilities` after pairing, on start, on resume and after any `403`;
   hide a module whose `modules.<family>` is false; treat `403 module_forbidden` as "module revoked" (refresh the
   capabilities, keep the token) and only `401 invalid_token` as "signed out". See
-  [CLIENT-API.md](CLIENT-API.md#changes-in-24-capabilities-beacon-spec-262).
+  [CLIENT-API.md](CLIENT-API.md#changes-in-24-capabilities-host-application-spec-262).
 
 ## To 2.3.0
 
@@ -1076,7 +1076,7 @@ final class AppCredentialMinter implements ClientFamilyCredentialMinterInterface
 
 ## To 2.2.0
 
-From **2.1.0** (a minor: no code change needed). TimeTrack 2.2.0 adds device-flow **scope families** for Beacon Desktop
+From **2.1.0** (a minor: no code change needed). TimeTrack 2.2.0 adds device-flow **scope families** for the desktop client
 (phase BD-2, design `time-track-desktop` `docs/design/BEACON_DESKTOP.md` §4): the device flow can issue tokens for
 another bundle's client API (e.g. ChatKit's chat API), one token per family, each revocable on its own, deny by
 default. Installed time clients (contract v0.4) keep working unchanged: a request that names no family is a `time`
@@ -1091,7 +1091,7 @@ the device requests; no row is rewritten.
 MySQL 8.4 (`mysql-up.sql`):
 
 ```sql
--- TimeTrackBundle 2.2.0, MySQL 8.4, default table prefix. Device-flow scope families (Beacon Desktop BD-2): the scope family of every client session token and device request (existing rows become "time"), the device key that groups a device's tokens, the name the device gave, and the owner of the token a device request was linked with (only that user may approve it). The family is compared in PHP only, never in SQL. No row is rewritten. Each statement is one atomic change.
+-- TimeTrackBundle 2.2.0, MySQL 8.4, default table prefix. Device-flow scope families (desktop client BD-2): the scope family of every client session token and device request (existing rows become "time"), the device key that groups a device's tokens, the name the device gave, and the owner of the token a device request was linked with (only that user may approve it). The family is compared in PHP only, never in SQL. No row is rewritten. Each statement is one atomic change.
 ALTER TABLE time_track_client_tokens ADD scope_family VARCHAR(32) DEFAULT 'time' NOT NULL, ADD device_key VARCHAR(36) DEFAULT NULL, ADD client_name VARCHAR(100) DEFAULT NULL, ALGORITHM=INSTANT;
 ALTER TABLE time_track_device_codes ADD scope_family VARCHAR(32) DEFAULT 'time' NOT NULL, ADD device_key VARCHAR(36) DEFAULT NULL, ADD link_owner_id VARCHAR(191) DEFAULT NULL, ALGORITHM=INSTANT;
 ```
@@ -1099,7 +1099,7 @@ ALTER TABLE time_track_device_codes ADD scope_family VARCHAR(32) DEFAULT 'time' 
 MariaDB 10.6+ / 11.4 (`mariadb-up.sql`):
 
 ```sql
--- TimeTrackBundle 2.2.0, MariaDB 10.6+ / 11.4, default table prefix. Device-flow scope families (Beacon Desktop BD-2): the scope family of every client session token and device request (existing rows become "time"), the device key that groups a device's tokens, the name the device gave, and the owner of the token a device request was linked with (only that user may approve it). The family is compared in PHP only, never in SQL. No row is rewritten. Each statement is one atomic change.
+-- TimeTrackBundle 2.2.0, MariaDB 10.6+ / 11.4, default table prefix. Device-flow scope families (desktop client BD-2): the scope family of every client session token and device request (existing rows become "time"), the device key that groups a device's tokens, the name the device gave, and the owner of the token a device request was linked with (only that user may approve it). The family is compared in PHP only, never in SQL. No row is rewritten. Each statement is one atomic change.
 ALTER TABLE time_track_client_tokens ADD scope_family VARCHAR(32) DEFAULT 'time' NOT NULL, ADD device_key VARCHAR(36) DEFAULT NULL, ADD client_name VARCHAR(100) DEFAULT NULL, ALGORITHM=INSTANT;
 ALTER TABLE time_track_device_codes ADD scope_family VARCHAR(32) DEFAULT 'time' NOT NULL, ADD device_key VARCHAR(36) DEFAULT NULL, ADD link_owner_id VARCHAR(191) DEFAULT NULL, ALGORITHM=INSTANT;
 ```
@@ -1107,7 +1107,7 @@ ALTER TABLE time_track_device_codes ADD scope_family VARCHAR(32) DEFAULT 'time' 
 PostgreSQL 16 (`postgresql-up.sql`):
 
 ```sql
--- TimeTrackBundle 2.2.0, PostgreSQL 16 (default table prefix). Device-flow scope families (Beacon Desktop BD-2): a column with a constant default is metadata-only (no table rewrite); existing rows read "time". The family is compared in PHP only, never in SQL. Run with psql.
+-- TimeTrackBundle 2.2.0, PostgreSQL 16 (default table prefix). Device-flow scope families (desktop client BD-2): a column with a constant default is metadata-only (no table rewrite); existing rows read "time". The family is compared in PHP only, never in SQL. Run with psql.
 \set ON_ERROR_STOP on
 BEGIN;
 ALTER TABLE time_track_client_tokens ADD scope_family VARCHAR(32) DEFAULT 'time' NOT NULL;
@@ -1122,7 +1122,7 @@ COMMIT;
 SQLite 3.35+ (`sqlite-up.sql`):
 
 ```sql
--- TimeTrackBundle 2.2.0, SQLite 3.35+ (default table prefix). Device-flow scope families (Beacon Desktop BD-2): ADD COLUMN with a constant default needs no table rebuild; one column per statement; existing rows read "time". Run with the sqlite3 CLI.
+-- TimeTrackBundle 2.2.0, SQLite 3.35+ (default table prefix). Device-flow scope families (desktop client BD-2): ADD COLUMN with a constant default needs no table rebuild; one column per statement; existing rows read "time". Run with the sqlite3 CLI.
 .bail on
 BEGIN;
 ALTER TABLE time_track_client_tokens ADD COLUMN scope_family VARCHAR(32) DEFAULT 'time' NOT NULL;
@@ -1169,14 +1169,14 @@ The family is compared in PHP only (never in a `WHERE`), so the new columns are 
 4. Authenticate the other bundle's API with `ClientFamilyTokenAuthenticator` (for ChatKit: implement its
    `ChatClientPrincipalResolverInterface` over it) and add that API's path to your stateless API firewall.
 5. Optional, explicit tenant context: set `client_api.context.policy` (a `ClientContextPolicyInterface`) and
-   `client_api.context.header` (Beacon: `X-Beacon-Context`). The policy is asked on every request and must never change
+   `client_api.context.header` (the host application: `X-App-Context`). The policy is asked on every request and must never change
    the user's stored web context.
 
-See [USAGE](USAGE.md#device-flow-scope-families-22-beacon-desktop) and [CONFIGURATION](CONFIGURATION.md).
+See [USAGE](USAGE.md#device-flow-scope-families-22-the-desktop-client) and [CONFIGURATION](CONFIGURATION.md).
 
 ## To 2.1.0
 
-From **2.0.0** (a minor: no code change needed). TimeTrack 2.1.0 adds time **subjects** and **activity types** (Beacon
+From **2.0.0** (a minor: no code change needed). TimeTrack 2.1.0 adds time **subjects** and **activity types** (the host application
 spec 256, design [docs/design/TIME_SUBJECT_ACTIVITY.md](design/TIME_SUBJECT_ACTIVITY.md)). Until you register a
 provider nothing changes: the new columns stay NULL, `GET me` reports empty features and a request that names a subject
 is refused like an unknown type.
@@ -1189,7 +1189,7 @@ add three nullable columns to the entries and running timers and two indexes; no
 MySQL 8.4 (`mysql-up.sql`):
 
 ```sql
--- TimeTrackBundle 2.1.0, MySQL 8.4 (on MySQL before 8.0.17 replace utf8mb4_0900_bin with utf8mb4_bin), default table prefix. Subject and activity type (Beacon spec 256): three nullable exact-key columns on entries and running timers, and two tenant-leading indexes. No row is rewritten. Each statement is one atomic change.
+-- TimeTrackBundle 2.1.0, MySQL 8.4 (on MySQL before 8.0.17 replace utf8mb4_0900_bin with utf8mb4_bin), default table prefix. Subject and activity type (host application spec 256): three nullable exact-key columns on entries and running timers, and two tenant-leading indexes. No row is rewritten. Each statement is one atomic change.
 ALTER TABLE time_track_entries ADD subject_type VARCHAR(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin DEFAULT NULL, ADD subject_id VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin DEFAULT NULL, ADD activity_type_key VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin DEFAULT NULL, ALGORITHM=INSTANT;
 ALTER TABLE time_track_active_timers ADD subject_type VARCHAR(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin DEFAULT NULL, ADD subject_id VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin DEFAULT NULL, ADD activity_type_key VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin DEFAULT NULL, ALGORITHM=INSTANT;
 CREATE INDEX idx_time_track_entries_scope_subject ON time_track_entries (scope_key, subject_type, subject_id, started_at) ALGORITHM=INPLACE LOCK=NONE;
@@ -1199,7 +1199,7 @@ CREATE INDEX idx_time_track_entries_scope_activity ON time_track_entries (scope_
 MariaDB 10.6+ / 11.4 (`mariadb-up.sql`, never the folding default `utf8mb4_uca1400_ai_ci`):
 
 ```sql
--- TimeTrackBundle 2.1.0, MariaDB 10.6+ / 11.4 (never the folding default utf8mb4_uca1400_ai_ci), default table prefix. Subject and activity type (Beacon spec 256): three nullable exact-key columns on entries and running timers, and two tenant-leading indexes. No row is rewritten. Each statement is one atomic change.
+-- TimeTrackBundle 2.1.0, MariaDB 10.6+ / 11.4 (never the folding default utf8mb4_uca1400_ai_ci), default table prefix. Subject and activity type (host application spec 256): three nullable exact-key columns on entries and running timers, and two tenant-leading indexes. No row is rewritten. Each statement is one atomic change.
 ALTER TABLE time_track_entries ADD subject_type VARCHAR(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin DEFAULT NULL, ADD subject_id VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin DEFAULT NULL, ADD activity_type_key VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin DEFAULT NULL, ALGORITHM=INSTANT;
 ALTER TABLE time_track_active_timers ADD subject_type VARCHAR(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin DEFAULT NULL, ADD subject_id VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin DEFAULT NULL, ADD activity_type_key VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin DEFAULT NULL, ALGORITHM=INSTANT;
 CREATE INDEX idx_time_track_entries_scope_subject ON time_track_entries (scope_key, subject_type, subject_id, started_at) ALGORITHM=INPLACE LOCK=NONE;
@@ -1210,7 +1210,7 @@ PostgreSQL 16 (`postgresql-up.sql`, the indexes are built `CONCURRENTLY` outside
 host that wants one transaction drops `CONCURRENTLY`):
 
 ```sql
--- TimeTrackBundle 2.1.0, PostgreSQL 16 (default table prefix). Subject and activity type (Beacon spec 256). Adding a nullable column without a default is metadata-only; the default deterministic collation compares exactly. The indexes are built CONCURRENTLY, outside the transaction (a Doctrine Migrations host that wants one transaction drops CONCURRENTLY and accepts the write lock of the build). Run with psql.
+-- TimeTrackBundle 2.1.0, PostgreSQL 16 (default table prefix). Subject and activity type (host application spec 256). Adding a nullable column without a default is metadata-only; the default deterministic collation compares exactly. The indexes are built CONCURRENTLY, outside the transaction (a Doctrine Migrations host that wants one transaction drops CONCURRENTLY and accepts the write lock of the build). Run with psql.
 \set ON_ERROR_STOP on
 BEGIN;
 ALTER TABLE time_track_entries ADD subject_type VARCHAR(32) DEFAULT NULL;
@@ -1227,7 +1227,7 @@ CREATE INDEX CONCURRENTLY idx_time_track_entries_scope_activity ON time_track_en
 SQLite 3.35+ (`sqlite-up.sql`):
 
 ```sql
--- TimeTrackBundle 2.1.0, SQLite 3.35+ (default table prefix). Subject and activity type (Beacon spec 256): ADD COLUMN of a nullable column needs no table rebuild; one column per statement. SQLite compares = with BINARY by default, which is exact. Run with the sqlite3 CLI.
+-- TimeTrackBundle 2.1.0, SQLite 3.35+ (default table prefix). Subject and activity type (host application spec 256): ADD COLUMN of a nullable column needs no table rebuild; one column per statement. SQLite compares = with BINARY by default, which is exact. Run with the sqlite3 CLI.
 .bail on
 BEGIN;
 ALTER TABLE time_track_entries ADD COLUMN subject_type VARCHAR(32) DEFAULT NULL;
@@ -1928,7 +1928,7 @@ PRAGMA foreign_keys = ON;
 </details>
 
 Nothing else to change: with `entries.allow_without_task: false` (the default) every timer and entry needs a task, as in
-1.35. To track time without a task (Beacon spec 250):
+1.35. To track time without a task (host application spec 250):
 
 ```yaml
 nowo_time_track:
@@ -2236,7 +2236,7 @@ names you use. Notes:
   The per-route `clients.routes.*.path` options move only the unversioned routes.
 - A `clients.routes.*` name or path that equals a v1 route's name or path (with a common method) now fails the
   container build.
-- If you route the API by hand (Beacon `config/routes.yaml`), keep those routes and add the v1 ones, or replace them
+- If you route the API by hand (the host application `config/routes.yaml`), keep those routes and add the v1 ones, or replace them
   with the import `type: nowo_time_track_api` (both versions of every client route, no manage pages).
 - Do not move the clients yet: time-track-desktop and time-track-extension keep calling the unversioned paths.
 
@@ -2253,7 +2253,7 @@ check, scopes, rate limits and CORS apply to v1 unchanged; your host rules may n
   `%nowo_time_track.client_api.v1_path_prefix%` (default `/api/time-track/v1`). Write such rules as
   `^%nowo_time_track.client_api.v1_path_prefix%/` next to your legacy pattern.
 
-**Secure default: `client_api.user_checker` (Beacon C5).** Every Bearer token use, every password login and every
+**Secure default: `client_api.user_checker` (the host application C5).** Every Bearer token use, every password login and every
 device-token exchange now runs the user checker of your firewall (`security.user_checker.main`, else the first firewall
 with security) with `checkPreAuth()` and `checkPostAuth()`. A refused account gets `401 invalid_token` on token use
 (and the token is deleted, so the client signs in again after the account is re-enabled), `401 invalid_credentials` at
@@ -2271,7 +2271,7 @@ bin/console debug:container --parameter=nowo_time_track.client_api.user_checker.
 ```
 
 and set `client_api.user_checker.required: true` to make the build fail instead. A host that already decorates
-`ClientTokenRepositoryInterface` to drop tokens of inactive accounts (Beacon `ActiveAccountClientTokens`) must keep
+`ClientTokenRepositoryInterface` to drop tokens of inactive accounts (the host application `ActiveAccountClientTokens`) must keep
 that decorator until `debug:container` shows that `security.user_checker.main` (or the `service` you configure here) is
 its own checker and `effective` is true; only then is the decorator redundant.
 
@@ -2329,7 +2329,7 @@ From **1.26.0**:
 composer update nowo-tech/time-track-bundle
 ```
 
-Load readiness (Beacon spec 239), no configuration change. Read [HIGH-LOAD.md](HIGH-LOAD.md).
+Load readiness (host application spec 239), no configuration change. Read [HIGH-LOAD.md](HIGH-LOAD.md).
 
 - **New dependencies**: nowo-tech/transaction-contract `^1.0`, nowo-tech/transaction-doctrine `^1.1`; doctrine/dbal is now
   a direct requirement, `^3.8.2 || ^4` (what ORM 3 already allowed). On DBAL 3 enable `use_savepoints: true` so a bundle
@@ -2794,7 +2794,7 @@ composer update nowo-tech/time-track-bundle
 No migration, no schema change, no new scope. **Nothing to change**: without `client_api.leave_provider` every client
 API body is the 1.21 one.
 
-To let the clients show *On leave until …* (Beacon spec 204 FR-029):
+To let the clients show *On leave until …* (host application spec 204 FR-029):
 
 - **Standard host**: write a service implementing `Nowo\TimeTrackBundle\Client\ClientUserLeaveProviderInterface`
   (`getCurrentLeave(string $userId, DateTimeImmutable $day): ?ClientUserLeave`) that reads your leave entity by
@@ -2932,11 +2932,11 @@ nowo_time_track:
     - App\Security\SecurityUser      # your wrapper class (interfaces are refused)
 ```
 
-Hosts whose firewall user **is** the `user_class` entity (the standard path, Beacon) change nothing. Hosts that alias
+Hosts whose firewall user **is** the `user_class` entity (the standard path, the host application) change nothing. Hosts that alias
 `UserReferenceResolverInterface` to their own resolver change nothing either. The resolver now loads the user with
 `find()` (one primary-key read per write, usually from the identity map) instead of `getReference()`.
 
-### Calendar readers for your meeting sync (Beacon spec 210)
+### Calendar readers for your meeting sync (host application spec 210)
 
 Optional. If you keep your own Google / Graph readers for meetings, you can replace them with the bundle's (see
 [MEETINGS.md](MEETINGS.md#reading-the-calendars-in-your-sync)):
@@ -3100,7 +3100,7 @@ Audit status: Appendix HA (2026-11-06): Pass (conditional) / Medium at `38f5230`
 
 **Read this first: a plain user delete no longer erases.** Deleting a user used to delete their tracked time. Now the hours stay (owner rule 2026-11-06: tracked time is not lost, including when a user is deleted), and so, by default, do their name, descriptions and notes, **with no expiry**. If "delete the user" is your erasure flow, you must act: set `retention.anonymise_on_user_delete: true`, or call `FormerPersonTimeEntries::anonymiseUser($user)`, and set a retention term with `anonymiseOwnerlessEndedBefore($cutOff)`. See [host duties](USAGE.md#what-the-host-must-do).
 
-**Schema migration required (every host).** `time_track_entries.user_id` becomes nullable and `ON DELETE SET NULL`, the table gets `person_name_snapshot`, `person_ref` (69 long: `user:` and an `owner_ref` of 64) and `anonymised_at`, and `time_track_timesheets` gets an index on `(owner_ref, period_end)`. Run `doctrine:migrations:diff`, or apply the reference SQL of your platform. Replace `users` and `INT` with your user table and primary-key type, and the foreign-key name if yours differs (Doctrine's default, also Beacon's, is `FK_7CB77957A76ED395`; the demo's own was `FK_TIME_TRACK_ENTRIES_USER`). No row is rewritten. The files are in `docs/sql/1.15.0/`, and the demo ships the MySQL one as `demo/symfony8/migrations/Version20261108000000.php`. On a large MySQL table the `ALTER` rebuilds the table: plan the window.
+**Schema migration required (every host).** `time_track_entries.user_id` becomes nullable and `ON DELETE SET NULL`, the table gets `person_name_snapshot`, `person_ref` (69 long: `user:` and an `owner_ref` of 64) and `anonymised_at`, and `time_track_timesheets` gets an index on `(owner_ref, period_end)`. Run `doctrine:migrations:diff`, or apply the reference SQL of your platform. Replace `users` and `INT` with your user table and primary-key type, and the foreign-key name if yours differs (Doctrine's default, also the host application's, is `FK_7CB77957A76ED395`; the demo's own was `FK_TIME_TRACK_ENTRIES_USER`). No row is rewritten. The files are in `docs/sql/1.15.0/`, and the demo ships the MySQL one as `demo/symfony8/migrations/Version20261108000000.php`. On a large MySQL table the `ALTER` rebuilds the table: plan the window.
 
 **Rollback.** While an entry has no user, every down script refuses and changes nothing: a rollback never deletes tracked time. Decide about those entries first. This holds with the native clients' default options, as `.scripts/check-rollback-clients.sh` proves in CI on `sqlite3`, `mysql`, `mariadb` and `psql`. Run the SQLite scripts with the `sqlite3` CLI: they rely on `.bail on`. Any other runner must skip the `.` and `\` lines, stop at the first error and roll back: a SQLite runner that carries on after an error loses the rows. `mysql --force` on a refused rollback exits 0 and drops the timesheets index, and a killed MySQL `up` after its first statement leaves no foreign key and needs a hand fix. Run them outside a transaction: on SQLite a surrounding transaction makes `PRAGMA foreign_keys` a no-op.
 
@@ -3241,8 +3241,8 @@ composer update nowo-tech/time-track-bundle
 (empty until calendar suggestions are enabled): `time_track_calendar_connections`, `time_track_calendar_suggestions` and
 `time_track_calendar_rules`. Run `doctrine:migrations:diff` (the diff is exactly the statements below for the default
 prefix) or apply the reference SQL of your platform. Replace `users` and `INT` with your user table and its primary-key
-type (Beacon: `INT`). On MySQL / MariaDB the new tables must use the collation of your `time_track_entries` table (the
-`entry_id` foreign key needs the same one; the reference SQL uses `utf8mb4_unicode_ci`, like Beacon and the demo; a
+type (the host application: `INT`). On MySQL / MariaDB the new tables must use the collation of your `time_track_entries` table (the
+`entry_id` foreign key needs the same one; the reference SQL uses `utf8mb4_unicode_ci`, like the host application and the demo; a
 `doctrine:migrations:diff` uses your `doctrine.dbal.default_table_options`). No data is rewritten; the files are also in
 `docs/sql/1.14.0/`, and the demo ships the MySQL one as
 `demo/symfony8/migrations/Version20261107000000.php`. The meetings API adds no table.
@@ -3350,7 +3350,7 @@ DROP TABLE time_track_calendar_connections;
 **Calendar suggestions are off by default** (`calendar.enabled: false`). To turn them on, implement and configure:
 
 - `Calendar\TaskKeyResolverInterface` (`calendar.task_key_resolver`, required): which task keys a title carries and the
-  tasks they mean in a tenant scope (Beacon: `#<first 8 hex of the task UUID>` and task URLs, Q-B8);
+  tasks they mean in a tenant scope (the host application: `#<first 8 hex of the task UUID>` and task URLs, Q-B8);
 - `Calendar\CalendarCredentialProviderInterface` (`calendar.credential_provider`, required for `modes: [server]`): a
   short-lived access token per sync from your encrypted store, `revoke()` (delete the token, revoke the grant) and the
   *Connect* URL of your OAuth flow (Q-B9). The bundle never stores a token;
@@ -3427,7 +3427,7 @@ composer update nowo-tech/time-track-bundle
 that are always mapped, whatever the configuration (empty until timesheets are enabled): `time_track_timesheets`,
 `time_track_timesheet_events` (audit trail) and `time_track_balance_ledger`. Run `doctrine:migrations:diff` (the diff
 is exactly the statements below for the default prefix) or apply the reference SQL of your platform. Replace `users`
-and `INT` with your user table and its primary-key type (Beacon: `INT`). The names `IDX_…` / `FK_…` are the ones
+and `INT` with your user table and its primary-key type (the host application: `INT`). The names `IDX_…` / `FK_…` are the ones
 Doctrine derives for the default `time_track_` prefix; with another prefix, let `doctrine:migrations:diff` name them.
 No data is rewritten; the files are also in `docs/sql/1.13.0/`, and the demo ships the MySQL one as
 `demo/symfony8/migrations/Version20261106000000.php`.
@@ -3577,7 +3577,7 @@ scopes that would have widened old tokens). Grant them explicitly (device flow `
 gains `features.timesheets`, `balance`, `calendar_suggestions`, `manual_entries`, `task_effort` and `timesheet`;
 `features.workday` is real. Entries gain `scopeKey` and `locked`, the CSV export gains `scope_key` and `locked` columns
 (appended), tasks and timers gain `estimateSeconds`, `loggedSeconds`, `remainingSeconds`. Clients that compare whole
-payloads must accept the new keys. Beacon: wire the new routes (`config/routes.yaml` imports the loader, nothing to do
+payloads must accept the new keys. The host application: wire the new routes (`config/routes.yaml` imports the loader, nothing to do
 there) and implement `Workday\WorkdayProviderInterface` for spec 198 (`client_api.workday_provider`).
 
 **Task effort.** Let your task provider fill `TaskReference::$estimateSeconds` (TaskBoard `estimatedMinutes × 60`); the
@@ -3691,8 +3691,8 @@ CREATE INDEX time_track_entries_ended_idx ON time_track_entries (ended_at, id);
 -- PostgreSQL: BOOLEAN / TEXT. SQLite: one ADD COLUMN per column, BOOLEAN / CLOB.
 ```
 
-**`time_track_entries_ended_idx` already exists?** Beacon added it in its own migration (`Version20261121090000`)
-with the same name and columns, so for Beacon the diff has no `CREATE INDEX` for it: keep that migration as it is.
+**`time_track_entries_ended_idx` already exists?** the host application added it in its own migration (`Version20261121090000`)
+with the same name and columns, so for the host application the diff has no `CREATE INDEX` for it: keep that migration as it is.
 If **your** host created an equivalent index under **another name**, the diff creates a second one. Either drop yours
 in the same migration (`DROP INDEX <name> ON time_track_entries;` on MySQL, `DROP INDEX <name>;` on PostgreSQL /
 SQLite), or rename it when it already has the columns `(ended_at, id)` (`ALTER TABLE time_track_entries RENAME INDEX
@@ -3784,7 +3784,7 @@ composer update nowo-tech/time-track-bundle
 
 - `IdleCheckSettings` has a fourth constructor argument, `userCanDisable` (default `false`): an
   `IdleCheckSettingsProviderInterface` written for 1.10.0 keeps working and reports `user_can_disable: false`. Pass
-  `true` for users who may turn the idle check off (Beacon: personal accounts), or set
+  `true` for users who may turn the idle check off (the host application: personal accounts), or set
   `client_api.idle_check.user_can_disable` for the instance default.
 - `timer/discard-idle` `keep` with a `note` now updates the running timer (`metadata.note`). Listeners of
   `nowo_time_track.idle.resolved` can read it with `IdleResolvedEvent::getNote()`; do not log the text.
@@ -3820,7 +3820,7 @@ composer update nowo-tech/time-track-bundle
 - **Task URL origin and the `Host` header (EF-I1).** With `client_api.task_url.origin` unset, the expected origin is
   the request's, which comes from the caller's `Host` header: a caller sending `Host: evil.test` gets URLs on
   `https://evil.test` published in its own response (never in other users' responses; no shared caching). Set
-  `client_api.task_url.origin` (Beacon does) or `framework.trusted_hosts`.
+  `client_api.task_url.origin` (the host application does) or `framework.trusted_hosts`.
 - **Client timestamps (1.10).** `startedAt`, `endedAt`, `from` and `to` are parsed strictly: a lower-case `z` is
   accepted, surrounding whitespace is no longer trimmed (`400`), and `from` / `to` are compared on whole seconds.
 - **Listeners of `nowo_time_track.timer.stop`** now also receive the entry of a reassigned idle span (the time moved to
@@ -3930,7 +3930,7 @@ Or run `doctrine:migrations:diff` and review. Tokens issued before the upgrade k
 **Deprecations (removed in 2.0)**: `POST heartbeat`, `entries?userId=`, `clients.cors_allow_any_extension_origin`,
 `*` in `clients.cors_allowed_origins`, `client_api.allow_tauri_webview_origins: true`.
 
-**Beacon-style hosts**: implement `ClientCredentialStateInterface`, `ClientCredentialIssuerInterface` and
+**host-style hosts**: implement `ClientCredentialStateInterface`, `ClientCredentialIssuerInterface` and
 `TaskAccessCheckerInterface`; call `ClientTokenRevoker::revokeByCredential()` when an app password is deleted; set
 `device_flow.default_page: false` + `verification_uri` for your own page ([USAGE](USAGE.md#host-integration-client-api-19)),
 sending `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'` on it.

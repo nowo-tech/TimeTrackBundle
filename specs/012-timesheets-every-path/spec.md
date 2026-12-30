@@ -3,8 +3,8 @@
 **Feature Branch**: `feat/2.8.0-timesheets-scope`  
 **Created**: 2026-12-01  
 **Status**: Implemented (2.8.0, unreleased)  
-**Input**: Beacon spec 273 block B (T001), owner decision D-20261201-25 (timesheets on every write path: TT-1, TT-2,
-TT-6) and the Beacon Desktop request D-20261201-24 (TT-3, TT-4); queued follow-ups of audit ZGG (TimeTrack 2.7.1).
+**Input**: host application spec 273 block B (T001), owner decision D-20261201-25 (timesheets on every write path: TT-1, TT-2,
+TT-6) and the desktop client request D-20261201-24 (TT-3, TT-4); queued follow-ups of audit ZGG (TimeTrack 2.7.1).
 TB-1 (*Log time* into TimeTrack) belongs to TaskBoardBundle.
 
 **Related docs**: [`docs/WORKING-TIME.md`](../../docs/WORKING-TIME.md#periods-per-scope),
@@ -14,12 +14,12 @@ TB-1 (*Log time* into TimeTrack) belongs to TaskBoardBundle.
 
 ## Gaps (2.7.1)
 
-- One period kind for the whole instance (`timesheets.period`); a Beacon organization chooses week or month, may change
+- One period kind for the whole instance (`timesheets.period`); a host application organization chooses week or month, may change
   it and starts its timesheets at a given period.
 - `withdraw()` takes no reason; reject and reopen do.
 - An entry with no owner and no person reference is read-only in every scope while timesheets are on, also where no
   timesheet can exist.
-- The client API took the user's first timesheet scope, not the request's context (`X-Beacon-Context`); the hours
+- The client API took the user's first timesheet scope, not the request's context (`X-App-Context`); the hours
   balance came only from the bundle's calculator.
 - ZGG: a custom device store that does not delete could loop the purge; one failing audit could skip revocations; a
   refused exchange was not serialised; an exchange that lost the expiry race left revocation to a later purge; a busy

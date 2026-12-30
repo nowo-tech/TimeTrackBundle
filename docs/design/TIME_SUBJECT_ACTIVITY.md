@@ -1,10 +1,10 @@
-# Design: time subject and activity type (Beacon spec 256)
+# Design: time subject and activity type (host application spec 256)
 
 | | |
 |---|---|
-| Status | **Implemented in 2.1.0** (decisions recorded Owner 2026-11-23: Q-TS-1 revised after Beacon's objection; Q-TS-2..22 as recommended). Implementation notes in §20. |
+| Status | **Implemented in 2.1.0** (decisions recorded Owner 2026-11-23: Q-TS-1 revised after the host application's objection; Q-TS-2..22 as recommended). Implementation notes in §20. |
 | Target | TimeTrack **2.1.0** (minor after the 2.0.0 ARCH-001 major, PR #145) |
-| Requested by | Beacon, spec 256 (owner-approved D-20261123-16) |
+| Requested by | The host application, spec 256 (owner-approved D-20261123-16) |
 | Designed against | branch `feat/2.0-arch-001` (2.0: private entity manager only, deprecated ports removed) |
 | REQs in scope | REQ-ARCH-001 (rule 3 strict), REQ-RUNTIME-003 (concurrency), REQ-SEC-006 (exact keys), FrankenPHP worker mode with `kernel.reset: false` |
 
@@ -36,9 +36,9 @@
 ## 1. Summary
 
 Time today is logged on a **task**, or (since 1.36.0, `entries.allow_without_task`) on **nothing** with a free-text
-description in a tenant scope. Beacon needs a **subject**: time on something that is not a task, such as a customer
+description in a tenant scope. The host application needs a **subject**: time on something that is not a task, such as a customer
 (a phone call) or the organisation itself under an internal category, **or** a subject next to a task ("this task,
-for customer X", Beacon spec 250 customer time), plus an optional **activity type** (e.g. `support_call`,
+for customer X", host application spec 250 customer time), plus an optional **activity type** (e.g. `support_call`,
 `internal_meeting`) on any entry.
 
 The design adds:
@@ -275,7 +275,7 @@ Wiring:
   groups the page's refs by type and calls each provider **once per type per page** (≤ 1000 refs, the page cap), so
   a listing costs one call per subject type present, not one per row.
 
-Why `describe()` replaces Beacon's separate `labels(ids)`, `urls` and `canRead(user, tenant, id)`: see §17 O-1. A
+Why `describe()` replaces the host application's separate `labels(ids)`, `urls` and `canRead(user, tenant, id)`: see §17 O-1. A
 convenience `canRead()` is derived (`describe(ctx, [ref])->readable(ref)`) for single-entry paths.
 
 ### 5.2 `ActivityTypeProviderInterface` (single service)
@@ -302,7 +302,7 @@ interface ActivityTypeProviderInterface
 Opt-in (`entries.subjects.scope_subject.enabled`, default false; `type` default `organisation`): the subject is the
 tenant itself, built from the existing `TimesheetScopePolicyInterface::scopesOf()`. `canLog` = the id is the context's
 scope and one of the actor's scopes; `allowsTask()` false (internal time, never next to a task); `describe` = the scope label; `search` = the actor's scopes. It gives "internal
-time on the organisation under a category" with **zero host code** beyond activity types. Beacon may still register
+time on the organisation under a category" with **zero host code** beyond activity types. The host application may still register
 its own `organisation` provider instead (the build refuses two for one type).
 
 ## 6. Configuration and "off by default"
@@ -813,27 +813,27 @@ Nothing new is introduced where an existing nowo bundle covers it; no new depend
 
 ## 17. Objections to the request as written
 
-Status after Beacon's review and the owner's answers (2026-11-23) is given on each line.
+Status after the host application's review and the owner's answers (2026-11-23) is given on each line.
 
-- **O-1 [Accepted by Beacon]** **Separate `labels(ids)`, `urls` and `canRead(user, tenant, id)` invite N+1 and a label leak.** A page of 100
+- **O-1 [Accepted by the host application]** **Separate `labels(ids)`, `urls` and `canRead(user, tenant, id)` invite N+1 and a label leak.** A page of 100
   entries would call `canRead` 100 times, and a `labels()` call that does not itself apply `canRead` returns names the
   viewer may not see if a caller forgets the check. Proposed: one batched `describe(context, refs)` that returns labels
   and URLs **only for readable subjects**; `canRead` is derived from it. `canLog` stays single (writes are single).
-- **O-2 [Accepted by Beacon]** **"Refuse a stop with neither task nor subject" cannot apply to every stop.** User-deletion stops, the stop inside
+- **O-2 [Accepted by the host application]** **"Refuse a stop with neither task nor subject" cannot apply to every stop.** User-deletion stops, the stop inside
   start-replacing / switch and idle resolution are triggered by the system; refusing them loses time (owner rule
   2026-11-06) or blocks an agent's start. Proposed: refuse only interactive stops, behind `require_allocation`
   (default false), store system stops unallocated and dispatch `TimeEntryUnallocatedEvent`. 1.36 hosts that rely on
   task-less stops keep working.
 - **O-3 [Replaced by the revised Q-TS-1]** ~~Subject on task entries is ambiguous; proposed task XOR subject.~~
-  Beacon objected: spec 250 customer time already sits on task entries ("this task, for customer X"). Decided: task
+  The host application objected: spec 250 customer time already sits on task entries ("this task, for customer X"). Decided: task
   alone, task + subject (only for types with `allowsTask()`), or subject alone; task access stays the gate of a task
   entry and `canLog(subject)` is checked in addition when the subject is set or changed (§3, §7.1).
-- **O-4 [Accepted by Beacon]** **Two billable defaults.** `ActivityType::$defaultBillable` overlaps `TimeEntryBillableDefaultProviderInterface`.
+- **O-4 [Accepted by the host application]** **Two billable defaults.** `ActivityType::$defaultBillable` overlaps `TimeEntryBillableDefaultProviderInterface`.
   Proposed precedence: explicit flag > activity type default > host billable provider > null (Q-TS-9).
-- **O-5 [Accepted by Beacon]** **"Query port: filter and group … with canRead".** The query port is rule-free by contract since 1.35 (B7); adding
+- **O-5 [Accepted by the host application]** **"Query port: filter and group … with canRead".** The query port is rule-free by contract since 1.35 (B7); adding
   a per-row `canRead` there would make it provider-bound and N-bound. Proposed: filters and grouping stay rule-free; the
   bundle's own surfaces and the public `TimeSubjectLabelResolver` apply `canRead`.
-- **O-6 [Accepted by Beacon]** **"Indexed with owner/tenant".** Owner-keyed reads are already served by `(user_id, scope_key, started_at)`;
+- **O-6 [Accepted by the host application]** **"Indexed with owner/tenant".** Owner-keyed reads are already served by `(user_id, scope_key, started_at)`;
   a second owner-leading index would only cost writes. Proposed: two tenant-leading indexes (§11.1).
 - **O-7 [Settled by Q-TS-22]** **Back-fill as a bundle hook.** Argued in §12: the mapping is host data; a bundle port used once adds surface
   without adding safety that the read-only check command does not give.
@@ -843,18 +843,18 @@ Status after Beacon's review and the owner's answers (2026-11-23) is given on ea
 
 ## 18. Owner decisions (Q-TS, Owner 2026-11-23)
 
-All answered by the owner on 2026-11-23: Q-TS-2..22 as recommended, Q-TS-1 revised after Beacon's objection.
+All answered by the owner on 2026-11-23: Q-TS-2..22 as recommended, Q-TS-1 revised after the host application's objection.
 
-- **Q-TS-1** May an entry carry both a task and a subject? **Decided (Owner 2026-11-23, revised after Beacon's
+- **Q-TS-1** May an entry carry both a task and a subject? **Decided (Owner 2026-11-23, revised after the host application's
   objection):** Yes. Allowed: task alone, task + subject, subject alone; with `require_allocation: true` an entry needs
   one or the other. Each provider declares `allowsTask()` (true for customer-like types, false for internal
   categories); a task + subject write with a type that disallows tasks is refused (`allocation_conflict`). On a task
   entry with a subject, task access stays the gate and `canLog(subject)` is checked on any write that sets or changes
   the subject; `describe()` still filters the label by `canRead`. (Recommendation was task XOR subject.)
 - **Q-TS-2** When is a stop without allocation refused? **Decided (Owner 2026-11-23, as recommended):** Only interactive stops / manual entries, only with
-  `entries.require_allocation: true` (default false, Beacon sets it); system stops are stored unallocated and raise
+  `entries.require_allocation: true` (default false, the host application sets it); system stops are stored unallocated and raise
   `TimeEntryUnallocatedEvent`.
-- **Q-TS-3** Replace Beacon's `labels` / `urls` / `canRead` with one batched `describe()`? **Decided (Owner 2026-11-23, as recommended):** Yes (O-1); keep
+- **Q-TS-3** Replace the host application's `labels` / `urls` / `canRead` with one batched `describe()`? **Decided (Owner 2026-11-23, as recommended):** Yes (O-1); keep
   `canLog` and `search` as requested.
 - **Q-TS-4** Does the bundle re-check `canLog` on each search result? **Decided (Owner 2026-11-23, as recommended):** No; search is a hint, every write re-checks.
 - **Q-TS-5** Snapshot the subject label on the entry (like `task_title_snapshot`)? **Decided (Owner 2026-11-23, as recommended):** No; labels are live from the
@@ -887,7 +887,7 @@ All answered by the owner on 2026-11-23: Q-TS-2..22 as recommended, Q-TS-1 revis
 - **Q-TS-19** Add `POST timer/allocate` (change the subject while the timer runs)? **Decided (Owner 2026-11-23, as recommended):** Yes, under the owner's lock,
   last write wins, `TimerAllocatedEvent`.
 - **Q-TS-20** Ship a picker / "allocate this time" Twig component in 2.1? **Decided (Owner 2026-11-23, as recommended):** No; 2.1 ships API + events, a UiKit
-  combobox-based component follows in 2.2 if Beacon wants it.
+  combobox-based component follows in 2.2 if the host application wants it.
 - **Q-TS-21** Imported entries (`ImportedTimeEntryData`) with a subject? **Decided (Owner 2026-11-23, as recommended):** Out of scope for 2.1; imports stay
   task-based.
 - **Q-TS-22** Back-fill mechanism? **Decided (Owner 2026-11-23, as recommended):** Host DBAL migration + documented snippet + column contract, plus the bundle's

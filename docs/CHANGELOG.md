@@ -1277,7 +1277,7 @@ history (request UXA-20; the client API never deletes tracked time). See [UPGRAD
 
 Planned as **2.4.0** (minor, no BC break, no schema change): client modules from the host's permissions (Beacon spec
 262 block B, owner decision D-20261127-04: "Beacon Desktop shows only the modules the person can use on the web"). See
-[UPGRADING.md](UPGRADING.md#to-240) and [CLIENT-API.md](CLIENT-API.md#changes-in-24-capabilities-beacon-spec-262).
+[UPGRADING.md](UPGRADING.md#to-240) and [CLIENT-API.md](CLIENT-API.md#changes-in-24-capabilities-host-application-spec-262).
 
 ### Added (2.4.0)
 
@@ -3878,7 +3878,7 @@ Allows nowo-tech/ui-kit-bundle 2.x (^1.4 || ^2.2) so hosts can move to UiKit 2.2
 ### Changed
 
 - **docs/SPEC-DRIVEN-DEVELOPMENT.md** — expanded workflow aligned with Spec Kit and baseline traceability.
-- **README** — link to [GitHub Spec Kit](docs/SPEC-KIT.md) documentation.
+- **README** — link to [GitHub Spec Kit](SPEC-KIT.md) documentation.
 - **composer.lock** / **demo/symfony8/composer.lock** — PHP CS Fixer 3.95.12 and aligned PHPUnit dev dependencies.
 
 ### Documentation

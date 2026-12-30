@@ -39,7 +39,7 @@ until a feature is enabled.
 
 ## One legal register
 
-When the host has a working-time register (Beacon spec 198), it is the only legal record. The bundle reads it through
+When the host has a working-time register (host application spec 198), it is the only legal record. The bundle reads it through
 `WorkingTime\WorkedTimeRecordInterface` (`isLegalRecord(): true`) and never writes it. Without one, the default
 `TaskTimeWorkedTimeSource` sums **live task time** of the scope (imports excluded, overlapping timers merged): every
 balance payload and component then carries `legalRecord: false` / `source: task_time`, and UIs MUST show *"Task time, not
@@ -47,7 +47,7 @@ a working-time record"* (the components do). Task time alone does not record the
 
 ## Tenant scopes
 
-Every entry, timesheet and ledger line carries a host `scope_key` (Beacon `org-<uuid>`) from
+Every entry, timesheet and ledger line carries a host `scope_key` (the host application `org-<uuid>`) from
 `Timesheet\TimesheetScopePolicyInterface` (`timesheets.scope_provider`, or `scope_mode: single` = one scope `''`).
 A user in two organisations has two timesheets per week. Approvers come from
 `Timesheet\TimesheetApproverPolicyInterface` **per scope**; nothing crosses scopes, and a scope is never taken from a
@@ -95,7 +95,7 @@ changes with every configured value) are stored in approved snapshots.
 
 `WorkingTime\BalanceLedger::add($actor, $owner, $scope, LedgerKind, $seconds, $effectiveDate, $reason, $reversesId)`:
 append-only lines chained per owner and scope. `opening` (once unless reversed), `adjustment`, `overtime_paid`
-(negative), `overtime_compensated` (positive; Beacon writes it when compensatory leave is approved) and `reversal`
+(negative), `overtime_compensated` (positive; the host application writes it when compensatory leave is approved) and `reversal`
 (the opposite of the reversed line) are for approvers of the owner in that scope — never the owner. Reasons are required
 for opening, adjustment, overtime paid and reversal (≤ 500 characters). `overtime_ratified` is written only by the
 approval (`working_time.overtime.ratify_on_approval`) and reversed by a reopen. Lines whose effective date is in a locked
@@ -140,7 +140,7 @@ open ─auto-lock (system)─▶ open [locked: auto]
 
 ### Periods per scope
 
-Since 2.8.0 (Beacon spec 273, TT-1) a scope may carry its own periods: `TimesheetScope::$periods` maps the local date
+Since 2.8.0 (host application spec 273, TT-1) a scope may carry its own periods: `TimesheetScope::$periods` maps the local date
 from which a kind applies to that kind, ascending. Empty (the default) keeps `timesheets.period` from any date.
 
 ```php
@@ -181,7 +181,7 @@ written into a period locked while its timer ran fires `TIMESHEET_LATE_ENTRY`. R
 
 **Entries without an owner.** A deleted user's entry stays locked by their timesheets (found by `owner_ref`, since 1.15);
 a former person has none. An entry with **no owner and no person reference** (an import of nobody, or one whose
-reference was erased) cannot be tied to anybody's timesheet. Since 2.8.0 (Beacon spec 273, TT-6) it is read-only only
+reference was erased) cannot be tied to anybody's timesheet. Since 2.8.0 (host application spec 273, TT-6) it is read-only only
 where a timesheet can exist:
 
 | Entry scope | Scope policy | Ownerless entry |
@@ -272,7 +272,7 @@ createdAt, events: [{action, fromStatus, toStatus, actorRole, client, occurredAt
 ## Host checklist
 
 1. Run the migration and `entries:backfill-scope`.
-2. Implement the scope and approver providers (Beacon: `org-<uuid>`, `working_time.manage_team`, fallback
+2. Implement the scope and approver providers (the host application: `org-<uuid>`, `working_time.manage_team`, fallback
    `time_track.timesheet.approve`), and optionally the calendar, worked-time source (register), overtime policy and
    workday provider.
 3. Wire the components into your pages and the form handler into your controllers; permissions are yours (deny by

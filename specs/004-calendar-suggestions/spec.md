@@ -5,7 +5,7 @@
 **Created**: 2026-11-05  
 **Status**: Implemented (1.14.0, unreleased; REQ-SEC-004 audit pending, Q-O10)  
 **Input**: `.uic-work/timetrack-next/CONTRACT.md` v1.1 — §3.5–§3.9, §6, §8–§13 (1.14 parts), §22; owner Q-O5..Q-O8,
-Q-O12, Q-O14..Q-O22; Beacon Q-B8, Q-B9, Q-B13..Q-B24; Beacon spec 210 *Calendar meetings and reminders*.
+Q-O12, Q-O14..Q-O22; the host application Q-B8, Q-B9, Q-B13..Q-B24; host application spec 210 *Calendar meetings and reminders*.
 
 **Related docs**: [`docs/CLIENT-API.md`](../../docs/CLIENT-API.md#changes-in-114-calendar-suggestions-manual-entries),
 [`docs/MEETINGS.md`](../../docs/MEETINGS.md), [`docs/USAGE.md`](../../docs/USAGE.md#calendar-suggestions-114),
@@ -16,7 +16,7 @@ Q-O12, Q-O14..Q-O22; Beacon Q-B8, Q-B9, Q-B13..Q-B24; Beacon spec 210 *Calendar 
 
 ## User scenarios
 
-1. **Dailies become one suggestion group** (P1). A user connects Google in Beacon (consent recorded, token in Beacon).
+1. **Dailies become one suggestion group** (P1). A user connects Google in the host application (consent recorded, token in the host application).
    The sync (inside working hours) reads the last 14 days of the primary calendar; five `#ab12cd34 Daily` occurrences
    of one series in one ISO week become one group; accepting it creates five `calendar` entries. One in a locked week is
    reported `period_locked`, the rest are created (AC-16).

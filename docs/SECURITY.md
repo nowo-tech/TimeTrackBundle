@@ -346,7 +346,7 @@ no total; only an explicit restore makes it count again.
   fragments and `..` segments (also percent-encoded) are refused, so a host mistake cannot make every client fetch an
   image from a third party (privacy) or break the clients' CSP `img-src`. A refused scene drops the whole season; a
   refused ornament is sent as `null`. Same origin rule as the task URLs of `ClientTaskPresenter`. Clients may restrict
-  origins further (Beacon Desktop: the Beacon origin only).
+  origins further (the desktop client: the host application origin only).
 - **Plain text.** The greetings and `scene.alt` are cleaned of control, bidi and zero-width characters (the `daysOff`
   label rules) and capped (120 / 150 characters, 480 / 600 bytes); nothing is HTML-escaped (the value is JSON) and the
   clients render them as text only. An SVG ornament is rendered with `<img>` only, never inline. `greeting` may hold the
@@ -477,7 +477,7 @@ no total; only an explicit restore makes it count again.
 
 ## Client capabilities (2.4)
 
-Since 2.4.0 (Beacon spec 262 block B), with `client_api.capabilities.provider`:
+Since 2.4.0 (host application spec 262 block B), with `client_api.capabilities.provider`:
 
 - **Grant only what the person may use.** The device flow asks the provider before granting a family (the approval
   page, `DeviceAuthorizationService::approve()` under the request lock, and again at the exchange); a refused family is
@@ -496,7 +496,7 @@ Since 2.4.0 (Beacon spec 262 block B), with `client_api.capabilities.provider`:
 
 ## Scope families and tenant context (2.2)
 
-Since 2.2.0 (Beacon Desktop BD-2, Beacon constraints R3, R4, R7):
+Since 2.2.0 (the desktop client BD-2, the host application constraints R3, R4, R7):
 
 - **One family per token, deny by default.** A token carries one scope family. The time API guard refuses every token
   whose family is not `time` (`403 insufficient_scope`, audited as `request_denied` with reason `scope_family`), including

@@ -3,8 +3,8 @@
 **Feature Branch**: `feat/client-api-1.9`  
 **Created**: 2026-11-02  
 **Status**: Implemented (1.9.0, unreleased)  
-**Input**: TimeTrack client API contract v0.2 (approved by Beacon 2026-11-02, §6 binding) for the browser extension
-(`nowo-tech/time-track-extension`) and the desktop app (`nowo-tech/time-track-desktop`) offered by Beacon 1.117.0.
+**Input**: TimeTrack client API contract v0.2 (approved by the host application 2026-11-02, §6 binding) for the browser extension
+(`nowo-tech/time-track-extension`) and the desktop app (`nowo-tech/time-track-desktop`) offered by the host application 1.117.0.
 
 **Related docs**: [`docs/CLIENT-API.md`](../../docs/CLIENT-API.md), [`docs/USAGE.md`](../../docs/USAGE.md#host-integration-client-api-19),
 [`docs/CONFIGURATION.md`](../../docs/CONFIGURATION.md#client-api-19), [`docs/SECURITY.md`](../../docs/SECURITY.md#client-api),
