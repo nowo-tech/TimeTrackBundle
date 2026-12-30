@@ -127,7 +127,7 @@ Hand-written routes must keep serving the unversioned paths (installed clients) 
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `reports.page_size` | `50` | Entries per page of the reports list (1–500). The page is read from the `page` query parameter; out-of-range pages show the nearest existing page. The default repository pages in the database (`PaginatedTimeEntryRepositoryInterface`); a custom `TimeEntryRepositoryInterface` without it is sliced in memory. |
+| `reports.page_size` | `50` | Entries per page of the reports list (1–500). The page is read from the `page` query parameter; out-of-range pages show the nearest existing page. The default repository pages in the database (`PaginatedTimeEntryRepositoryInterface`); a custom `TimeEntryRepositoryInterface` without it is sliced in memory. Literal value only: the value of an environment variable is not taken into account |
 
 The template receives the `page` view model (UiKit `ListPage` with a `Pagination`), plus, for 1.x overrides, `entries`
 (the entries of the page), `entry_page` (`Nowo\TimeTrackBundle\Dto\TimeEntryPage`: `page`, `perPage`, `total`,
@@ -205,12 +205,12 @@ prepend its default. The stock profile adds no classes.
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `clients.enabled` | `false` | Enable REST API routes |
-| `clients.token_ttl` | `86400` | Bearer token lifetime (seconds; values above 10 years are used as 10 years). With `session_sliding` on: the initial expiry, capped at `session_absolute_ttl` |
+| `clients.enabled` | `false` | Enable REST API routes. Literal value only: `%env(...)%` is refused |
+| `clients.token_ttl` | `86400` | Bearer token lifetime (seconds; values above 10 years are used as 10 years). With `session_sliding` on: the initial expiry, capped at `session_absolute_ttl`. Literal value only: the value of an environment variable is not taken into account |
 | `clients.session_sliding` | `false` | Since 2.7.0: sliding expiry, **off by default** (2.6 behaviour: a token expires `token_ttl` after sign-in). When `true`, a request that passed every check refreshes the token's last use (every 5 min at most) and moves its expiry to min(now + `session_idle_ttl`, issued + `session_absolute_ttl`); never shorter, never past the cap, never for an expired / revoked token, a disabled account or an inactive credential. Runtime setting (see below) |
 | `clients.session_idle_ttl` | `2592000` | Since 2.7.0: idle window of the sliding expiry (seconds, 60 to 315360000 = 10 years; only with `session_sliding`). A value above `session_absolute_ttl` is used as `session_absolute_ttl` (no build error). Runtime setting (see below) |
 | `clients.session_absolute_ttl` | `7776000` | Since 2.7.0: absolute cap after the issue time (seconds, 60 to 315360000; only with `session_sliding`). Runtime setting (see below). Since 2.15.0 a family may set shorter windows ([Session windows of a family](#session-windows-of-a-family-215)) |
-| `clients.idle_threshold_seconds` | `300` | Desktop idle threshold |
+| `clients.idle_threshold_seconds` | `300` | Desktop idle threshold. Literal value only: the value of an environment variable is not taken into account |
 | `clients.cors_allowed_origins` | `[]` | Exact CORS origins, merged with `client_api.allowed_origins`. `*` fails the container build since 2.0 (deprecated since 1.9). No `Access-Control-Allow-Credentials` is sent (Bearer auth) |
 | `clients.cors_allow_any_extension_origin` | (removed) | **Removed in 2.0** (deprecated since 1.9): `true` fails the container build, `false` is a deprecated no-op (removed in 3.0). List the exact origins in `client_api.allowed_origins` |
 | `clients.login_rate_limit.enabled` | `true` | Throttle failed `POST` logins. Literal value: an environment variable counts as `true` |
@@ -268,7 +268,7 @@ Contract v0.2 ([CLIENT-API](CLIENT-API.md)). Every service id below is optional;
 | `client_api.rate_limit.device_per_ip` | `30` | Requests per client IP per window on `device/code`, `device/token` (IPv6 per /64, like every per-IP limit) |
 | `client_api.rate_limit.window_seconds` | `60` | Window |
 | `client_api.audit.denial_interval_seconds` | `60` | At most one `request_denied` audit event per credential (or IP /24 /64) and reason per interval |
-| `client_api.device_flow.enabled` | `false` | Route `device/code`, `device/token` and (2.9.0) `device/exchange` (opt-in) |
+| `client_api.device_flow.enabled` | `false` | Route `device/code`, `device/token` and (2.9.0) `device/exchange` (opt-in). Literal value only: `%env(...)%` is refused |
 | `client_api.device_flow.default_page` | `true` | Also route the bundle verification page (`routes.device_verify`) |
 | `client_api.device_flow.verification_uri` | `null` | Absolute `https://` URL of the host page (required when `default_page` is false; `http://localhost` allowed) |
 | `client_api.device_flow.code_ttl` | `600` | Lifetime of a device request (60–3600 s) |
@@ -301,7 +301,7 @@ tokens only and the context header is ignored, exactly as in 2.1.
 
 | Key | Default | Description |
 |---|---|---|
-| `client_api.device_flow.exchange.enabled` | `false` | Since 2.9.0: route answer of `POST device/exchange` (a `time` token mints the tokens of other families on the same device, no approval page); also makes a device's sign-out, time-session revocation or time-credential revocation (`revokeByCredential()`) end every family of the device. Off: `404`. **Set `client_api.capabilities.provider` with it (strongly recommended)**: without one every registered family is granted to every person with a time token. The build logs that warning only to the container compiler log (`var/cache/<env>/*Compiler.log`), never at runtime: check it after enabling the exchange |
+| `client_api.device_flow.exchange.enabled` | `false` | Since 2.9.0: route answer of `POST device/exchange` (a `time` token mints the tokens of other families on the same device, no approval page); also makes a device's sign-out, time-session revocation or time-credential revocation (`revokeByCredential()`) end every family of the device. Off: `404`. **Set `client_api.capabilities.provider` with it (strongly recommended)**: without one every registered family is granted to every person with a time token. The build logs that warning only to the container compiler log (`var/cache/<env>/*Compiler.log`), never at runtime: check it after enabling the exchange. Literal value only: the value of an environment variable is not taken into account |
 | `client_api.device_flow.exchange.client_types` | `[desktop]` | Client types whose time token may exchange (`desktop`, `extension`); others answer `403 exchange_forbidden` |
 | `client_api.device_flow.exchange.rate_limit` / `rate_limit_window_seconds` | `10` / `3600` | Exchanges per time token per window (1–1000 / 60–86400 s); above it `429` |
 | `client_api.device_flow.exchange.replay_window_seconds` | `5` | A second exchange of the same token within it answers `409 exchange_in_progress` (1–300 s). Keep `client_api.rate_limit.cache_pool` shared by every web server |
@@ -475,7 +475,7 @@ nowo_time_track:
 | `client_api.user_checker.service` | `null` | Explicit `UserCheckerInterface` service id (wins over `firewall`); `user_checker: 'app.checker'` is the shorthand |
 | `client_api.user_checker.firewall` | `null` | Firewall whose checker runs (`security.user_checker.<firewall>`, including chained checkers such as UserKit's). `null`: the firewall named `main`, else the first firewall with security; none: the `UserCheckerInterface` alias, or no check. An unknown firewall fails the container build |
 | `client_api.user_checker.revoke_tokens` | `true` | Delete the refused token (the host application `ActiveAccountClientTokens` behaviour); `false` keeps it, so it works again once the account is re-enabled |
-| `client_api.user_checker.required` | `false` | Fail the container build when the resolved checker refuses nobody: none found, Symfony's default `security.user_checker` (`InMemoryUserChecker`, which ignores entity users), or an empty `ChainUserChecker`. `false`: the build logs it and `%nowo_time_track.client_api.user_checker.effective%` is false |
+| `client_api.user_checker.required` | `false` | Fail the container build when the resolved checker refuses nobody: none found, Symfony's default `security.user_checker` (`InMemoryUserChecker`, which ignores entity users), or an empty `ChainUserChecker`. `false`: the build logs it and `%nowo_time_track.client_api.user_checker.effective%` is false. Literal value only: the value of an environment variable is not taken into account |
 
 The check also runs before a token is issued (password login: `401 invalid_credentials`; device exchange: `400
 access_denied`). Check `bin/console debug:container security.user_checker.main`: with Symfony's default checker the
@@ -532,10 +532,12 @@ nowo_time_track:
   and, when it implements `ClientUserPrivacySourceInterface`, the `privacy` block of `GET me`.
 - `retention.include_imported` feeds `Retention\TimeEntryRetentionPolicy`; the bundle ships no purge yet, so a host
   purge must apply `excludedSources()`.
+- `imports.voidable` takes a literal value: `%env(...)%` is refused.
 
 ## Working time and timesheets (1.13)
 
-Everything is off by default; see [WORKING-TIME.md](WORKING-TIME.md) for the model.
+Everything is off by default; see [WORKING-TIME.md](WORKING-TIME.md) for the model. `working_time.enabled`, `timesheets.enabled`
+and `timesheets.audit_blocked_edits` take a literal value: `%env(...)%` is refused.
 
 ```yaml
 nowo_time_track:

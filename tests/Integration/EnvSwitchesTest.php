@@ -90,6 +90,30 @@ final class EnvSwitchesTest extends TestCase
         self::assertInstanceOf($checker, $this->container([], $file, $environment)->get(TimeTrackAccessCheckerInterface::class));
     }
 
+    /**
+     * @return iterable<string, array{array<string, mixed>, string}>
+     */
+    public static function literalSwitches(): iterable
+    {
+        yield 'clients.enabled' => [['clients' => ['enabled' => self::SWITCH]], 'clients.enabled'];
+        yield 'client_api.device_flow.enabled' => [['clients' => ['enabled' => true], 'client_api' => ['device_flow' => ['enabled' => self::SWITCH]]], 'client_api.device_flow.enabled'];
+        yield 'timesheets.enabled' => [['timesheets' => ['enabled' => self::SWITCH, 'scope_mode' => 'single', 'approver_provider' => 'app.approver']], 'timesheets.enabled'];
+        yield 'timesheets.audit_blocked_edits' => [['timesheets' => ['audit_blocked_edits' => self::SWITCH]], 'timesheets.audit_blocked_edits'];
+        yield 'working_time.enabled' => [['working_time' => ['enabled' => self::SWITCH]], 'working_time.enabled'];
+        yield 'imports.voidable' => [['imports' => ['voidable' => self::SWITCH]], 'imports.voidable'];
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     */
+    #[DataProvider('literalSwitches')]
+    public function testASwitchReadByTheBuildRefusesAVariable(array $config, string $path): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('"nowo_time_track.' . $path . '" must be a literal true or false');
+        $this->container($config);
+    }
+
     public function testManagerCanViewEntriesFollowsTheVariable(): void
     {
         $config = ['security' => ['manager_can_view_entries' => self::SWITCH]];

@@ -291,7 +291,15 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
         $clients           = $config['clients'];
         $security          = $config['security'];
 
-        self::assertLiteralBooleans(['security.allow_unauthenticated' => $security['allow_unauthenticated']]);
+        self::assertLiteralBooleans([
+            'security.allow_unauthenticated' => $security['allow_unauthenticated'],
+            'clients.enabled'                => $clients['enabled'],
+            'client_api.device_flow.enabled' => $config['client_api']['device_flow']['enabled'],
+            'timesheets.enabled'             => $config['timesheets']['enabled'],
+            'timesheets.audit_blocked_edits' => $config['timesheets']['audit_blocked_edits'],
+            'working_time.enabled'           => $config['working_time']['enabled'],
+            'imports.voidable'               => $config['imports']['voidable'],
+        ]);
 
         $container->setParameter('nowo_time_track.user_class', $config['user_class']);
         $container->setParameter('nowo_time_track.user_mapping', $config['user_mapping']);
@@ -299,7 +307,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
         $container->setParameter('nowo_time_track.active_timers_table', $activeTimersTable);
         $container->setParameter('nowo_time_track.client_tokens_table', $clientTokensTable);
         $container->setParameter('nowo_time_track.device_codes_table', $deviceCodesTable);
-        $container->setParameter('nowo_time_track.clients.enabled', (bool) $clients['enabled']);
+        $container->setParameter('nowo_time_track.clients.enabled', $clients['enabled']);
         $container->setParameter('nowo_time_track.clients.token_ttl', (int) $clients['token_ttl']);
         $container->setParameter('nowo_time_track.clients.idle_threshold_seconds', (int) $clients['idle_threshold_seconds']);
         $container->setParameter('nowo_time_track.clients.routes', $clients['routes']);

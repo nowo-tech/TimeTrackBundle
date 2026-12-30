@@ -163,8 +163,8 @@
 ## Unreleased
 
 From **2.17.1**. No database schema change. Nothing to do when `security.allow_unauthenticated`,
-`security.manager_can_view_entries` and `clients.login_rate_limit.*` are unset, literals or a `%parameter%` that holds a
-literal.
+`security.manager_can_view_entries`, `clients.login_rate_limit.*` and the switches of the last table are unset, literals or a
+`%parameter%` that holds a literal.
 
 **`security.allow_unauthenticated` as an environment variable** (`%env(bool:NAME)%`), directly or through a parameter: the
 build now stops with `"nowo_time_track.security.allow_unauthenticated" must be a literal true or false`. The option counted as
@@ -193,8 +193,18 @@ with `Environment variable not found` (error 500).
 | `clients.login_rate_limit.interval_seconds` | `0`: a window of 60 seconds | The value of the variable, 60 seconds or more |
 
 The range check of the configuration does not see the value of a variable. A budget of 0 or a negative number throws an
-`InvalidArgumentException` that names the key, and client login answers 500 until you correct it. To turn the limit off, write
-`clients.login_rate_limit.enabled: false`.
+`InvalidArgumentException` that names the key; a value that is not a number, or a missing variable, also throws. **Every route of
+the client API then answers 500 until you correct it** (login, `me`, tasks, timer, entries and export), not only the login:
+check the value before you deploy. To turn the limit off, write `clients.login_rate_limit.enabled: false`.
+
+**These switches also stop the build when they are an environment variable:** write `true` or `false`, per environment if you
+need it.
+
+| Key | Until now, with an environment variable |
+| --- | --- |
+| `clients.enabled` | The build stopped, or it counted as `true`: the client API was on also with the variable at `0`. If you meant to turn it off, write `false` |
+| `timesheets.enabled`, `timesheets.audit_blocked_edits`, `working_time.enabled`, `imports.voidable` | The services were registered whatever the variable said, and only some of them followed it at run time |
+| `client_api.device_flow.enabled` | The build stopped with a `TypeError` |
 
 ## To 2.17.1
 

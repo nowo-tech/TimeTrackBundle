@@ -381,6 +381,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when the application used the same expression somewhere else, the value of the variable was not taken into account.
   `max_attempts`, `max_attempts_per_ip` and `max_attempts_per_username` below 1 are refused when the limiter is created.
 
+- **`clients.enabled`, `client_api.device_flow.enabled`, `timesheets.enabled`, `timesheets.audit_blocked_edits`,
+  `working_time.enabled` and `imports.voidable` take a literal value** for the same reason: with an environment variable the
+  build now stops with a message that names the option.
+
 ### Documentation
 
 - CONFIGURATION.md says which of these options accept an environment variable.
