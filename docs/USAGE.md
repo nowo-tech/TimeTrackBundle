@@ -58,7 +58,6 @@
   - [Service accounts (agents)](#service-accounts-agents)
   - [Telling agents' time from people's time](#telling-agents-time-from-peoples-time)
 - [Activity monitoring ports (1.26)](#activity-monitoring-ports-126)
-- [Standard Symfony host](#standard-symfony-host)
   - [Standard Symfony host](#standard-symfony-host-1)
   - [DDD / hexagonal host](#ddd--hexagonal-host-1)
 - [Standard Symfony host](#standard-symfony-host-2)
