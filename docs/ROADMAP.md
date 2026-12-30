@@ -79,7 +79,7 @@ TimeTrack closure plan (the host application D-20261111-06; each minor is shippa
 ## Planned: browser extension and desktop app (RGPD / LOPDGDD compliant)
 
 Target: **TimeTrack 1.8 / 2.0**, with the extension and the desktop app in two private repositories. Requested by the
-Source: the host application (its `docs/ROADMAP.md`, *TimeTrack: browser extension + desktop app*), 2026-10-30.
+host application (its `docs/ROADMAP.md`, *TimeTrack: browser extension + desktop app*), 2026-10-30.
 
 ### Token API
 
