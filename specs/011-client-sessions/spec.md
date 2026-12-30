@@ -3,9 +3,9 @@
 **Feature Branch**: `feat/2.7.0-client-sessions`  
 **Created**: 2026-12-01  
 **Status**: Implemented (2.7.0, unreleased)  
-**Input**: owner-approved Beacon Desktop request of 2026-12-01: (1) a desktop session should stay signed in while it is
+**Input**: owner-approved the desktop client request of 2026-12-01: (1) a desktop session should stay signed in while it is
 used instead of expiring after `token_ttl`; (2) one device approval should mint several scope families (Q-BD-6 option B)
-instead of one device flow per family. Beacon added: a revoked credential and a disabled account never slide; the
+instead of one device flow per family. The host application added: a revoked credential and a disabled account never slide; the
 multi-family approval keeps the approval page's re-authentication; families are filtered by
 `ClientCapabilitiesResolver::canGrant` for the approving person.
 

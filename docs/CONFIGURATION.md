@@ -42,7 +42,7 @@ All options under `nowo_time_track` in `config/packages/nowo_time_track.yaml`.
 | `task_provider` | `StubTaskProvider` | `TaskDirectoryInterface` service id |
 | `team_context_provider` | `NullTeamContextProvider` | `TeamDirectoryInterface` service id |
 | `table_prefix` | `time_track_` | DB table prefix |
-| `service_account_policy` | `null` | Since 1.25.0 (Beacon spec 234): service id implementing `Integration\ServiceAccountPolicyInterface` (`isServiceAccount(TimeTrackUserRef $account): bool`). Null: `NoServiceAccountPolicy`, everyone is a person (the 1.24 behaviour). Aliasing the interface to your service works too. A service account's entries may overlap and are marked `service_account`; see [USAGE](USAGE.md#timer-for-token-principals-and-service-accounts-125) |
+| `service_account_policy` | `null` | Since 1.25.0 (host application spec 234): service id implementing `Integration\ServiceAccountPolicyInterface` (`isServiceAccount(TimeTrackUserRef $account): bool`). Null: `NoServiceAccountPolicy`, everyone is a person (the 1.24 behaviour). Aliasing the interface to your service works too. A service account's entries may overlap and are marked `service_account`; see [USAGE](USAGE.md#timer-for-token-principals-and-service-accounts-125) |
 | `user_mapping` | `relation` | Since 1.23.0 (REQ-ARCH-001 rule 2). `relation`: the bundle rows reference `user_class` through Doctrine relations (foreign keys to your users table), the 1.22 behaviour. `id`: they reference a bundle-owned row per user (`<table_prefix>host_users`: your user's id, at most 128 characters, and class), so `user_class` need not be a Doctrine entity of the bundle's entity manager. Ids compare byte for byte: NO PAD binary collation (`utf8mb4_0900_bin` on MySQL 8, `utf8mb4_nopad_bin` on MariaDB) on the id and person reference columns, PHP re-checks, and ids with leading or trailing blanks or invisible characters are refused. See [UPGRADING](UPGRADING.md#user-reference-by-id-user_mapping-id) |
 | `database.mapping_type` | `attribute` | Since 1.23.0 (REQ-ARCH-001 rule 2): `xml` maps the bundle entities from the shipped XML (`src/Resources/config/doctrine`, plus `doctrine-host-users` with `user_mapping: id`), the same mapping as the attributes (checked by `XmlMappingParityTest`) |
 | `database.entity_manager` | `default` | Doctrine entity manager the bundle tables are mapped on and written through |
@@ -293,7 +293,7 @@ nowo_time_track:
 
 ## Device-flow scope families and tenant context (2.2)
 
-Since 2.2.0 (Beacon Desktop BD-2). Both are off by default: with nothing configured the device flow issues `time`
+Since 2.2.0 (the desktop client BD-2). Both are off by default: with nothing configured the device flow issues `time`
 tokens only and the context header is ignored, exactly as in 2.1.
 
 | Key | Default | Description |
@@ -311,7 +311,7 @@ tokens only and the context header is ignored, exactly as in 2.1.
 | `client_api.device_flow.scope_families.<key>.exchange` | unset (`allowed`) | Since 2.13.0: what `POST device/exchange` may give of the family from a `time` token, with no approval by the person. `allowed`: every scope; `limited`: only `exchange_scopes`; `denied`: nothing (refused `approval_required`), and the person confirms the family itself: its own unticked box on the approval page, the `$confirmed` argument of `approve()` for a host's own code. The device flow, where the person approves, still gives every scope. For a family of your own provider: the arguments `$exchange` and `$exchangeScopes` of `DeviceScopeFamily` ([USAGE](USAGE.md#what-the-token-exchange-may-give-213)) |
 | `client_api.device_flow.scope_families.<key>.exchange_scopes` | unset | Since 2.13.0: the scopes of the family the exchange may give, a non-empty list; with `exchange: limited` only. The container build fails on a scope the family does not have, an empty list, a list without `limited` and `limited` without a list. A later configuration file replaces the list but cannot remove it (`[]` and `null` fail too): to turn a `limited` family into a `denied` one, change the file that sets `exchange_scopes` |
 | `client_api.context.policy` | `null` | Service id implementing `ClientContextPolicyInterface`: turns the explicit tenant context on (asked on every request; it must never change the user's stored web context) |
-| `client_api.context.header` | `X-Client-Context` | Name of the context header (Beacon: `X-Beacon-Context`). Letters, digits and dashes; standard headers (`Authorization`, `Cookie`, …) are refused. Added to the CORS `Access-Control-Allow-Headers` when a policy is set |
+| `client_api.context.header` | `X-Client-Context` | Name of the context header (the host application: `X-App-Context`). Letters, digits and dashes; standard headers (`Authorization`, `Cookie`, …) are refused. Added to the CORS `Access-Control-Allow-Headers` when a policy is set |
 | `client_api.context.required` | `false` | `true`: a request without the header answers `400 context_required`; `false`: no header means no context |
 
 The credential minter (`client_api.credential_issuer`) must implement `ClientFamilyCredentialMinterInterface` as soon as
@@ -346,7 +346,7 @@ nowo_time_track:
                     exchange_scopes: ['notes:read']
         context:
             policy: App\TimeTrack\Client\OrganizationContextPolicy
-            header: X-Beacon-Context
+            header: X-App-Context
 ```
 
 Container parameter: `%nowo_time_track.client_api.context.header%` (the header name, for hosts that read it elsewhere).
@@ -396,7 +396,7 @@ nowo_time_track:
 
 ## Client capabilities (2.4)
 
-Since 2.4.0 (Beacon spec 262 block B). Off by default: every registered scope family is granted and usable, as in 2.3.
+Since 2.4.0 (host application spec 262 block B). Off by default: every registered scope family is granted and usable, as in 2.3.
 
 | Key | Default | Description |
 |---|---|---|
@@ -413,14 +413,14 @@ nowo_time_track:
 
 ## Season in GET me (2.17)
 
-Since 2.17.0 (Beacon spec 324). Off by default: `GET me` is exactly the 2.16 body (no `season` key, no
+Since 2.17.0 (host application spec 324). Off by default: `GET me` is exactly the 2.16 body (no `season` key, no
 `features.season`). Host side: [USAGE](USAGE.md#seasonal-scene-and-greetings-217); wire format:
 [CLIENT-API](CLIENT-API.md#changes-in-217-season-in-get-me).
 
 | Key | Default | Description |
 |---|---|---|
 | `client_api.season.provider` | `null` | Service id implementing `Client\ClientUserSeasonSourceInterface` (`seasonFor(TimeTrackUserRef $user, string $locale, ?string $context): ?ClientSeason`), asked once per successful `GET me`. The container build fails when the service does not implement it. Set: `features.season: true`, and `season` while the host returns a valid one |
-| `client_api.season.allowed_origins` | `[]` | Exact origins `https://host[:port]` the season images may also come from, besides the client API origin (`client_api.task_url.origin`, else the request origin). Anything else (`http:`, a path, a trailing slash, credentials, a wildcard) fails the build. Clients may restrict origins further (Beacon Desktop loads images from the Beacon origin only, so Beacon keeps this empty) |
+| `client_api.season.allowed_origins` | `[]` | Exact origins `https://host[:port]` the season images may also come from, besides the client API origin (`client_api.task_url.origin`, else the request origin). Anything else (`http:`, a path, a trailing slash, credentials, a wildcard) fails the build. Clients may restrict origins further (the desktop client loads images from the host application origin only, so the host application keeps this empty) |
 
 ```yaml
 nowo_time_track:
@@ -452,7 +452,7 @@ Contract v0.3 ([CLIENT-API](CLIENT-API.md)). All values except `task_url.origin`
 The server only ever receives the user's idle **decision** (`timer/discard-idle`); no activity signal, idle counter or
 input count is sent to it or stored.
 
-Behind a reverse proxy, derive the task URL origin from your public URL instead of the request host (Beacon pattern):
+Behind a reverse proxy, derive the task URL origin from your public URL instead of the request host (the host application pattern):
 
 ```yaml
 nowo_time_track:
@@ -471,7 +471,7 @@ nowo_time_track:
 | `client_api.user_checker.enabled` | `true` | Run the Symfony user checker (`checkPreAuth()` + `checkPostAuth()`) for the user of every Bearer token use; a refused account gets `401 invalid_token`. `user_checker: false` is the shorthand to turn it off |
 | `client_api.user_checker.service` | `null` | Explicit `UserCheckerInterface` service id (wins over `firewall`); `user_checker: 'app.checker'` is the shorthand |
 | `client_api.user_checker.firewall` | `null` | Firewall whose checker runs (`security.user_checker.<firewall>`, including chained checkers such as UserKit's). `null`: the firewall named `main`, else the first firewall with security; none: the `UserCheckerInterface` alias, or no check. An unknown firewall fails the container build |
-| `client_api.user_checker.revoke_tokens` | `true` | Delete the refused token (Beacon `ActiveAccountClientTokens` behaviour); `false` keeps it, so it works again once the account is re-enabled |
+| `client_api.user_checker.revoke_tokens` | `true` | Delete the refused token (the host application `ActiveAccountClientTokens` behaviour); `false` keeps it, so it works again once the account is re-enabled |
 | `client_api.user_checker.required` | `false` | Fail the container build when the resolved checker refuses nobody: none found, Symfony's default `security.user_checker` (`InMemoryUserChecker`, which ignores entity users), or an empty `ChainUserChecker`. `false`: the build logs it and `%nowo_time_track.client_api.user_checker.effective%` is false |
 
 The check also runs before a token is issued (password login: `401 invalid_credentials`; device exchange: `400
@@ -481,7 +481,7 @@ account check refuses nobody (the build logs it; `required: true` makes it fail)
 The checker receives the token's user as the bundle stores it (your `user_class` entity, refreshed from the database on
 every request); a DDD host whose firewall user is a wrapper (`accepted_user_classes`) should point `service` at a checker
 that accepts the entity. It runs after the token lookup and before `client_api.credential_state`, so a host decorator
-such as Beacon's `ActiveAccountClientTokens` is no longer needed. Worker mode: the check keeps no state between requests.
+such as the host application's `ActiveAccountClientTokens` is no longer needed. Worker mode: the check keeps no state between requests.
 
 ```yaml
 nowo_time_track:
@@ -632,7 +632,7 @@ nowo_time_track:
   secrets are used, point this at a client the profiler does not trace. A custom id must exist.
 - Since 2.3 `microsoft_extra_scopes` (default `[]`: the 2.2 requests, nothing changes) is the allow-list of extra
   delegated Graph scopes the Microsoft OAuth helper may request with **incremental consent**, for example
-  `[OnlineMeetings.ReadWrite]` to create Teams meetings host-side (Beacon spec 260). Each entry is a Graph scope name
+  `[OnlineMeetings.ReadWrite]` to create Teams meetings host-side (host application spec 260). Each entry is a Graph scope name
   (`OnlineMeetings.ReadWrite`, `User.Read`: dotted PascalCase, no `https://graph.microsoft.com/` prefix, no OpenID
   scope, no `.default`), at most 10, distinct (case-insensitive) and not the calendar scope; anything else is refused
   at compile time. Listing a scope asks nobody for it: the host asks when it needs it
@@ -654,7 +654,7 @@ nowo_time_track:
     allow_without_task: false       # 1.36: timers and entries with neither task nor subject (USAGE "Entries without a task")
     require_allocation: false       # 2.1: refuse interactive stops / manual entries with neither task nor subject (409 allocation_required); a UX gate: system stops store unallocated entries and dispatch TimeEntryUnallocatedEvent
     require_activity_type: false    # 2.1: refuse them without an activity type (only with an ActivityTypeProviderInterface; needs v0.4 clients, UPGRADING "To 2.1.0")
-    subjects:                       # 2.1 (Beacon spec 256): providers implement Subject\TimeSubjectProviderInterface (autoconfigured)
+    subjects:                       # 2.1 (host application spec 256): providers implement Subject\TimeSubjectProviderInterface (autoconfigured)
       scope_subject:
         enabled: false              # built-in "the tenant itself" provider over the timesheet scope port
         type: organisation

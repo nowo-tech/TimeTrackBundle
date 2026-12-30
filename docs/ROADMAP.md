@@ -16,7 +16,7 @@ change based on feedback and maintainer capacity.
   - [Later](#later)
   - [Considering](#considering)
 - [Non-goals](#non-goals)
-- [Requested for CrmKit (Beacon spec 254, 2026-11-23)](#requested-for-crmkit-beacon-spec-254-2026-11-23)
+- [Requested for CrmKit (host application spec 254, 2026-11-23)](#requested-for-crmkit-host-application-spec-254-2026-11-23)
 
 ---
 
@@ -41,14 +41,14 @@ Current release **v1.31.0** (2026-11-18) — see [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
-TimeTrack closure plan (Beacon D-20261111-06; each minor is shippable):
+TimeTrack closure plan (the host application D-20261111-06; each minor is shippable):
 
 - **1.19** (spec 198 side): calendar readers and OAuth helpers for a host meeting sync, `accepted_user_classes`,
   `GET me` `links.workingTime`, REQ-RUNTIME-002, and part of REQ-ARCH-001 (XML host test, wrapper users, listener
   switch).
-- **1.20** (Beacon request 2026-11-11): calendar OAuth apps read at runtime from the host
+- **1.20** (host application request 2026-11-11): calendar OAuth apps read at runtime from the host
   (`calendar.oauth.app_provider`, e.g. encrypted in its database), instead of `.env`.
-- **1.21** (Beacon D-20261111-12): the `billable` flag of an entry is editable (audited `TimeEntryBillableService`,
+- **1.21** (the host application D-20261111-12): the `billable` flag of an entry is editable (audited `TimeEntryBillableService`,
   `PATCH entries/{id}`, `billable` on `POST entries`) and new entries take a host default
   (`TimeEntryBillableDefaultProviderInterface`).
 - **1.22** (spec 204, Block 2; was 1.21, before that 1.20): `leave` on the workday, the `daysOff` leave kind and
@@ -57,9 +57,9 @@ TimeTrack closure plan (Beacon D-20261111-06; each minor is shippable):
   so no service flushes the host's (rule 6).
 - **2.0** (done): the `UserInterface` ports and the event accessors deprecated in 1.23 are removed; the private entity
   manager is the only mode.
-- **1.25** (Beacon spec 234, AI Flow on Beacon tasks): `HostTimerApi` (timer start / stop / current for token
+- **1.25** (host application spec 234, AI Flow on the host application tasks): `HostTimerApi` (timer start / stop / current for token
   principals), `ServiceAccountPolicyInterface` (agents' entries may overlap), the entry channel and service-account mark.
-- **Later major** (Beacon review of 1.25; not in 2.0.0, which contains only announced deprecations): a dedicated
+- **Later major** (the host application review of 1.25; not in 2.0.0, which contains only announced deprecations): a dedicated
   `TimeEntrySource` (and `ClientType`) for entries written through
   `HostTimerApi` (`api` / `agent`); 1.25 stores them as `web` with the `channel` column, because a new enum case would
   break an exhaustive `match` in a host.
@@ -79,7 +79,7 @@ TimeTrack closure plan (Beacon D-20261111-06; each minor is shippable):
 ## Planned: browser extension and desktop app (RGPD / LOPDGDD compliant)
 
 Target: **TimeTrack 1.8 / 2.0**, with the extension and the desktop app in two private repositories. Requested by the
-symfony-beacon host (Beacon `docs/ROADMAP.md`, *TimeTrack: browser extension + desktop app*), 2026-10-30.
+The host application host (the host application `docs/ROADMAP.md`, *TimeTrack: browser extension + desktop app*), 2026-10-30.
 
 ### Token API
 
@@ -197,9 +197,9 @@ the worker sees it first, and nothing is a score. Productivity scoring and keyst
 - Productivity scoring and covert monitoring. Activity monitoring is off unless your organisation enables it with a
   recorded DPIA; you see it first.
 
-## Requested for CrmKit (Beacon spec 254, 2026-11-23)
+## Requested for CrmKit (host application spec 254, 2026-11-23)
 
-Beacon spec 254 "CRM HubSpot parity" (owner decision D-20261123-11) and the owner's reuse rule of 2026-11-23 ("if a
+host application spec 254 "CRM HubSpot parity" (owner decision D-20261123-11) and the owner's reuse rule of 2026-11-23 ("if a
 nowo bundle already does, or nearly does, a CRM capability, use it or extend it") send these pieces here instead of
 building CRM-only copies in CrmKitBundle. Each piece is opt-in, generic (no CRM dependency) and gets its own contract
 revision before it is built. Versions are planned next minors and move if this bundle releases something else first.

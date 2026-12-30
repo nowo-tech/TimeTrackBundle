@@ -40,7 +40,7 @@ defaults (`clients.routes.*`, `route_prefix`). Host wiring: [USAGE](USAGE.md#hos
   - [GET entries/{id}/revisions](#get-entriesidrevisions)
   - [Voided entries and sums (2.5)](#voided-entries-and-sums-25)
   - [Answers to client questions (2.5)](#answers-to-client-questions-25)
-- [Changes in 2.4 (capabilities, Beacon spec 262)](#changes-in-24-capabilities-beacon-spec-262)
+- [Changes in 2.4 (capabilities, host application spec 262)](#changes-in-24-capabilities-host-application-spec-262)
   - [GET me/capabilities](#get-mecapabilities)
   - [403 semantics: module revoked vs signed out](#403-semantics-module-revoked-vs-signed-out)
   - [Grants](#grants)
@@ -117,7 +117,7 @@ unversioned paths for now.
 ### Publishing only some routes (`client_api.routes.include`, 1.30)
 
 By default the route import (`nowo_time_track` or `nowo_time_track_api`) publishes every client route. A host that offers
-only part of the API (for example Beacon, which has no balance, calendar, entry create/edit, suggestions or timesheets)
+only part of the API (for example the host application, which has no balance, calendar, entry create/edit, suggestions or timesheets)
 lists the route **keys** it wants (the first column of the route table below):
 
 ```yaml
@@ -236,7 +236,7 @@ check. Options:
 
 ## Changes in 2.17 (season in GET me)
 
-Additive (Beacon spec 324); contract v0.5 is kept. Only with a host `client_api.season.provider`
+Additive (host application spec 324); contract v0.5 is kept. Only with a host `client_api.season.provider`
 ([USAGE](USAGE.md#seasonal-scene-and-greetings-217)): without one `GET me` is byte for byte the 2.16 body. With one,
 `GET me` sends `features.season: true` (the server supports the key) and, while the host has a valid season, the key
 `season`. No other route, field, header or status changes; nothing about the season is returned before sign-in.
@@ -275,7 +275,7 @@ Schema: [`schemas/season.v1.json`](schemas/season.v1.json).
   (the host may send root-relative paths; the server makes them absolute). Images are immutable (hashed names). An
   ornament may be SVG: render it only with `<img>`, never inline. **`ornament`** is `null` when there is none or its URL
   may not be published (the season is kept). A client may load images from fewer origins than the server allows
-  (Beacon Desktop: only the Beacon origin, under `/api/time-track/v1/season/assets/`); it then still shows the greetings.
+  (the desktop client: only the host application origin, under `/api/time-track/v1/season/assets/`); it then still shows the greetings.
 - **`valid_until`** is RFC 3339 with an offset, always UTC (`+00:00`), at most 31 days ahead.
 - **Headers** of `GET me` are unchanged (`Cache-Control: no-cache, private`).
 
@@ -482,7 +482,7 @@ Options: [CONFIGURATION](CONFIGURATION.md#client-api-19) (`client_api.update_cre
 
 ## Changes in 2.9 (device token exchange)
 
-Additive (CLIENTS request 2026-12-02, Beacon Desktop). Off by default: a host turns it on with
+Additive (CLIENTS request 2026-12-02, the desktop client). Off by default: a host turns it on with
 `client_api.device_flow.exchange.enabled: true` (device flow on). Off, `POST device/exchange` answers
 `404 {error: "not_found"}` and nothing else changes. A 2.8 client changes nothing.
 
@@ -575,7 +575,7 @@ exchanged for (`expiresAt` ≤ the time token's expiry).
 
 ## Changes in 2.8 (timesheets in the request's context, host balance, contract §10.2)
 
-Additive (Beacon spec 273, D-20261201-24 / -25). A 2.7 client changes nothing; every new key may be ignored.
+Additive (host application spec 273, D-20261201-24 / -25). A 2.7 client changes nothing; every new key may be ignored.
 
 - **Period kind per scope (TT-1).** `GET timesheets` `period.kind` and `GET me.timesheet` (new key `periodKind`) are the
   kind in force in the scope on the period's start (`week` or `month`); a host may change it from a given date. `period=`
@@ -607,11 +607,11 @@ Additive (Beacon spec 273, D-20261201-24 / -25). A 2.7 client changes nothing; e
 
 ## Changes in 2.7 (sliding sessions and several families)
 
-Additive (Beacon Desktop request, Q-BD-6 option B). A 2.6 client changes nothing.
+Additive (the desktop client request, Q-BD-6 option B). A 2.6 client changes nothing.
 
 ### Sliding session expiry
 
-- **Off by default:** a host turns it on with `clients.session_sliding: true` (Beacon does). Off, nothing changes: a
+- **Off by default:** a host turns it on with `clients.session_sliding: true` (the host application does). Off, nothing changes: a
   token expires `clients.token_ttl` after sign-in.
 - On: a token's `expiresAt` (as answered by `login` / `device/token`) is its **initial** expiry (`token_ttl`, at most
   `session_absolute_ttl`). A request that passes every check (account, credential, rate limit, family, scope, context,
@@ -629,7 +629,7 @@ Additive (Beacon Desktop request, Q-BD-6 option B). A 2.6 client changes nothing
 ```json
 {
   "clientType": "desktop",
-  "clientName": "Beacon Desktop",
+  "clientName": "Desktop client",
   "families": [
     {"family": "time", "scopes": ["timer:read", "timer:write"]},
     {"family": "chat", "scopes": ["chat:read", "chat:write"]}
@@ -673,7 +673,7 @@ device row.
 
 ## Changes in 2.5.1 (notification preview maximums)
 
-Additive (Beacon spec 267 C-1). `GET me/capabilities` ([2.4](#get-mecapabilities)) gains a `notifications` object when
+Additive (host application spec 267 C-1). `GET me/capabilities` ([2.4](#get-mecapabilities)) gains a `notifications` object when
 the host sets `client_api.capabilities.notifications_provider` (a `ClientNotificationCapabilitiesProviderInterface`).
 Every other field is unchanged; without a provider the response has no `notifications` key (2.5.0 shape).
 
@@ -824,10 +824,10 @@ totals from `TimerStopEvent` / `TimeEntryCreatedEvent`, must honour `isVoided()`
    no_active_timer` (no timer running, or a concurrent stop from another device won) and the usual errors; then there is
    nothing to void.
 
-## Changes in 2.4 (capabilities, Beacon spec 262)
+## Changes in 2.4 (capabilities, host application spec 262)
 
-Additive (Beacon spec 262 block B: the desktop shows only the modules the person can use on the web). One **module** is
-one scope family: `time`, and the host's families (Beacon: `chat`, `tasks`). Nothing changes for a v0.5 client until
+Additive (host application spec 262 block B: the desktop shows only the modules the person can use on the web). One **module** is
+one scope family: `time`, and the host's families (the host application: `chat`, `tasks`). Nothing changes for a v0.5 client until
 the host sets `client_api.capabilities.provider`.
 
 ### GET me/capabilities
@@ -835,7 +835,7 @@ the host sets `client_api.capabilities.provider`.
 ```http
 GET /api/time-track/v1/me/capabilities
 Authorization: Bearer <token of any registered family>
-X-Beacon-Context: org:<uuid>            (optional; the host's context header)
+X-App-Context: org:<uuid>            (optional; the host's context header)
 ```
 
 ```json
@@ -874,7 +874,7 @@ JSON Schema: [`schemas/capabilities.v1.json`](schemas/capabilities.v1.json).
 
 `module_forbidden` is answered by every route of the time API (also `GET me`) and by every family API that
 authenticates through `ClientFamilyTokenAuthenticator` (`ClientFamilyAuthentication::status()` 403, `body()` gives
-`module`). A family API with its own guard should answer the same shape (Beacon: ChatKit, TaskBoard).
+`module`). A family API with its own guard should answer the same shape (the host application: ChatKit, TaskBoard).
 
 ### Grants
 
@@ -899,7 +899,7 @@ authenticates through `ClientFamilyTokenAuthenticator` (`ClientFamilyAuthenticat
 
 ## Changes in 2.2 (scope families, contract v0.5)
 
-Additive (Beacon Desktop BD-2). A v0.4 client changes nothing: no `family` means `time`.
+Additive (the desktop client BD-2). A v0.4 client changes nothing: no `family` means `time`.
 
 - `POST device/code` `{clientType, clientName, scopes?, family?}`:
   - `family`: a registered scope family (`time`, or a host family such as `chat`). Omitted: derived from `scopes`, else
@@ -911,8 +911,8 @@ Additive (Beacon Desktop BD-2). A v0.4 client changes nothing: no `family` means
 - `POST device/token` and `POST login` answers add `scopeFamily` (`login` is always `time`).
 - Only a `time` token opens the routes of this API: a token of another family gets `403 insufficient_scope` on every
   route, `GET me` included. `POST logout` revokes a `time` token only (204 either way).
-- Tenant context (only when the host sets `client_api.context.policy`): send the context header (Beacon:
-  `X-Beacon-Context: personal` or `org:<uuid>`) on every request. A context you may not use (unknown, revoked, malformed)
+- Tenant context (only when the host sets `client_api.context.policy`): send the context header (the host application:
+  `X-App-Context: personal` or `org:<uuid>`) on every request. A context you may not use (unknown, revoked, malformed)
   answers `403 context_forbidden`; with `client_api.context.required`, no header answers `400 context_required`.
   `GET me` then adds `contexts` (`[{key, label}]`, the default first) and `context` (the key this request named, or
   null). Without a policy the header is ignored and the keys are absent.
@@ -1179,7 +1179,7 @@ timer on `entryId`) / `too_old`; `422 evidence_rejected`; `429` (6 per 10 minute
 
 Discard an uploaded screenshot of your own (soft delete, purged within 24 h by the host). Works whatever the policy says
 now — but only while the host has monitoring configured: once it is switched off every route, this one included, answers
-`404`, and the worker discards through the host's web page (Beacon Q6). `204`; `404 not_found` (unknown or not yours);
+`404`, and the worker discards through the host's web page (the host application Q6). `204`; `404 not_found` (unknown or not yours);
 `429` (6 per 10 minutes per token); `503`.
 
 ### POST monitoring/activity
@@ -1227,7 +1227,7 @@ Idempotency-Key: 5d2e…
 
 ## Changes in 1.22 (leave, spec 204)
 
-Additive, in the current contract version (no new path segment, no new scope; old clients ignore it). Beacon spec 204
+Additive, in the current contract version (no new path segment, no new scope; old clients ignore it). host application spec 204
 FR-029: the clients show *On leave until …* and send no timer or clock reminders on leave days. Requests, approvals,
 balances, the team calendar, iCal feeds and notifications stay on the web.
 
@@ -1279,7 +1279,7 @@ a reason, a comment, an attachment or a health detail, so none can reach a clien
 
 ## Changes in 1.21 (billable)
 
-Additive, in the current contract version (no new path segment, no new scope; old clients ignore it). Beacon decision
+Additive, in the current contract version (no new path segment, no new scope; old clients ignore it). The host application decision
 D-20261111-12. The TimeTrack Extension and TimeTrack Desktop pick the field up in their own releases.
 
 - **Read**: every entry object (`GET entries`, `GET export`, the `entry` of `timer/stop`, `timer/switch`, `POST
@@ -1523,7 +1523,7 @@ All additive: a 1.9 client keeps working unchanged; a 1.10 client detects a 1.9 
 
 | Layer | Owner | What | Lifetime |
 |---|---|---|---|
-| Credential | Host (Beacon: app password) | Created, named, listed and revoked by the user in the host | Until revoked |
+| Credential | Host (the host application: app password) | Created, named, listed and revoked by the user in the host | Until revoked |
 | Session token | Bundle (`ClientToken`) | Bearer the client holds, issued from a credential (`credentialId`, `scopes`, `issuedAt`); never listed on its own | `clients.token_ttl` |
 
 Every authenticated request runs the user checker on the token's user (since 1.29, `client_api.user_checker`) and asks
@@ -1831,7 +1831,7 @@ Poll every `interval` seconds with `{"deviceCode": "..."}`:
 `DeviceAuthorizationService` holds the logic (lookup by user code, approve, deny, CSRF token ids
 `nowo_time_track_device/<approve|deny>/<request id>`). The optional default page (`routes.device_verify`,
 `/tools/time-track/device`, `client_api.device_flow.default_page: true`) renders the UiKit form and show scaffolds:
-enter the code → client name, type, scopes, expiry → Approve / Deny. Hosts with their own page (Beacon: Account →
+enter the code → client name, type, scopes, expiry → Approve / Deny. Hosts with their own page (the host application: Account →
 Security → Time tracking apps, with 2FA re-auth) set `default_page: false` and `verification_uri`.
 
 ## Task details

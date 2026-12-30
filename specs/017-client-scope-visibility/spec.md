@@ -3,7 +3,7 @@
 **Feature Branch**: `feat/client-scope-visibility`  
 **Created**: 2026-12-24  
 **Status**: Implemented (2.16.0, unreleased)  
-**Input**: Beacon request 2026-12-23: a host hook that controls which scopes the device approval flow shows and grants
+**Input**: host application request 2026-12-23: a host hook that controls which scopes the device approval flow shows and grants
 (e.g. `chat:support` only for support agents).
 
 **Related docs**: [`docs/USAGE.md`](../../docs/USAGE.md#scopes-a-person-may-hold-216),

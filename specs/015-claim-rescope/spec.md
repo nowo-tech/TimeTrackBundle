@@ -2,9 +2,9 @@
 
 **Feature Branch**: `feat/2.11.0-claim-rescope`  
 **Created**: 2026-12-03  
-**Status**: Implemented (2.11.0, unreleased; FR-CR-005 per Beacon D1)  
-**Input**: Beacon request TT-CLAIM-RESCOPE (2026-12-03, needed for Beacon v1.201): with `timesheets.scope_provider` set,
-mapping a provider person to a user no longer hands over their imported hours; repro in Beacon
+**Status**: Implemented (2.11.0, unreleased; FR-CR-005 per the host application D1)  
+**Input**: host application request TT-CLAIM-RESCOPE (2026-12-03, needed for the host application v1.201): with `timesheets.scope_provider` set,
+mapping a provider person to a user no longer hands over their imported hours; repro in the host application
 `tests/Functional/TimeTrack/ImportedTaskTimeTest.php`.
 
 **Related docs**: [`docs/USAGE.md`](../../docs/USAGE.md#entries-with-no-user-115), [`docs/SECURITY.md`](../../docs/SECURITY.md),
@@ -13,9 +13,9 @@ mapping a provider person to a user no longer hands over their imported hours; r
 ## Gap (2.10)
 
 - A person with no account is imported with `ImportedTimeEntryPerson($ref, $name, $tenant)`: the entry has no owner and
-  the host's tenant scope (Beacon: the board's tenant key).
+  the host's tenant scope (the host application: the board's tenant key).
 - Once mapped, the host sends `ImportedTimeEntryClaim($user, $ref, $tenant)`. With a scope provider the writer computes
-  the claimant's scope as `scopeKeyForTask()` (Beacon: `org-<uuid>` / `user-<id>`), which differs from `$tenant`, so
+  the claimant's scope as `scopeKeyForTask()` (the host application: `org-<uuid>` / `user-<id>`), which differs from `$tenant`, so
   `transition()` refused the claim (`Mismatch`), and `move()` refused the row (`$row['scopeKey'] !== $scope`).
 
 ## Contract (additive; no BC break)
@@ -32,14 +32,14 @@ A claim re-scopes an entry when, all compared with PHP `===` (byte for byte, nev
    under at import (same tenant / board) and vouches for again in the claim;
 4. the target is the provider's `scopeKeyForTask($claimant, $task, $board)`: not null, usable (`ScopeKeys::isUsable()`),
    different from the stored one, and among `scopesFor($claimant)` (audit HM-M1, on the target);
-5. (audit ZHZ-M1, Beacon D4, fail closed) the target is in the host's allowed targets: `moveToUser()`'s
+5. (audit ZHZ-M1, the host application D4, fail closed) the target is in the host's allowed targets: `moveToUser()`'s
    `$allowedTargetScopes`, else `ImportedTimeEntryClaim::$allowedTargetScopes`; null or empty = never. The provider may
    key a claimant outside the board's tenant to a personal fallback: only the host knows which targets are allowed;
 6. (audit ZHZ-M1) when the provider's lookup (`TimesheetScopeLookupInterface`) knows the stored scope as a real scope,
    it is also among `scopesFor($claimant)` (the 2.10 rule). A bare import key, unknown to the lookup, relies on rule 3.
 
 Host contract: the claim's `scopeKey` authorises moving what is stored under it; the host claims or maps only for users
-entitled to that board's tenant and allows only the targets they are entitled to (Beacon: `org-<uuid>` for active
+entitled to that board's tenant and allows only the targets they are entitled to (the host application: `org-<uuid>` for active
 members with project access; a personal project's `user-<claimant>` for project members only; otherwise none).
 
 Why the target is the provider's: `planAndSave()` and `move()` use the claim's scope only when the provider answers
@@ -74,7 +74,7 @@ claimant's tenants, an unusable key.
 - Lock order unchanged: owner rows (id order) first, then entries (id order); a move locks entries only.
 - No state between calls (REQ-RUNTIME-003); the writer stays `readonly`.
 
-### FR-CR-005 Release re-scope on `moveToPerson()` (Beacon decision D1, 2026-12-03)
+### FR-CR-005 Release re-scope on `moveToPerson()` (the host application decision D1, 2026-12-03)
 
 Symmetric to FR-CR-001, so an unmapped person's rows are not left listable under the former user's key (an ownerless
 row's scope is who may list it). A row moves from its stored scope to the person's when all hold (PHP `===`):
@@ -100,7 +100,7 @@ row's scope is who may list it). A row moves from its stored scope to the person
 FR-CR-001/002/003 (claim) and FR-CR-005 (release). Every other path still leaves `scope_key` as it is (upsert of a
 user's or person's row in its own scope, `moveBetweenUsers()`, removals, voids).
 
-## Decisions (Beacon, 2026-12-03)
+## Decisions (the host application, 2026-12-03)
 
 - D1: the reverse re-scope (FR-CR-005), in 2.11.0.
 - D2: a deleted user's (`user:<id>`) row is never re-scoped.

@@ -3,7 +3,7 @@
 **Feature Branch**: `feat/2.3.0-extra-scopes`  
 **Created**: 2026-11-27  
 **Status**: Implemented (2.3.0, unreleased)  
-**Input**: Beacon request `docs/ops/BUNDLES-REQUESTS/2026-11-27-teams-calls.md` item 1 (spec 260 T001, *Chat video
+**Input**: host application request `docs/ops/BUNDLES-REQUESTS/2026-11-27-teams-calls.md` item 1 (spec 260 T001, *Chat video
 calls through Microsoft Teams*): the Microsoft OAuth helper asks for `OnlineMeetings.ReadWrite` on top of the calendar
 scope when the host enables it, with incremental consent, and the stored token exposes the granted scopes.
 
@@ -20,8 +20,8 @@ existed.
 
 ## User scenarios
 
-1. **First call of a connected person** (P1). Beacon allow-lists `OnlineMeetings.ReadWrite`. A person connected in
-   2.2 (calendar only) starts a call: Beacon sees `isGranted(stored, 'OnlineMeetings.ReadWrite') === false` and sends
+1. **First call of a connected person** (P1). The host application allow-lists `OnlineMeetings.ReadWrite`. A person connected in
+   2.2 (calendar only) starts a call: the host application sees `isGranted(stored, 'OnlineMeetings.ReadWrite') === false` and sends
    the person to `authorizationUrl(..., ['OnlineMeetings.ReadWrite'])`; Entra ID asks only for the new permission.
 2. **Refresh keeps the calendar working** (P1). The refresh asks only for the scopes in the stored grant. If the
    person removed the meeting permission, Entra ID's `consent_required` makes the helper retry with the calendar scopes

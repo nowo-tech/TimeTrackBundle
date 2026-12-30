@@ -3,22 +3,22 @@
 | Field | Value |
 |-------|-------|
 | Package | `nowo-tech/time-track-bundle` (`symfony-bundle`) |
-| Current audit | **1.27.0** (Unreleased, `feat/load-readiness`), 2026-11-15, load readiness (Beacon spec 239) — see [Re-audit 1.27](#re-audit-127-load-readiness-beacon-spec-239); **1.25.0** (Unreleased, `feat/host-timer-api`), 2026-11-13, host timer API and service accounts — see [Re-audit 1.25](#re-audit-125-host-timer-api-and-service-accounts); **1.23.0** (`feat/arch-001`), 2026-11-12, framework-free ports and the private entity manager — see [Re-audit 1.23](#re-audit-123-req-arch-001-ports-and-private-entity-manager); **1.22.0** (`feat/leave-spec-204`), 2026-11-12, client leave (spec 204) — see [Re-audit 1.22](#re-audit-122-client-leave-spec-204); **1.20.0** (`feat/calendar-oauth-app-provider`), 2026-11-11, runtime OAuth apps — see [Re-audit 1.20](#re-audit-120-runtime-calendar-oauth-apps); **1.19.0** (`feat/1.19-block1`), 2026-11-11, against REQ-RUNTIME-002 (kernel reset false) — see [Re-audit 1.19](#re-audit-119-req-runtime-002-kernel-reset-false) |
+| Current audit | **1.27.0** (Unreleased, `feat/load-readiness`), 2026-11-15, load readiness (host application spec 239) — see [Re-audit 1.27](#re-audit-127-load-readiness-host-application-spec-239); **1.25.0** (Unreleased, `feat/host-timer-api`), 2026-11-13, host timer API and service accounts — see [Re-audit 1.25](#re-audit-125-host-timer-api-and-service-accounts); **1.23.0** (`feat/arch-001`), 2026-11-12, framework-free ports and the private entity manager — see [Re-audit 1.23](#re-audit-123-req-arch-001-ports-and-private-entity-manager); **1.22.0** (`feat/leave-spec-204`), 2026-11-12, client leave (spec 204) — see [Re-audit 1.22](#re-audit-122-client-leave-spec-204); **1.20.0** (`feat/calendar-oauth-app-provider`), 2026-11-11, runtime OAuth apps — see [Re-audit 1.20](#re-audit-120-runtime-calendar-oauth-apps); **1.19.0** (`feat/1.19-block1`), 2026-11-11, against REQ-RUNTIME-002 (kernel reset false) — see [Re-audit 1.19](#re-audit-119-req-runtime-002-kernel-reset-false) |
 | First audit | `v1.3.3` / `d90eed2`, 2026-09-23 (findings W-01 … W-03 below) |
 | Method | Manual review of every service, listener, command and controller under `src/` (grep for `static`, mutable properties, `ResetInterface`, `exit` / `die`), Igor (`composer igor`), PHPStan with `nowo-tech/phpstan-frankenphp` `ruleset-classic` + `ruleset-worker`, and the many-request worker test |
 | **Verdict** | ✅ **Works with `FRANKENPHP_RESET_KERNEL=false`** — no service keeps request, user or tenant data; the one per-flush state is cleared by the bundle at every request, message and command boundary; the worker test passes with one kernel and two people in turn |
 
 ## Table of contents
 
-- [Re-audit 2.17 (season in GET me, Beacon spec 324)](#re-audit-217-season-in-get-me-beacon-spec-324)
-- [Re-audit 2.4 (client capabilities, Beacon spec 262)](#re-audit-24-client-capabilities-beacon-spec-262)
-- [Re-audit 2.2 (device-flow scope families, Beacon Desktop BD-2)](#re-audit-22-device-flow-scope-families-beacon-desktop-bd-2)
+- [Re-audit 2.17 (season in GET me, host application spec 324)](#re-audit-217-season-in-get-me-host-application-spec-324)
+- [Re-audit 2.4 (client capabilities, host application spec 262)](#re-audit-24-client-capabilities-host-application-spec-262)
+- [Re-audit 2.2 (device-flow scope families, the desktop client BD-2)](#re-audit-22-device-flow-scope-families-the-desktop-client-bd-2)
 - [Re-audit 1.37 (entry access by id)](#re-audit-137-entry-access-by-id)
-- [Re-audit 1.36 (entries without a task, Beacon spec 250)](#re-audit-136-entries-without-a-task-beacon-spec-250)
+- [Re-audit 1.36 (entries without a task, host application spec 250)](#re-audit-136-entries-without-a-task-host-application-spec-250)
 - [Re-audit 1.35 (read and personal-data ports)](#re-audit-135-read-and-personal-data-ports)
 - [Re-audit 2.0 (private entity manager only)](#re-audit-20-private-entity-manager-only)
 - [Re-audit 1.33 (host-flush probe, removed in 2.0)](#re-audit-133-host-flush-probe-removed-in-20)
-- [Re-audit 1.27 (load readiness, Beacon spec 239)](#re-audit-127-load-readiness-beacon-spec-239)
+- [Re-audit 1.27 (load readiness, host application spec 239)](#re-audit-127-load-readiness-host-application-spec-239)
 - [Re-audit 1.26 (activity monitoring, spec 199)](#re-audit-126-activity-monitoring-spec-199)
 - [Re-audit 1.25 (host timer API and service accounts)](#re-audit-125-host-timer-api-and-service-accounts)
 - [Re-audit 1.23 (REQ-ARCH-001 ports and private entity manager)](#re-audit-123-req-arch-001-ports-and-private-entity-manager)
@@ -41,7 +41,7 @@
 - [Usage recommendations in worker mode](#usage-recommendations-in-worker-mode)
 - [Re-audit triggers](#re-audit-triggers)
 
-## Re-audit 2.17 (season in GET me, Beacon spec 324)
+## Re-audit 2.17 (season in GET me, host application spec 324)
 
 - `ClientSeasonPresenter` is `final readonly` with only collaborators and configuration (the host source, the
   configured origin, the normalised allow-list, the clock, the logger). The source is asked on every successful
@@ -56,7 +56,7 @@
   20 rounds and each gets their own season only; `ClientSeasonPresenterTest::testWorkerModeOneInstanceServesEveryRequestAndUserOnItsOwn`
   (one instance, two users, two request origins); `ClientSeasonValueObjectsTest::testTheSeasonClassesAreImmutableAndStateless`.
 
-## Re-audit 2.4 (client capabilities, Beacon spec 262)
+## Re-audit 2.4 (client capabilities, host application spec 262)
 
 - `ClientCapabilitiesResolver` is `final readonly` with only collaborators (the host provider, the family registry, the
   context resolver, the logger): the provider is asked on every request (and once per family on `GET me/capabilities`),
@@ -68,7 +68,7 @@
 - Tests: `ClientCapabilitiesClientApiTest` runs the grant, revoke and restore sequence on one kernel without reboot
   (`disableReboot()`), and the answer follows the provider on each request.
 
-## Re-audit 2.2 (device-flow scope families, Beacon Desktop BD-2)
+## Re-audit 2.2 (device-flow scope families, the desktop client BD-2)
 
 - `DeviceScopeFamilyRegistry`, `ConfigDeviceScopeFamilyProvider`, `ClientContextResolver`, `ClientFamilyTokenAuthenticator`
   and `CurrentClientContext` are `final readonly` with only collaborators and configuration: the families are read from
@@ -91,7 +91,7 @@
 - Test: `EntryAccessByIdTestCase::testNothingIsKeptBetweenCalls` (two people in turn on one kernel, three rounds; with
   the private entity manager no bundle entity enters the host's manager).
 
-## Re-audit 1.36 (entries without a task, Beacon spec 250)
+## Re-audit 1.36 (entries without a task, host application spec 250)
 
 - `entries.allow_without_task` is a constructor `bool` of `TimerService` (container parameter): no per-request state.
 - The user's tenant scopes (a new start or entry without a task, `TeamAccessGuard::isWithinTenant()`, the listing rule
@@ -135,7 +135,7 @@ Scope: `Doctrine\TimeTrackHostFlushProbe` (registered only with `database.privat
 
 The probe is read-only: it never flushes, clears, closes, resets or detaches the application's manager.
 
-## Re-audit 1.27 (load readiness, Beacon spec 239)
+## Re-audit 1.27 (load readiness, host application spec 239)
 
 Scope: `Transaction\TimeTrackTransactionRunner`, `EventSubscriber\StorageFailureSubscriber`, `Doctrine\TimeTrackRows`,
 `Doctrine\RecoveringFlusher` and the write paths that now run on the runner. PHPStan with nowo-tech/phpstan-frankenphp
@@ -177,7 +177,7 @@ memory stays flat.
 ## Re-audit 1.25 (host timer API and service accounts)
 
 Scope: `Timer\HostTimerApi`, its value objects, `TimerService::startReplacing()`, the service-account policy port and the
-origin filter (Beacon spec 234).
+origin filter (host application spec 234).
 
 | Service | State | Verdict |
 |---------|-------|---------|
@@ -244,7 +244,7 @@ Scope: `client_api.leave_provider` — `ClientUserLeaveProviderInterface`, `Clie
 
 ## Re-audit 1.20 (runtime calendar OAuth apps)
 
-Scope: `calendar.oauth.app_provider` (Beacon request 2026-11-11) — `CalendarOAuthAppProviderInterface`,
+Scope: `calendar.oauth.app_provider` (host application request 2026-11-11) — `CalendarOAuthAppProviderInterface`,
 `CalendarOAuthApp`, `CalendarOAuthAppSource` (internal), `CalendarOAuthClients` and the changed Google / Microsoft OAuth
 helpers.
 

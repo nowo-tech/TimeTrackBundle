@@ -3,7 +3,7 @@
 **Feature Branch**: `feat/client-season-2170`  
 **Created**: 2026-12-26  
 **Status**: Implemented (2.17.0, unreleased)  
-**Input**: Beacon spec 324 (D-20261225-13, -14, -20), Beacon spec 327 (open keys); contract approved by the owner on
+**Input**: host application spec 324 (D-20261225-13, -14, -20), host application spec 327 (open keys); contract approved by the owner on
 2026-12-26 (Q-SE-1..6 as recommended, Revision 1 and the CLIENTS confirmation included).
 
 **Related docs**: [`docs/CLIENT-API.md`](../../docs/CLIENT-API.md#changes-in-217-season-in-get-me),

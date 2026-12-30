@@ -1,7 +1,7 @@
 # Meetings API (host guide, TimeTrack 1.14)
 
 `GET /api/time-track/me/meetings` gives TimeTrack clients (TimeTrack Desktop ≥ 0.6 reminders) the caller's **own**
-upcoming meetings, from **your** meeting read model. Contract: `timetrack-next` v1.1 §22; Beacon spec 210.
+upcoming meetings, from **your** meeting read model. Contract: `timetrack-next` v1.1 §22; host application spec 210.
 
 ## Table of contents
 
@@ -88,7 +88,7 @@ their message never leaves the bundle and only the exception class is logged.
 
 ## Reading the calendars in your sync
 
-Since 1.19 (Beacon request 2026-11-09) your sync does not need its own Google / Graph readers. Inject
+Since 1.19 (host application request 2026-11-09) your sync does not need its own Google / Graph readers. Inject
 `Nowo\TimeTrackBundle\Calendar\GoogleCalendarEventSource` and `MicrosoftCalendarEventSource` (both
 `CalendarReaderInterface`, registered even with `calendar.enabled: false`) and give them a `CalendarCredential` built
 from your stored access token:
@@ -143,7 +143,7 @@ if (!$batch->complete) {
 | Google | `calendar.events.readonly` | events and meetings of any calendar the user can read |
 | Google | `calendar.calendarlist.readonly` | `calendars()` (new for grants made only for suggestions) |
 | Microsoft | `offline_access` + `Calendars.ReadBasic` (default `calendar.microsoft_scope`) | everything but the body: task keys from **titles only**; the meeting `description` is empty |
-| Microsoft | `offline_access` + `Calendars.Read` (`calendar.microsoft_scope: Calendars.Read`) | also the body as text, for task keys in the description (Beacon spec 210 links a meeting to a task by the key in its description) |
+| Microsoft | `offline_access` + `Calendars.Read` (`calendar.microsoft_scope: Calendars.Read`) | also the body as text, for task keys in the description (host application spec 210 links a meeting to a task by the key in its description) |
 
 `calendar.microsoft_scope` drives both the reader (`body` is selected only with `Calendars.Read`) and the OAuth helper.
 Changing it does not widen existing grants: bump your consent version so users reconnect.
@@ -185,7 +185,7 @@ $oauth->revoke($token);                                         // best effort, 
 
 ### Extra Microsoft scopes (2.3)
 
-Since 2.3 (Beacon spec 260 T001) a host that calls Graph itself (for example `POST /me/onlineMeetings` for a Teams
+Since 2.3 (host application spec 260 T001) a host that calls Graph itself (for example `POST /me/onlineMeetings` for a Teams
 call) can ask for more delegated scopes on the **same** Microsoft connection. Allow-list them in
 `calendar.microsoft_extra_scopes` ([CONFIGURATION.md](CONFIGURATION.md#calendar-suggestions-114)); the default `[]`
 keeps every request exactly as in 2.2.

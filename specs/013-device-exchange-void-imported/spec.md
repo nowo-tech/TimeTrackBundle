@@ -3,8 +3,8 @@
 **Feature Branch**: `feat/2.9.0-device-exchange-void-imported`  
 **Created**: 2026-12-02  
 **Status**: Implemented (2.9.0, unreleased)  
-**Input**: CLIENTS request 2026-12-02 "device token exchange for Beacon Desktop families" (owner decision 02/12,
-idempotency agreed with CLIENTS the same day); Beacon spec 208 FR-017 / T017 "TT-VOID-IMPORTED" (owner rule "tracked time
+**Input**: CLIENTS request 2026-12-02 "device token exchange for the desktop client families" (owner decision 02/12,
+idempotency agreed with CLIENTS the same day); host application spec 208 FR-017 / T017 "TT-VOID-IMPORTED" (owner rule "tracked time
 is never deleted", D-20261126-10).
 
 **Related docs**: [`docs/CLIENT-API.md`](../../docs/CLIENT-API.md#changes-in-29-device-token-exchange),
