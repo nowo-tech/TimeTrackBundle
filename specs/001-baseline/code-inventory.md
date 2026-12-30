@@ -2,7 +2,7 @@
 
 **Baseline spec**: [`spec.md`](spec.md)  
 **Package**: `nowo-tech/time-track-bundle`  
-**Last audited**: 2026-12-17 (audit: the 14 files of 2.5–2.8 listed in "Files added after the last baseline review"; every `git ls-files src` file now has a row in one of the inventories); 2026-11-29 (2.5.0: the files of corrected and voided entries and their history are in [`009-correct-void-history`](../009-correct-void-history/code-inventory.md)); 2026-11-27 (2.2.0: the union of this inventory and those of specs [`002`](../002-client-api/code-inventory.md), [`005`](../005-time-subject-activity/code-inventory.md) and [`006`](../006-scope-families/code-inventory.md) maps every one of the 566 files of `git ls-files src`, checked path by path; 2026-11-25 (2.1.0: new files in [`005-time-subject-activity`](../005-time-subject-activity/code-inventory.md)); 2026-11-24 (2.0.0: removed 1.x files dropped, the Port/Internal shapes and RemovedPortsPass mapped; 1.41.0 monitoring files mapped; 2026-11-23 1.40.0 writes by id mapped; 2026-11-22 v1.37.0 files mapped; 2026-11-20 v1.31.0; full `src/` recount; units added since 1.2 mapped to semantic requirement IDs; 1.29 and 1.30 units added)
+**Last audited**: 2026-12-30 (2.17.1: this inventory alone lists every one of the 633 files once, including the 2.9 to 2.17 files); 2026-12-17 (audit: the 14 files of 2.5–2.8 listed in "Files added after the last baseline review"; every `git ls-files src` file now has a row in one of the inventories); 2026-11-29 (2.5.0: the files of corrected and voided entries and their history are in [`009-correct-void-history`](../009-correct-void-history/code-inventory.md)); 2026-11-27 (2.2.0: the union of this inventory and those of specs [`002`](../002-client-api/code-inventory.md), [`005`](../005-time-subject-activity/code-inventory.md) and [`006`](../006-scope-families/code-inventory.md) maps every one of the 566 files of `git ls-files src`, checked path by path; 2026-11-25 (2.1.0: new files in [`005-time-subject-activity`](../005-time-subject-activity/code-inventory.md)); 2026-11-24 (2.0.0: removed 1.x files dropped, the Port/Internal shapes and RemovedPortsPass mapped; 1.41.0 monitoring files mapped; 2026-11-23 1.40.0 writes by id mapped; 2026-11-22 v1.37.0 files mapped; 2026-11-20 v1.31.0; full `src/` recount; units added since 1.2 mapped to semantic requirement IDs; 1.29 and 1.30 units added)
 
 ## PHP classes (`src/**/*.php`)
 
@@ -702,15 +702,128 @@ The 2.5–2.8 files below were mapped in the feature specs ([`008`](../008-clien
 | `Timesheet/TimesheetScopeLookupInterface.php` | Timesheets on every path (2.8, [`012`](../012-timesheets-every-path/spec.md)): one scope by its key | FR-TS-003 |
 | `Repository/ScopeGuardTimesheetRepositoryInterface.php` | Timesheets on every path (2.8, [`012`](../012-timesheets-every-path/spec.md)): period lock of entries with no owner and no person reference | FR-REPO-004, FR-TS-003 |
 
+## Files mapped from the feature specs (completed 2026-12-30)
+
+The files below were mapped only in a feature inventory, or in none. They are listed here so that this table and the ones above cover every `git ls-files src` file once. Requirement IDs are defined in [`spec.md`](spec.md) (section "Feature requirement groups").
+
+| Source file | Spec section | Requirement IDs |
+| --- | --- | --- |
+| `Client/AllowAllClientScopeVisibility.php` | [`017`](../017-client-scope-visibility/spec.md) | FR-SV-001 |
+| `Client/AllowAllUpdateCredentialState.php` | Desktop update credential (2.12.0) | FR-UPD-004 |
+| `Client/ClientAllocationInput.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-008 |
+| `Client/ClientAllocationPresenter.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-007, FR-SUBJ-008 |
+| `Client/ClientCapabilitiesProviderInterface.php` | [`008`](../008-client-capabilities/spec.md) | FR-CAP-001 |
+| `Client/ClientCapabilitiesResolver.php` | [`008`](../008-client-capabilities/spec.md) | FR-CAP-002, FR-DX-001, FR-DX-002 |
+| `Client/ClientCapabilityRefusalReasonInterface.php` | [`013`](../013-device-exchange-void-imported/spec.md) | FR-DX-001, FR-DX-002 |
+| `Client/ClientContextOption.php` | [`006`](../006-scope-families/spec.md) | FR-FAM-007 |
+| `Client/ClientContextPolicyInterface.php` | [`006`](../006-scope-families/spec.md) | FR-FAM-007 |
+| `Client/ClientContextResolver.php` | [`006`](../006-scope-families/spec.md) | FR-FAM-007 |
+| `Client/ClientFamilyAuthentication.php` | [`006`](../006-scope-families/spec.md) | FR-CAP-006, FR-FAM-006 |
+| `Client/ClientFamilyCredentialMinterInterface.php` | [`006`](../006-scope-families/spec.md) | FR-FAM-005 |
+| `Client/ClientFamilyPrincipal.php` | [`006`](../006-scope-families/spec.md) | FR-FAM-006 |
+| `Client/ClientFamilyTokenAuthenticator.php` | [`006`](../006-scope-families/spec.md) | FR-FAM-006 |
+| `Client/ClientScopeVisibilityInterface.php` | [`017`](../017-client-scope-visibility/spec.md) | FR-SV-001 |
+| `Client/ClientScopeVisibilityResolver.php` | [`017`](../017-client-scope-visibility/spec.md) | FR-SV-004, FR-SV-008, FR-SV-009 |
+| `Client/ClientSeason.php` | [`018`](../018-client-season/spec.md) | FR-SE-002 |
+| `Client/ClientSeasonOrnament.php` | [`018`](../018-client-season/spec.md) | FR-SE-002 |
+| `Client/ClientSeasonPresenter.php` | [`018`](../018-client-season/spec.md) | FR-SE-003, FR-SE-004, FR-SE-005 |
+| `Client/ClientSeasonRules.php` | [`018`](../018-client-season/spec.md) | FR-SE-002 |
+| `Client/ClientSeasonScene.php` | [`018`](../018-client-season/spec.md) | FR-SE-002 |
+| `Client/ClientTokenCheck.php` | [`006`](../006-scope-families/spec.md) | FR-CAP-006, FR-FAM-004, FR-FAM-006 |
+| `Client/ClientUserSeasonSourceInterface.php` | [`018`](../018-client-season/spec.md) | FR-SE-001 |
+| `Client/ConfigDeviceScopeFamilyProvider.php` | [`006`](../006-scope-families/spec.md) | FR-DP-001, FR-FAM-002 |
+| `Client/CurrentClientContext.php` | [`006`](../006-scope-families/spec.md) | FR-FAM-007 |
+| `Client/DesktopUpdateCredentialIssuerInterface.php` | Desktop update credential (2.12.0) | FR-UPD-003 |
+| `Client/DesktopUpdateCredentials.php` | Desktop update credential (2.12.0) | FR-UPD-001, FR-UPD-002 |
+| `Client/DeviceCredentialRequest.php` | [`006`](../006-scope-families/spec.md) | FR-FAM-001, FR-FAM-005 |
+| `Client/DeviceScopeFamily.php` | [`006`](../006-scope-families/spec.md) | FR-DP-001, FR-FAM-001 |
+| `Client/DeviceScopeFamilyProviderInterface.php` | [`006`](../006-scope-families/spec.md) | FR-FAM-002 |
+| `Client/DeviceScopeFamilyRegistry.php` | [`006`](../006-scope-families/spec.md) | FR-FAM-002, FR-FAM-003 |
+| `Client/DeviceScopeRequest.php` | [`006`](../006-scope-families/spec.md) | FR-FAM-001, FR-FAM-003 |
+| `Client/DeviceSessionCascade.php` | [`013`](../013-device-exchange-void-imported/spec.md) | FR-DL-002, FR-DX-003 |
+| `Client/OrphanedCredentialRevokerInterface.php` | [`006`](../006-scope-families/spec.md) | FR-FAM-005 |
+| `Client/UpdateCredentialStateInterface.php` | Desktop update credential (2.12.0) | FR-UPD-004 |
+| `Command/CheckAllocationCommand.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-005 |
+| `Controller/TimeTrackClientAllocationApiController.php` | [`005`](../005-time-subject-activity/spec.md) | FR-FAM-008, FR-SUBJ-008 |
+| `DependencyInjection/Compiler/ClientSeasonSourcePass.php` | [`018`](../018-client-season/spec.md) | FR-SE-001 |
+| `DependencyInjection/Compiler/ScopeFamilyMinterPass.php` | [`006`](../006-scope-families/spec.md) | FR-DP-002, FR-DP-003, FR-DP-005, FR-DX-001, FR-DX-002, FR-FAM-005 |
+| `DependencyInjection/Compiler/TimeSubjectProvidersPass.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-002 |
+| `Doctrine/RevisionTexts.php` | [`009`](../009-correct-void-history/spec.md) | FR-CV-008, FR-CV-010 |
+| `Dto/ClientUpdaterAccess.php` | Desktop update credential (2.12.0) | FR-UPD-004 |
+| `Dto/IssuedUpdateCredential.php` | Desktop update credential (2.12.0) | FR-UPD-003 |
+| `Entity/TimeEntryRevision.php` | [`009`](../009-correct-void-history/spec.md) | FR-CV-001 |
+| `Enum/DeviceFamilyExchange.php` | [`016`](../016-device-family-exchange-policy/spec.md) | FR-DP-001 |
+| `Enum/EntryChangeChannel.php` | [`009`](../009-correct-void-history/spec.md) | FR-CV-002 |
+| `Enum/EntryRevisionKind.php` | [`009`](../009-correct-void-history/spec.md) | FR-CV-001 |
+| `Event/ImportedTimeEntriesVoidAccessCheckEvent.php` | [`013`](../013-device-exchange-void-imported/spec.md) | FR-VI-002 |
+| `Event/ImportedTimeEntriesVoidedEvent.php` | [`013`](../013-device-exchange-void-imported/spec.md) | FR-VI-002 |
+| `Event/TimeEntryUnallocatedEvent.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-009 |
+| `Event/TimeEntryUnvoidedEvent.php` | [`009`](../009-correct-void-history/spec.md) | FR-CV-004, FR-VI-001 |
+| `Event/TimeEntryVoidedEvent.php` | [`009`](../009-correct-void-history/spec.md) | FR-CV-004, FR-VI-001 |
+| `Event/TimerAllocatedEvent.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-009 |
+| `Exception/DeviceAuthorizationRefusedException.php` | [`006`](../006-scope-families/spec.md) | FR-CAP-004, FR-DP-004, FR-DP-006, FR-FAM-003, FR-FAM-005 |
+| `Exception/DeviceConfirmationsChangedException.php` | Explicit confirmation (2.14.0, [`016`](../016-device-family-exchange-policy/spec.md)) | FR-DP-006 |
+| `Exception/DeviceExchangeRefusedException.php` | [`013`](../013-device-exchange-void-imported/spec.md) | FR-DX-001, FR-DX-002 |
+| `Exception/TimeAllocationException.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-003 |
+| `Exception/TimeAllocationRequiredException.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-004 |
+| `Exception/TimeEntryVoidRefusedException.php` | [`009`](../009-correct-void-history/spec.md) | FR-CV-002, FR-VI-001 |
+| `Import/ImportedTimeEntryCriteria.php` | [`013`](../013-device-exchange-void-imported/spec.md) | FR-VI-002 |
+| `Import/ImportedTimeEntryVoidResult.php` | [`013`](../013-device-exchange-void-imported/spec.md) | FR-VI-002 |
+| `Query/AllocationFilter.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-006 |
+| `Query/ConnectedClientDevicesQueryInterface.php` | [`006`](../006-scope-families/spec.md) | FR-FAM-009 |
+| `Query/ConnectedDeviceView.php` | [`006`](../006-scope-families/spec.md) | FR-FAM-009 |
+| `Query/TimeEntryGroupKey.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-006 |
+| `Query/TimeEntryGrouping.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-006 |
+| `Query/TimeEntryTotal.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-006 |
+| `Query/TimeEntryTotals.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-006 |
+| `Query/TimeEntryTotalsQueryInterface.php` | [`005`](../005-time-subject-activity/spec.md) | FR-CV-005, FR-SUBJ-006 |
+| `Repository/DeviceClientTokenRepositoryInterface.php` | [`013`](../013-device-exchange-void-imported/spec.md) | FR-DX-002, FR-DX-003 |
+| `Repository/DoctrineOrmTimeEntryRevisionRepository.php` | [`009`](../009-correct-void-history/spec.md) | FR-CV-001, FR-CV-003 |
+| `Repository/ImportedTimeEntryRescopingOwnerRepositoryInterface.php` | [`015`](../015-claim-rescope/spec.md) | FR-CR-002, FR-CR-003 |
+| `Repository/ImportedTimeEntryVoidStoreInterface.php` | [`013`](../013-device-exchange-void-imported/spec.md) | FR-VI-002 |
+| `Repository/LockingCredentialClientTokenRepositoryInterface.php` | [`014`](../014-device-scoped-lock/spec.md) | FR-DL-004 |
+| `Repository/LockingDeviceClientTokenRepositoryInterface.php` | [`014`](../014-device-scoped-lock/spec.md) | FR-DL-002 |
+| `Repository/TimeEntryRevisionRepositoryInterface.php` | [`009`](../009-correct-void-history/spec.md) | FR-CV-001, FR-CV-003 |
+| `Repository/TransactionStateClientTokenRepositoryInterface.php` | Desktop update credential (2.12.0) | FR-UPD-005 |
+| `Repository/UpdateCredentialClientTokenRepositoryInterface.php` | Desktop update credential (2.12.0) | FR-UPD-005 |
+| `Resources/config/doctrine/TimeEntryRevision.orm.xml` | [`009`](../009-correct-void-history/spec.md) | FR-CV-001 |
+| `Resources/views/components/_entry_marks.html.twig` | [`009`](../009-correct-void-history/spec.md) | FR-CV-007 |
+| `Resources/views/time_track/entry_history.html.twig` | [`009`](../009-correct-void-history/spec.md) | FR-CV-007 |
+| `Revision/EntryChangeSet.php` | [`009`](../009-correct-void-history/spec.md) | FR-CV-001, FR-CV-003 |
+| `Service/DeviceFamilyExchangeService.php` | [`013`](../013-device-exchange-void-imported/spec.md) | FR-DL-003, FR-DP-002, FR-DP-003, FR-DP-005, FR-DX-001, FR-DX-002, FR-SV-006 |
+| `Service/ImportedTimeEntryVoidService.php` | [`013`](../013-device-exchange-void-imported/spec.md) | FR-VI-002 |
+| `Service/TimeEntryHistory.php` | [`009`](../009-correct-void-history/spec.md) | FR-CV-007 |
+| `Service/TimeEntryVoidService.php` | [`009`](../009-correct-void-history/spec.md) | FR-CV-002, FR-VI-001 |
+| `Subject/ActivityType.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-001 |
+| `Subject/ActivityTypeCatalog.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-002 |
+| `Subject/ActivityTypeList.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-001 |
+| `Subject/ActivityTypeProviderInterface.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-002 |
+| `Subject/AllocationGuard.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-003 |
+| `Subject/AllocationLabeler.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-007 |
+| `Subject/AllocationLabels.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-007 |
+| `Subject/EmptySubjectProviders.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-002 |
+| `Subject/ScopeTimeSubjectProvider.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-002 |
+| `Subject/ScopedSubjectLabels.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-007 |
+| `Subject/TimeAllocation.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-001, FR-SUBJ-004 |
+| `Subject/TimeAllocationPatch.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-001, FR-SUBJ-004 |
+| `Subject/TimeSubjectContext.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-001 |
+| `Subject/TimeSubjectLabel.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-001, FR-SUBJ-007 |
+| `Subject/TimeSubjectLabelResolver.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-007 |
+| `Subject/TimeSubjectLabels.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-001 |
+| `Subject/TimeSubjectProviderInterface.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-002 |
+| `Subject/TimeSubjectRef.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-001 |
+| `Subject/TimeSubjectRegistry.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-002 |
+| `Subject/TimeSubjectSearch.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-001 |
+| `Support/ClientName.php` | [`016`](../016-device-family-exchange-policy/spec.md) | FR-DP-008 |
+
 ## Coverage summary
 
 Every file tracked under `src/` (PHP classes, Twig views, XML mapping, YAML config, translations) has one row above.
 
 | Category | Files | Mapped |
 | --- | ---: | ---: |
-| PHP classes (`src/**/*.php`) | 493 | 493 |
-| Other production files (Twig, XML mapping, YAML, translations) | 33 | 33 |
-| **Total production sources** | **526** | **526** |
+| PHP classes (`src/**/*.php`) | 597 | 597 |
+| Other production files (Twig, XML mapping, YAML, translations) | 36 | 36 |
+| **Total production sources** | **633** | **633** |
 
-Coverage at 2.2.0 (2026-11-27): `git ls-files src | wc -l` → **566**, all mapped across the four inventories (this file lists 512 of them; the 2.1.0 files are in 005 and the 2.2.0 scope-family files in 006, a few files appear in more than one). Audit command, 2.0.0 figure: `git ls-files src | wc -l` → 512 at 2.0.0 (the removed 1.x files dropped, the internal port shapes mapped; 515 at 1.41.0, refreshed with the monitoring privacy decisions D4, D9,
-D11; the 1.38–1.39 files are mapped too).
+Audit command (2.17.1, 2026-12-30): `git ls-files src | wc -l` → 633.
