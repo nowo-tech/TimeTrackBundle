@@ -4,7 +4,7 @@
 **Created**: 2026-12-01  
 **Status**: Implemented (2.8.0, unreleased)  
 **Input**: host application spec 273 block B (T001), owner decision D-20261201-25 (timesheets on every write path: TT-1, TT-2,
-TT-6) and the the desktop client request D-20261201-24 (TT-3, TT-4); queued follow-ups of audit ZGG (TimeTrack 2.7.1).
+TT-6) and the desktop client request D-20261201-24 (TT-3, TT-4); queued follow-ups of audit ZGG (TimeTrack 2.7.1).
 TB-1 (*Log time* into TimeTrack) belongs to TaskBoardBundle.
 
 **Related docs**: [`docs/WORKING-TIME.md`](../../docs/WORKING-TIME.md#periods-per-scope),
