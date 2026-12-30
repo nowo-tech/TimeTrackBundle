@@ -9,6 +9,7 @@ All options under `nowo_time_track` in `config/packages/nowo_time_track.yaml`.
 - [Routes (REQ-SF-004)](#routes-req-sf-004)
 - [Reports (REQ-PERF-001)](#reports-req-perf-001)
 - [Web UI and templates (REQ-UI-001 / REQ-UI-003)](#web-ui-and-templates-req-ui-001--req-ui-003)
+  - [Removed `templates.*` keys (2.0)](#removed-templates-keys-20)
 - [FormKit profile (REQ-TWIG-005)](#formkit-profile-req-twig-005)
 - [Clients (extension + desktop)](#clients-extension--desktop)
   - [Session runtime settings (2.7.0, REQ-RUNTIME-004)](#session-runtime-settings-270-req-runtime-004)

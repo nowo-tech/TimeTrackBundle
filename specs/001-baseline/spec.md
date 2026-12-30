@@ -252,11 +252,78 @@ As an integrator with TaskBoardBundle, I wire `TaskProviderInterface` and `TeamC
 - **FR-DTO-003**: `BackdateLimits`, `ClampedTime`, `TimeEntryView`.
 - **FR-ENUM-002**, **FR-EVT-004**, **FR-EXC-002**: the enums, events and exceptions not owned by a subsystem above.
 
+### Feature requirement groups
+
+One line per requirement used by [`code-inventory.md`](code-inventory.md) whose full text is in a feature spec.
+
+- **FR-CAP-001** ([spec 008](../008-client-capabilities/spec.md)): Host port `ClientCapabilitiesProviderInterface::canUse(TimeTrackUserRef, string $scopeFamily, ?string $context): bool`.
+- **FR-CAP-002** ([spec 008](../008-client-capabilities/spec.md)): `ClientCapabilitiesResolver` (internal): `isEnforced()`, `isRegistered()`, `canUse()` (true without a provider, fail closed), `capabilitiesOf()` (`modules` with `time`, `chat`, `tasks` always present.
+- **FR-CAP-004** ([spec 008](../008-client-capabilities/spec.md)): Device flow grant check: default page (not shown, denied at once, reason `scope_family_not_granted`), `approve()` under the lock (`DeviceAuthorizationRefusedException::FAMILY_NOT_GRANTED`), the exchange, `isGrantableTo()` for host pages, `deny()` audit reason.
+- **FR-CAP-006** ([spec 008](../008-client-capabilities/spec.md)): Per-request module check in `ClientApiGuard` (time routes and `ClientFamilyTokenAuthenticator`): `403 module_forbidden` + `module`, audited, token kept.
+- **FR-CR-002** ([spec 015](../015-claim-rescope/spec.md)): Upsert path.
+- **FR-CR-003** ([spec 015](../015-claim-rescope/spec.md)): `moveToUser()` path.
+- **FR-CV-001** ([spec 009](../009-correct-void-history/spec.md)): Entry columns `voided_at`, `voided_by`, `void_reason`, `corrected_at`, `corrected_by`, `correction_count`.
+- **FR-CV-002** ([spec 009](../009-correct-void-history/spec.md)): `TimeEntryVoidService` (public): `voidOwn()`, `unvoidOwn()` (client API), `void()`, `unvoid()` (host), refusals `TimeEntryVoidRefusedException`, period lock `WriteKind::Edit`, one unit under the owner's lock.
+- **FR-CV-003** ([spec 009](../009-correct-void-history/spec.md)): `TimeEntryOperationsInterface::correct()` marks the entry and appends a revision in the same unit.
+- **FR-CV-004** ([spec 009](../009-correct-void-history/spec.md)): Events: `TimeEntryCorrectedEvent` (+ ChangeSet, actor, channel, reason, correlation id), `TimeEntryVoidedEvent`, `TimeEntryUnvoidedEvent`.
+- **FR-CV-005** ([spec 009](../009-correct-void-history/spec.md)): Totals exclude voided entries: timesheet snapshot, week grid, worked time / balance, task effort, read port `totalSeconds()` / `totals()`, overlap check, backdate clamp.
+- **FR-CV-007** ([spec 009](../009-correct-void-history/spec.md)): Web UI: badges on the reports page and the week grid (`history_url` option, approver notice) and the history page `nowo_time_track_entry_history`.
+- **FR-CV-008** ([spec 009](../009-correct-void-history/spec.md)): Personal data: erasure clears revision actors (`revisionActorsErased`).
+- **FR-CV-010** ([spec 009](../009-correct-void-history/spec.md)): (audit ZEL): `client_api.corrections.enabled`.
+- **FR-DL-002** ([spec 014](../014-device-scoped-lock/spec.md)): Device-scoped locking read.
+- **FR-DL-003** ([spec 014](../014-device-scoped-lock/spec.md)): Exchange path unchanged.
+- **FR-DL-004** ([spec 014](../014-device-scoped-lock/spec.md)): Credential-scoped locking read of `revokeByCredential()` (2.10.1, audit ZHS-1).
+- **FR-DP-001** ([spec 016](../016-device-family-exchange-policy/spec.md)): The setting.
+- **FR-DP-002** ([spec 016](../016-device-family-exchange-policy/spec.md)): The exchange.
+- **FR-DP-003** ([spec 016](../016-device-family-exchange-policy/spec.md)): Every other way to a token.
+- **FR-DP-004** ([spec 016](../016-device-family-exchange-policy/spec.md)): Approval page.
+- **FR-DP-005** ([spec 016](../016-device-family-exchange-policy/spec.md)): Worker mode and concurrency (REQ-RUNTIME-002, REQ-RUNTIME-003).
+- **FR-DP-006** ([spec 016](../016-device-family-exchange-policy/spec.md)): Explicit confirmation (audit ZOD-M1).
+- **FR-DP-008** ([spec 016](../016-device-family-exchange-policy/spec.md)): The requester's name (audit ZOD-L3).
+- **FR-DX-001** ([spec 013](../013-device-exchange-void-imported/spec.md)): Device token exchange.
+- **FR-DX-002** ([spec 013](../013-device-exchange-void-imported/spec.md)): Security of the exchange.
+- **FR-DX-003** ([spec 013](../013-device-exchange-void-imported/spec.md)): Device cascade.
+- **FR-FAM-001** ([spec 006](../006-scope-families/spec.md)): Value objects `DeviceScopeFamily`, `DeviceScopeRequest`, `DeviceCredentialRequest`, `ClientContextOption`, `ClientFamilyPrincipal`, `ClientFamilyAuthentication`, validated on construction.
+- **FR-FAM-002** ([spec 006](../006-scope-families/spec.md)): Port `DeviceScopeFamilyProviderInterface` (tagged), config provider, `DeviceScopeFamilyRegistry` (time first, one owner per key and scope, deny by default).
+- **FR-FAM-003** ([spec 006](../006-scope-families/spec.md)): `device/code` `family` + one family per request + device-key link through a valid Bearer token.
+- **FR-FAM-004** ([spec 006](../006-scope-families/spec.md)): Tokens and device requests store family, device key (and client name).
+- **FR-FAM-005** ([spec 006](../006-scope-families/spec.md)): `ClientFamilyCredentialMinterInterface` and the family-aware internal issuer.
+- **FR-FAM-006** ([spec 006](../006-scope-families/spec.md)): `ClientFamilyTokenAuthenticator` for other bundles' APIs (same checks, family, scope, context, revoke).
+- **FR-FAM-007** ([spec 006](../006-scope-families/spec.md)): Tenant context: `ClientContextPolicyInterface`, `ClientContextResolver`, `CurrentClientContext`, configurable header, `me.contexts` / `me.context`, CORS.
+- **FR-FAM-008** ([spec 006](../006-scope-families/spec.md)): Audit per family (`ClientApiEvent::$scopeFamily`).
+- **FR-FAM-009** ([spec 006](../006-scope-families/spec.md)): Connected devices read port and views with the family.
+- **FR-SE-001** ([spec 018](../018-client-season/spec.md)): Port: `Client\ClientUserSeasonSourceInterface::seasonFor(TimeTrackUserRef, string $locale, ?string $context): ?ClientSeason`, wired by `client_api.season.provider` (null = off).
+- **FR-SE-002** ([spec 018](../018-client-season/spec.md)): Value objects: (final readonly, checks in the constructors, `InvalidArgumentException`): `ClientSeason{key, scene, greeting, greetingAnonymous, validUntil, ornament?}`, `ClientSeasonScene{url, width, height, alt}`, `ClientSeasonOrnament{key, url}`.
+- **FR-SE-003** ([spec 018](../018-client-season/spec.md)): URL rule: (per request): root-relative path (single leading `/`, no `..` segment also percent-encoded, no fragment) sent absolute on `client_api.task_url.origin`, else the request origin (https only).
+- **FR-SE-004** ([spec 018](../018-client-season/spec.md)): Horizon: `validUntil` ≤ now → omitted (debug).
+- **FR-SE-005** ([spec 018](../018-client-season/spec.md)): Failure policy: source throws → key omitted, 200, one warning with the exception class only.
+- **FR-SUBJ-001** ([spec 005](../005-time-subject-activity/spec.md)): Value objects `TimeSubjectRef`, `TimeSubjectContext`, `TimeSubjectLabel(s)`, `TimeSubjectSearch`, `ActivityType`, `ActivityTypeList`, `TimeAllocation`, `TimeAllocationPatch`, framework-free, validated on construction.
+- **FR-SUBJ-002** ([spec 005](../005-time-subject-activity/spec.md)): Ports `TimeSubjectProviderInterface` (tagged, one per type) and `ActivityTypeProviderInterface` (single slot).
+- **FR-SUBJ-003** ([spec 005](../005-time-subject-activity/spec.md)): Allocation checks (`AllocationGuard`) on every write path before the owner's lock.
+- **FR-SUBJ-004** ([spec 005](../005-time-subject-activity/spec.md)): Write paths: timer start / start-replacing / switch / stop / idle reassign / allocate, manual entries, corrections, `HostTimerApi`.
+- **FR-SUBJ-005** ([spec 005](../005-time-subject-activity/spec.md)): Schema (three exact-key columns on entries and timers, two tenant indexes), reference SQL and the read-only `check-allocation` command.
+- **FR-SUBJ-006** ([spec 005](../005-time-subject-activity/spec.md)): Reads: criteria filters, totals port, views and records with subject / activity type, version token.
+- **FR-SUBJ-007** ([spec 005](../005-time-subject-activity/spec.md)): Masking with `canRead` on every bundle read surface (client API, CSV, web UI, GDPR export).
+- **FR-SUBJ-008** ([spec 005](../005-time-subject-activity/spec.md)): Client API v0.4 (`GET me` features, allocation bodies, `timer/allocate`, `subjects/search`, `activity-types`, errors, audit `subject_allocated`), no new client scope.
+- **FR-SUBJ-009** ([spec 005](../005-time-subject-activity/spec.md)): Events `TimerAllocatedEvent`, `TimeEntryUnallocatedEvent`.
+- **FR-SV-001** ([spec 017](../017-client-scope-visibility/spec.md)): The port.
+- **FR-SV-004** ([spec 017](../017-client-scope-visibility/spec.md)): Fail closed.
+- **FR-SV-006** ([spec 017](../017-client-scope-visibility/spec.md)): Device token exchange (owner 2026-12-24).
+- **FR-SV-008** ([spec 017](../017-client-scope-visibility/spec.md)): Shared ask.
+- **FR-SV-009** ([spec 017](../017-client-scope-visibility/spec.md)): Audit ZPK fixes.
+- **FR-UPD-001** (2.12.0): `DesktopUpdateCredentials` (opt-in `client_api.update_credential.enabled`): a per-device secret issued with a desktop `time` sign-in, stored as SHA-256 only, rotated at each sign-in; it opens only the host's desktop updater route.
+- **FR-UPD-002** (2.12.0): Revocation of update credentials: with the device, the sign-in credential, all sessions of the person, the account, from the device list or by the client; a sign-out keeps it.
+- **FR-UPD-003** (2.12.0): `DesktopUpdateCredentialIssuerInterface::issueForSession()` for host-owned desktop sign-in routes, answering `Dto\IssuedUpdateCredential`.
+- **FR-UPD-004** (2.12.0): `ClientApiGuard::authenticateUpdater()` answers `Dto\ClientUpdaterAccess`; optional host check `UpdateCredentialStateInterface` (default `AllowAllUpdateCredentialState`).
+- **FR-UPD-005** (2.12.0): Optional token store capabilities `UpdateCredentialClientTokenRepositoryInterface` (cap per person) and `TransactionStateClientTokenRepositoryInterface` (open transaction of the caller).
+- **FR-VI-001** ([spec 013](../013-device-exchange-void-imported/spec.md)): Void one imported entry.
+- **FR-VI-002** ([spec 013](../013-device-exchange-void-imported/spec.md)): Void in bulk.
+
 ---
 
 ## Success Criteria
 
-- **SC-001**: 458/458 production files mapped in [`code-inventory.md`](code-inventory.md).
+- **SC-001**: 633/633 production files mapped in [`code-inventory.md`](code-inventory.md).
 - **SC-002**: Documented routes match `Configuration` defaults and route loader.
 - **SC-003**: PHPUnit + PHPStan pass; demo timer flow works with TaskBoard.
 - **SC-004**: Client API returns 409 on double-start and 401 on invalid token.
