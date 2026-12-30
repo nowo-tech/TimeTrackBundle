@@ -257,7 +257,7 @@ As an integrator with TaskBoardBundle, I wire `TaskProviderInterface` and `TeamC
 One line per requirement used by [`code-inventory.md`](code-inventory.md) whose full text is in a feature spec.
 
 - **FR-CAP-001** ([spec 008](../008-client-capabilities/spec.md)): Host port `ClientCapabilitiesProviderInterface::canUse(TimeTrackUserRef, string $scopeFamily, ?string $context): bool`.
-- **FR-CAP-002** ([spec 008](../008-client-capabilities/spec.md)): `ClientCapabilitiesResolver` (internal): `isEnforced()`, `isRegistered()`, `canUse()` (true without a provider, fail closed), `capabilitiesOf()` (`modules` with `time`, `chat`, `tasks` always present.
+- **FR-CAP-002** ([spec 008](../008-client-capabilities/spec.md)): `ClientCapabilitiesResolver` (internal): `isEnforced()`, `isRegistered()`, `canUse()` (true without a provider, fail closed), `capabilitiesOf()` (`modules` with `time`, `chat`, `tasks` always present).
 - **FR-CAP-004** ([spec 008](../008-client-capabilities/spec.md)): Device flow grant check: default page (not shown, denied at once, reason `scope_family_not_granted`), `approve()` under the lock (`DeviceAuthorizationRefusedException::FAMILY_NOT_GRANTED`), the exchange, `isGrantableTo()` for host pages, `deny()` audit reason.
 - **FR-CAP-006** ([spec 008](../008-client-capabilities/spec.md)): Per-request module check in `ClientApiGuard` (time routes and `ClientFamilyTokenAuthenticator`): `403 module_forbidden` + `module`, audited, token kept.
 - **FR-CR-002** ([spec 015](../015-claim-rescope/spec.md)): Upsert path.
