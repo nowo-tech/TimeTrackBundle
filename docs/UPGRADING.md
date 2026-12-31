@@ -3,6 +3,7 @@
 ## Table of contents
 
 - [Unreleased](#unreleased)
+- [To 2.17.2](#to-2172)
 - [To 2.17.1](#to-2171)
 - [To 2.17.0](#to-2170)
 - [To 2.16.0](#to-2160)
@@ -161,6 +162,14 @@
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
 
 ## Unreleased
+
+## To 2.17.2
+
+From **2.17.1**:
+
+```bash
+composer update nowo-tech/time-track-bundle
+```
 
 From **2.17.1**. No database schema change. Nothing to do when `security.allow_unauthenticated`,
 `security.manager_can_view_entries`, `clients.login_rate_limit.*` and the switches of the last table are unset, literals or a
