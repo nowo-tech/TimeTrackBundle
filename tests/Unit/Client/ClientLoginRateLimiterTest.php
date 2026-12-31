@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Nowo\TimeTrackBundle\Tests\Unit\Client;
 
+use InvalidArgumentException;
 use Nowo\TimeTrackBundle\Client\ClientLoginRateLimiter;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
 
@@ -40,9 +42,20 @@ final class ClientLoginRateLimiterTest extends TestCase
         self::assertFalse($limiter->isLimited('1.1.1.1', 'user'));
     }
 
-    public function testZeroMaxAttemptsNeverLimits(): void
+    #[TestWith([0, null, null, 'max_attempts must'])]
+    #[TestWith([-1, null, null, 'max_attempts must'])]
+    #[TestWith([2, -1, null, 'max_attempts_per_ip must'])]
+    #[TestWith([2, null, -1, 'max_attempts_per_username must'])]
+    public function testABudgetBelowOneIsRefused(int $attempts, ?int $perIp, ?int $perUsername, string $message): void
     {
-        $limiter = new ClientLoginRateLimiter(new ArrayAdapter(), 0, 300, true);
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage($message);
+        new ClientLoginRateLimiter(new ArrayAdapter(), $attempts, 300, true, $perIp, $perUsername);
+    }
+
+    public function testBudgetsDoNotMatterWhenTheLimitIsOff(): void
+    {
+        $limiter = new ClientLoginRateLimiter(new ArrayAdapter(), 0, 300, false);
 
         $limiter->registerFailedAttempt('1.1.1.1', 'user');
         self::assertFalse($limiter->isLimited('1.1.1.1', 'user'));

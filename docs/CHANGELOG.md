@@ -370,6 +370,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`security.allow_unauthenticated` takes a literal value.** It chooses the access checker while the container is
+  built, so the value of an environment variable (`%env(bool:NAME)%`) was not taken into account. The build now stops
+  with a message that names the option. A literal, or a `%parameter%` that holds a literal, works as before. See
+  [UPGRADING](UPGRADING.md#unreleased).
+- **`security.manager_can_view_entries` and the numbers of `clients.login_rate_limit` as an environment variable** follow
+  the variable at run time. Before, the container did not build (`Environment variables "bool:NAME" are never used`) or,
+  when the application used the same expression somewhere else, the value of the variable was not taken into account.
+  `max_attempts`, `max_attempts_per_ip` and `max_attempts_per_username` below 1 are refused when the limiter is created.
+
+- **`clients.enabled`, `client_api.device_flow.enabled`, `timesheets.enabled`, `timesheets.audit_blocked_edits`,
+  `working_time.enabled` and `imports.voidable` take a literal value** for the same reason: with an environment variable the
+  build now stops with a message that names the option.
+
+### Documentation
+
+- CONFIGURATION.md says which of these options accept an environment variable.
+
 ## [2.17.1] - 2026-12-26
 
 ### Changed (2.17.1, unreleased)

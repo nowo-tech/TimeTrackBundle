@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\TimeTrackBundle\Client;
 
+use InvalidArgumentException;
 use Normalizer;
 use Nowo\TimeTrackBundle\Support\IpPrefix;
 use Psr\Cache\CacheItemInterface;
@@ -16,6 +17,7 @@ use function is_string;
 use function iterator_to_array;
 use function max;
 use function mb_strtolower;
+use function sprintf;
 use function trim;
 
 /**
@@ -43,6 +45,9 @@ final readonly class ClientLoginRateLimiter
 
     /**
      * Configures the cache pool, the attempt budgets and the window.
+     *
+     * @throws InvalidArgumentException When the limit is on and a budget is below 1: a value read from an environment
+     *                                  variable is not checked while the container is built
      */
     public function __construct(
         private CacheItemPoolInterface $cache,
@@ -52,6 +57,14 @@ final readonly class ClientLoginRateLimiter
         ?int $maxAttemptsPerIp = null,
         ?int $maxAttemptsPerUsername = null,
     ) {
+        if ($enabled) {
+            foreach (['max_attempts' => $maxAttempts, 'max_attempts_per_ip' => $maxAttemptsPerIp, 'max_attempts_per_username' => $maxAttemptsPerUsername] as $key => $value) {
+                if ($value !== null && $value < 1) {
+                    throw new InvalidArgumentException(sprintf('nowo_time_track.clients.login_rate_limit.%s must be 1 or more, %d given. To turn the limit off, set login_rate_limit.enabled: false.', $key, $value));
+                }
+            }
+        }
+
         $this->maxAttemptsPerIp       = $maxAttemptsPerIp ?? 5 * $maxAttempts;
         $this->maxAttemptsPerUsername = $maxAttemptsPerUsername ?? 5 * $maxAttempts;
     }
@@ -61,15 +74,15 @@ final readonly class ClientLoginRateLimiter
      */
     public function isLimited(string $clientIp, string $username): bool
     {
-        if (!$this->isActive()) {
+        if (!$this->enabled) {
             return false;
         }
 
         $items = $this->items($clientIp, $username);
 
         return $this->count($items[0]) >= $this->maxAttempts
-            || ($this->maxAttemptsPerIp > 0 && $this->count($items[1]) >= $this->maxAttemptsPerIp)
-            || ($this->maxAttemptsPerUsername > 0 && $this->count($items[2]) >= $this->maxAttemptsPerUsername);
+            || $this->count($items[1]) >= $this->maxAttemptsPerIp
+            || $this->count($items[2]) >= $this->maxAttemptsPerUsername;
     }
 
     /**
@@ -77,7 +90,7 @@ final readonly class ClientLoginRateLimiter
      */
     public function registerFailedAttempt(string $clientIp, string $username): void
     {
-        if (!$this->isActive()) {
+        if (!$this->enabled) {
             return;
         }
 
@@ -100,11 +113,6 @@ final readonly class ClientLoginRateLimiter
         }
 
         $this->cache->deleteItems([$this->cacheKey($clientIp, $username), $this->usernameKey($username)]);
-    }
-
-    private function isActive(): bool
-    {
-        return $this->enabled && $this->maxAttempts > 0;
     }
 
     /**
