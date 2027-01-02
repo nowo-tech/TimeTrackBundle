@@ -450,7 +450,7 @@ argument `$signInMethod`). Sessions stored before 2.19.0 have none and are liste
 
 | Key | Default | Description |
 |---|---|---|
-| `client_api.sign_in_methods` | `[app_password, device_code, browser, password]` | The values a session may record. Each: lowercase letters, digits and underscores, starting with a letter, 32 characters at most. Must list `app_password` and `device_code` (the bundle records them itself); `unknown` is reserved. A value passed to `approve()` or `ClientAuthService::issueToken()` that is not listed throws `InvalidArgumentException` (nothing decided or issued). Setting the key replaces the whole list |
+| `client_api.sign_in_methods` | `[app_password, device_code, browser, password]` | The values a session may record. Each: lowercase letters, digits and underscores, starting with a letter, 32 characters at most. Must list `app_password` and `device_code` (the bundle records them itself); `unknown` is reserved. A value passed to `approve()` or `ClientAuthService::issueToken()` that is not listed throws `InvalidArgumentException` (nothing decided or issued). Literal values only (no `%env()%`). Setting the key replaces the default; lists from several configuration files (for example `packages/` and `packages/prod/`) are appended, so an environment file can add a value but not remove one |
 
 ```yaml
 nowo_time_track:

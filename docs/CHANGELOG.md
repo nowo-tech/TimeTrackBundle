@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+  - [Added (2.19.0, unreleased)](#added-2190-unreleased)
 - [[2.18.0] - 2027-01-02](#2180---2027-01-02)
   - [Added (2.18.0, unreleased)](#added-2180-unreleased)
   - [Changed (2.18.0, also with the option off)](#changed-2180-also-with-the-option-off)
@@ -379,7 +380,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
+### Added (2.19.0, unreleased)
 
 - **Sign-in method of client sessions** (Beacon #160, option A): every client session records how it was started, in a
   new nullable column `sign_in_method` (`VARCHAR(32)`) of `time_track_client_tokens`, and the device request records how

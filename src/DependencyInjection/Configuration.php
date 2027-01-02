@@ -1321,7 +1321,7 @@ final class Configuration implements ConfigurationInterface
                     ->end()
                 ->end()
                 ->arrayNode('sign_in_methods')
-                    ->info('Since 2.19.0 (Beacon #160): how a client session may be started, recorded on the session (column sign_in_method) and shown in the session lists and the personal data export (a session stored before 2.19.0: "unknown"). The kit records app_password (POST login) and device_code (the device flow) itself; a host passes its own value to DeviceAuthorizationService::approve() (Beacon: browser, password). Each value: lowercase letters, digits and underscores, starting with a letter, 32 characters at most; must list app_password and device_code; "unknown" is reserved. Any other value is refused (InvalidArgumentException).')
+                    ->info('Since 2.19.0 (Beacon #160): how a client session may be started, recorded on the session (column sign_in_method) and shown in the session lists and the personal data export (a session stored before 2.19.0: "unknown"). The kit records app_password (POST login) and device_code (the device flow) itself; a host passes its own value to DeviceAuthorizationService::approve() (Beacon: browser, password). Each value: lowercase letters, digits and underscores, starting with a letter, 32 characters at most; must list app_password and device_code; "unknown" is reserved. Any other value is refused (InvalidArgumentException). Literal values only (no %env()%); lists from several configuration files are appended.')
                     ->defaultValue(SignInMethods::DEFAULTS)
                     ->scalarPrototype()->end()
                     ->validate()
@@ -1349,7 +1349,7 @@ final class Configuration implements ConfigurationInterface
     {
         foreach ($methods as $method) {
             if (!is_string($method) || preg_match(SignInMethods::PATTERN, $method) !== 1) {
-                return 'nowo_time_track.client_api.sign_in_methods: each value must be lowercase letters, digits and underscores, starting with a letter, 32 characters at most.';
+                return 'nowo_time_track.client_api.sign_in_methods: each value must be lowercase letters, digits and underscores, starting with a letter, 32 characters at most (literal values only, no %env()%).';
             }
             if ($method === SignInMethods::UNKNOWN) {
                 return 'nowo_time_track.client_api.sign_in_methods: "unknown" is reserved for sessions stored before 2.19.0.';

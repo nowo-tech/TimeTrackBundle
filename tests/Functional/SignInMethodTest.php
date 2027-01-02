@@ -11,6 +11,8 @@ use Nowo\TimeTrackBundle\Entity\ClientToken;
 use Nowo\TimeTrackBundle\Entity\DeviceAuthorization;
 use Nowo\TimeTrackBundle\Enum\ClientType;
 use Nowo\TimeTrackBundle\Enum\DeviceAuthorizationStatus;
+use Nowo\TimeTrackBundle\Event\ClientApiEvent;
+use Nowo\TimeTrackBundle\Event\TimeTrackEvents;
 use Nowo\TimeTrackBundle\PersonalData\TimeTrackPersonalDataInterface;
 use Nowo\TimeTrackBundle\Query\ClientAccessQueryInterface;
 use Nowo\TimeTrackBundle\Query\ClientSessionView;
@@ -20,6 +22,7 @@ use Nowo\TimeTrackBundle\Query\DeviceSignInView;
 use Nowo\TimeTrackBundle\Service\ClientAuthService;
 use Nowo\TimeTrackBundle\Service\DeviceAuthorizationService;
 use Nowo\TimeTrackBundle\Tests\Stub\ExchangeCredentialMinter;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Contracts\Translation\TranslatorInterface;
 
 use function array_map;
@@ -37,6 +40,9 @@ use const SORT_STRING;
 final class SignInMethodTest extends FunctionalTestCase
 {
     private string $deviceCode = '';
+
+    /** @var list<string> */
+    private array $audit = [];
 
     protected static function timeTrackConfig(): array
     {
@@ -61,6 +67,11 @@ final class SignInMethodTest extends FunctionalTestCase
         $minter = self::getContainer()->get(ExchangeCredentialMinter::class);
         self::assertInstanceOf(ExchangeCredentialMinter::class, $minter);
         $minter->reset();
+        $dispatcher = self::getContainer()->get('event_dispatcher');
+        self::assertInstanceOf(EventDispatcherInterface::class, $dispatcher);
+        $dispatcher->addListener(TimeTrackEvents::CLIENT_API, function (ClientApiEvent $event): void {
+            $this->audit[] = $event->action->value . ':' . $event->scopeFamily;
+        });
     }
 
     public function testPasswordLoginRecordsAppPasswordAndTheExchangeAndUpdateCredentialInheritIt(): void
@@ -104,6 +115,18 @@ final class SignInMethodTest extends FunctionalTestCase
         self::assertSame(['chat:device_code', 'time:device_code'], $this->storedMethods());
     }
 
+    public function testTheUpdateCredentialOfADeviceFlowSessionInheritsDeviceCode(): void
+    {
+        $request = $this->started([new DeviceScopeRequest('time', ['timer:read'])]);
+        $this->devices()->approve($request, $this->user);
+
+        $body = $this->api('POST', '/api/time-track/v1/device/token', ['deviceCode' => $this->deviceCode]);
+        self::assertResponseIsSuccessful();
+        self::assertIsArray($body);
+        self::assertIsString($body['update_credential'] ?? null, 'the desktop update credential is issued too');
+        self::assertSame(['desktop_update:device_code', 'time:device_code'], $this->storedMethods());
+    }
+
     public function testTheHostPassesItsOwnMethodForASingleFamilyRequest(): void
     {
         $request = $this->started([new DeviceScopeRequest('time', ['timer:read'])]);
@@ -114,12 +137,14 @@ final class SignInMethodTest extends FunctionalTestCase
         $second = $this->started([new DeviceScopeRequest('time', ['timer:read']), new DeviceScopeRequest('chat', ['chat:read'])]);
         $this->devices()->approve($second, $this->user, null, ['time', 'chat'], signInMethod: 'sso');
         self::assertNotNull($this->devices()->poll($this->deviceCode, null, 'chat')->token);
-        self::assertSame(['chat:sso', 'time:browser'], $this->storedMethods(), 'a configured host value');
+        self::assertNotNull($this->devices()->poll($this->deviceCode, null, 'time')->token);
+        self::assertSame(['chat:sso', 'time:browser', 'time:sso'], $this->storedMethods(), 'a configured host value, on every family of the request');
     }
 
     public function testAnUnknownMethodDecidesNothing(): void
     {
-        $request = $this->started([new DeviceScopeRequest('time', ['timer:read'])]);
+        $request     = $this->started([new DeviceScopeRequest('time', ['timer:read'])]);
+        $this->audit = [];
         foreach (['magic_link', 'unknown', 'Browser', ''] as $method) {
             try {
                 $this->devices()->approve($request, $this->user, signInMethod: $method);
@@ -131,6 +156,7 @@ final class SignInMethodTest extends FunctionalTestCase
         self::assertSame(DeviceAuthorizationStatus::Pending, $this->reload($request)->getStatus());
         self::assertNull($this->reload($request)->getSignInMethod());
         self::assertSame([], $this->storedMethods());
+        self::assertSame([], $this->audit, 'a refused value audits nothing');
 
         $this->expectException(InvalidArgumentException::class);
         $this->auth()->issueToken($this->user, ClientType::Desktop, null, null, 'magic_link');

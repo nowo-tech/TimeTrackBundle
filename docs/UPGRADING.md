@@ -187,6 +187,12 @@ Existing rows keep NULL: they are listed and exported as `unknown`. No row is re
 copy `demo/symfony8/migrations/Version20270102000000.php` (MySQL). To roll back, deploy 2.18 first, then run the down
 script.
 
+On a busy database (optional): `ALGORITHM=INSTANT` still takes a short metadata lock, so one long transaction on the
+table blocks the `ALTER` and every query queued behind it. Run the scripts with `SET SESSION lock_wait_timeout = 5;`
+(MySQL / MariaDB) or `SET lock_timeout = '5s';` (PostgreSQL, which holds the lock on both tables until `COMMIT`) and
+retry when it times out. Where MySQL refuses `INSTANT` (a `ROW_FORMAT=COMPRESSED` table, or 64 instant changes
+already), use `ALGORITHM=INPLACE, LOCK=NONE` instead.
+
 MySQL 8.4 (`mysql-up.sql`):
 
 ```sql
@@ -281,8 +287,13 @@ COMMIT;
   and `DeviceAuthorization::getSignInMethod()`. The personal data export adds `signInMethod` to each `clientSessions` and
   `deviceSignIns` item (`unknown` for older rows). Labels: `SignInMethods::translationKeyOf()` (`sign_in_method.*`, domain
   `NowoTimeTrackBundle`, 7 locales); a host value needs its own key.
-- A host that overrides `ClientAccessQueryInterface` or builds `ClientSessionView` / `DeviceSignInView` itself needs no
-  change: the new constructor arguments are optional and last.
+- A host that overrides `ClientAccessQueryInterface` or builds `ClientSessionView` / `DeviceSignInView` itself still
+  compiles: the new constructor arguments are optional and last.
+- **Custom stores:** a host with its own `ClientAccessQueryInterface`, `ClientTokenRepositoryInterface` or
+  `DeviceAuthorizationRepositoryInterface` store (one that does not go through the bundle's Doctrine mapping) must
+  persist and return `getSignInMethod()` (the `signInMethod:` constructor argument of `ClientToken`, the
+  `sign_in_method` column of the device request) and pass `signInMethod:` to the views. Otherwise every session is
+  listed as `unknown`, and the value the poll, the device token exchange and the update credential copy is lost.
 
 ## To 2.18.0
 
