@@ -15,6 +15,8 @@
         <field name="credentialId" type="string" column="credential_id" length="191" nullable="true"/>
         <field name="lastPolledAt" type="datetime_immutable" column="last_polled_at" nullable="true"/>
         <field name="scopes" type="json" column="scopes"/>
+        <!-- Since 2.19.0 (Beacon #160): how the approver signed in (docs/sql/2.19.0). -->
+        <field name="signInMethod" type="string" column="sign_in_method" length="32" nullable="true"/>
         <field name="families" type="json" column="families" nullable="true"/>
         <field name="scopeFamily" type="string" column="scope_family" length="32">
             <options>

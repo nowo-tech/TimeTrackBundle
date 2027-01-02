@@ -31,6 +31,7 @@
   - [Tenant context header (Q-BD-7)](#tenant-context-header-q-bd-7)
   - [Modules the person may use (2.4, host application spec 262)](#modules-the-person-may-use-24-host-application-spec-262)
   - [Connected apps (Q-BD-19)](#connected-apps-q-bd-19)
+  - [Sign-in method of a session (2.19)](#sign-in-method-of-a-session-219)
 - [Time subjects and activity types (2.1, host application spec 256)](#time-subjects-and-activity-types-21-host-application-spec-256)
   - [Standard Symfony host](#standard-symfony-host)
   - [DDD / hexagonal host](#ddd--hexagonal-host)
@@ -693,6 +694,7 @@ $result   = $personalData->erase($userId, TimeEntryErasure::FreeText); // keep t
   `monitoringUploads`, `timesheets`, `balanceLedgerLines` (balance movements: kind, seconds, reason),
   `timesheetEvents` (the audit trail of the user's own timesheets, comments included), `calendarConnections`,
   `calendarRules`, `calendarSuggestions`. Dates are RFC 3339 strings; no token hash, device code or calendar credential.
+  Since 2.19.0 each `clientSessions` and `deviceSignIns` item has `signInMethod` (`unknown` for rows stored before).
   Pass cells through `TimeEntryCsv::cell()` for a CSV. Most sections select scalars; `formerPersonEntries` and the
   calendar sections load entities into the bundle's entity manager (dropped at the request boundary with the private
   manager; with the shared one they stay managed until you clear it). Nothing is written.
@@ -1157,6 +1159,38 @@ tokens. Host approval pages call `DeviceAuthorizationService::isGrantableTo()` b
 one `ConnectedDeviceView` per device with `scopeFamilies` (badges, `time` first), `clientName`, `lastUsedAt` and its
 `ClientSessionView`s (each with `scopeFamily`). Revoke one badge with `ClientTokenRevoker::revokeById($session->id, $actor)`
 or the credential with `revokeByCredential()`. `ClientSessionView` and `DeviceSignInView` carry `scopeFamily` too.
+
+### Sign-in method of a session (2.19)
+
+Since 2.19.0 (host application #160) every client session records how it was started
+([CONFIGURATION](CONFIGURATION.md#sign-in-methods-219), `client_api.sign_in_methods`): the bundle records
+`app_password` for `POST login` and `device_code` for the device flow; the device token exchange and the desktop update
+credential copy the value of the session they come from. When **you** start and approve a request for a person who
+signed in directly (your own browser or in-app sign-in), pass your value as the last argument of `approve()`:
+
+```php
+use Nowo\TimeTrackBundle\Client\SignInMethods;
+
+$grant   = $devices->startFamilies(ClientType::Desktop, $clientName, $families, $clientIp);
+$request = $requests->findByDeviceCodeHash(DeviceAuthorizationService::hash($grant->deviceCode));
+$devices->approve($request, $user, $clientIp, $familyKeys, signInMethod: SignInMethods::BROWSER); // or PASSWORD
+```
+
+A value not in `client_api.sign_in_methods` throws `InvalidArgumentException` before the request is read: nothing is
+decided, issued or audited. Without the argument the request records `device_code` (the person typed the code on the
+approval page), as every approval did before 2.19.0 (where nothing was recorded).
+
+Show it in your device list with the label helpers; a session stored before 2.19.0 has none and reads `unknown`:
+
+```twig
+{# one row per device (ConnectedDeviceView), or per session (ClientSessionView) #}
+{{ ('sign_in_method.' ~ device.signInMethodLabel)|trans({}, 'NowoTimeTrackBundle') }}
+```
+
+In PHP: `SignInMethods::translationKeyOf($session->signInMethod)`. The bundle translates `app_password`, `device_code`,
+`browser`, `password` and `unknown` in its 7 locales; a value you add needs its own `sign_in_method.<value>` key. The
+personal data export carries `signInMethod` on every `clientSessions` and `deviceSignIns` item (`unknown` for older
+rows).
 
 ## Time subjects and activity types (2.1, host application spec 256)
 

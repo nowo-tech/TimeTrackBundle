@@ -2,7 +2,7 @@
 
 **Baseline spec**: [`spec.md`](spec.md)  
 **Package**: `nowo-tech/time-track-bundle`  
-**Last audited**: 2027-01-01 (2.18.0: + the 4 files of [`019`](../019-identity-scope-activity-context/spec.md), 637 files, each listed once; every production file has an FR id); 2026-12-30 (2.17.1: this inventory alone lists every one of the 633 files once, including the 2.9 to 2.17 files); 2026-12-17 (audit: the 14 files of 2.5–2.8 listed in "Files added after the last baseline review"; every `git ls-files src` file now has a row in one of the inventories); 2026-11-29 (2.5.0: the files of corrected and voided entries and their history are in [`009-correct-void-history`](../009-correct-void-history/code-inventory.md)); 2026-11-27 (2.2.0: the union of this inventory and those of specs [`002`](../002-client-api/code-inventory.md), [`005`](../005-time-subject-activity/code-inventory.md) and [`006`](../006-scope-families/code-inventory.md) maps every one of the 566 files of `git ls-files src`, checked path by path; 2026-11-25 (2.1.0: new files in [`005-time-subject-activity`](../005-time-subject-activity/code-inventory.md)); 2026-11-24 (2.0.0: removed 1.x files dropped, the Port/Internal shapes and RemovedPortsPass mapped; 1.41.0 monitoring files mapped; 2026-11-23 1.40.0 writes by id mapped; 2026-11-22 v1.37.0 files mapped; 2026-11-20 v1.31.0; full `src/` recount; units added since 1.2 mapped to semantic requirement IDs; 1.29 and 1.30 units added)
+**Last audited**: 2027-01-02 (2.19.0: + `Client/SignInMethods.php` of [`020`](../020-sign-in-method/spec.md), 638 files, each listed once); 2027-01-01 (2.18.0: + the 4 files of [`019`](../019-identity-scope-activity-context/spec.md), 637 files, each listed once; every production file has an FR id); 2026-12-30 (2.17.1: this inventory alone lists every one of the 633 files once, including the 2.9 to 2.17 files); 2026-12-17 (audit: the 14 files of 2.5–2.8 listed in "Files added after the last baseline review"; every `git ls-files src` file now has a row in one of the inventories); 2026-11-29 (2.5.0: the files of corrected and voided entries and their history are in [`009-correct-void-history`](../009-correct-void-history/code-inventory.md)); 2026-11-27 (2.2.0: the union of this inventory and those of specs [`002`](../002-client-api/code-inventory.md), [`005`](../005-time-subject-activity/code-inventory.md) and [`006`](../006-scope-families/code-inventory.md) maps every one of the 566 files of `git ls-files src`, checked path by path; 2026-11-25 (2.1.0: new files in [`005-time-subject-activity`](../005-time-subject-activity/code-inventory.md)); 2026-11-24 (2.0.0: removed 1.x files dropped, the Port/Internal shapes and RemovedPortsPass mapped; 1.41.0 monitoring files mapped; 2026-11-23 1.40.0 writes by id mapped; 2026-11-22 v1.37.0 files mapped; 2026-11-20 v1.31.0; full `src/` recount; units added since 1.2 mapped to semantic requirement IDs; 1.29 and 1.30 units added)
 
 ## PHP classes (`src/**/*.php`)
 
@@ -745,6 +745,7 @@ The files below were mapped only in a feature inventory, or in none. They are li
 | `Client/DeviceSessionCascade.php` | [`013`](../013-device-exchange-void-imported/spec.md) | FR-DL-002, FR-DX-003 |
 | `Client/IdentityScopePolicy.php` | [`019`](../019-identity-scope-activity-context/spec.md) | FR-ID-001, FR-ID-002, FR-ID-003 |
 | `Client/OrphanedCredentialRevokerInterface.php` | [`006`](../006-scope-families/spec.md) | FR-FAM-005 |
+| `Client/SignInMethods.php` | [`020`](../020-sign-in-method/spec.md) | FR-SIM-002, FR-SIM-007 |
 | `Client/UpdateCredentialStateInterface.php` | Desktop update credential (2.12.0) | FR-UPD-004 |
 | `Command/CheckAllocationCommand.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-005 |
 | `Controller/TimeTrackClientAllocationApiController.php` | [`005`](../005-time-subject-activity/spec.md) | FR-FAM-008, FR-SUBJ-008 |
@@ -826,8 +827,8 @@ Every file tracked under `src/` (PHP classes, Twig views, XML mapping, YAML conf
 
 | Category | Files | Mapped |
 | --- | ---: | ---: |
-| PHP classes (`src/**/*.php`) | 601 | 601 |
+| PHP classes (`src/**/*.php`) | 602 | 602 |
 | Other production files (Twig, XML mapping, YAML, translations) | 36 | 36 |
-| **Total production sources** | **637** | **637** |
+| **Total production sources** | **638** | **638** |
 
-Audit command (2.18.0, 2027-01-01): `git ls-files src | wc -l` → 637.
+Audit command (2.19.0, 2027-01-02): `git ls-files src | wc -l` → 638.

@@ -19,6 +19,8 @@
         <!-- Since 2.15.0 (audit ZPH-1): when the device's session of the family began (docs/sql/2.15.0). -->
         <field name="originIssuedAt" type="datetime_immutable" column="origin_issued_at" nullable="true"/>
         <field name="scopes" type="json" column="scopes" nullable="true"/>
+        <!-- Since 2.19.0 (Beacon #160): how the session was started (docs/sql/2.19.0). -->
+        <field name="signInMethod" type="string" column="sign_in_method" length="32" nullable="true"/>
         <field name="scopeFamily" type="string" column="scope_family" length="32">
             <options>
                 <option name="default">time</option>

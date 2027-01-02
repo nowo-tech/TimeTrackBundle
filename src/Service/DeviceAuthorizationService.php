@@ -7,6 +7,7 @@ namespace Nowo\TimeTrackBundle\Service;
 use DateInterval;
 use DateTimeImmutable;
 use Doctrine\DBAL\Exception\RetryableException;
+use InvalidArgumentException;
 use Nowo\TimeTrackBundle\Client\ClientAccountChecker;
 use Nowo\TimeTrackBundle\Client\ClientApiAuditor;
 use Nowo\TimeTrackBundle\Client\ClientApiRateLimiter;
@@ -21,6 +22,7 @@ use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyRegistry;
 use Nowo\TimeTrackBundle\Client\DeviceScopeRequest;
 use Nowo\TimeTrackBundle\Client\IdentityScopePolicy;
 use Nowo\TimeTrackBundle\Client\OrphanedCredentialRevokerInterface;
+use Nowo\TimeTrackBundle\Client\SignInMethods;
 use Nowo\TimeTrackBundle\Dto\ClientSessionRecord;
 use Nowo\TimeTrackBundle\Dto\DeviceCodeGrant;
 use Nowo\TimeTrackBundle\Dto\DevicePollResult;
@@ -140,6 +142,9 @@ final readonly class DeviceAuthorizationService
     /** Since 2.18.0: the rules of the `identity:read` scope (off by default). */
     private IdentityScopePolicy $identityScopes;
 
+    /** Since 2.19.0 (Beacon #160): the allowed sign-in methods (`client_api.sign_in_methods`). */
+    private SignInMethods $signInMethods;
+
     /**
      * @param int $codeTtlSeconds Lifetime of a request (`expiresIn`)
      * @param int $intervalSeconds Minimum polling interval (`interval`; faster polls get `slow_down`)
@@ -153,6 +158,7 @@ final readonly class DeviceAuthorizationService
      * @param ClientTokenRepositoryInterface|null $tokens Since 2.13.0 (audit ZOD-L1): the token store, asked whether the device that linked a request still has a session when it implements {@see DeviceClientTokenRepositoryInterface} (otherwise not checked)
      * @param ClientScopeVisibilityInterface|null $scopeVisibility Since 2.16.0: which requested scopes the person may hold, asked by the approval page and again by {@see self::approve()} under the lock (null = every scope)
      * @param IdentityScopePolicy|null $identityScopes Since 2.18.0 (Beacon #797): the `identity:read` grant of a `desktop` client (null = off)
+     * @param SignInMethods|null $signInMethods Since 2.19.0 (Beacon #160): the allowed sign-in methods (null = {@see SignInMethods::DEFAULTS})
      */
     public function __construct(
         private DeviceAuthorizationRepositoryInterface $repository,
@@ -175,7 +181,9 @@ final readonly class DeviceAuthorizationService
         private ?ClientTokenRepositoryInterface $tokens = null,
         ?ClientScopeVisibilityInterface $scopeVisibility = null,
         ?IdentityScopePolicy $identityScopes = null,
+        ?SignInMethods $signInMethods = null,
     ) {
+        $this->signInMethods   = $signInMethods ?? new SignInMethods();
         $this->identityScopes  = $identityScopes ?? new IdentityScopePolicy();
         $this->scopeVisibility = new ClientScopeVisibilityResolver($scopeVisibility, $this->logger);
         $this->clock           = $clock ?? new NativeClock();
@@ -452,20 +460,24 @@ final readonly class DeviceAuthorizationService
      * @param list<string> $confirmed Since 2.13.0: the families of denied exchange the person explicitly confirmed (default: none)
      * @param list<string>|null $shownConfirmations Since 2.14.0: {@see self::confirmationsOf()} as the page that asked showed it (null = not checked)
      * @param array<string, list<string>>|null $shownScopes Since 2.16.0 (audit ZPK-2): the scopes the page showed per family ({@see self::approvableFamilies()} when it was built); only those still visible are granted (null = not checked: every visible scope)
+     * @param string|null $signInMethod Since 2.19.0 (Beacon #160): how the person signed in, one of `client_api.sign_in_methods` ({@see SignInMethods}); every session the request issues records it (null = `device_code`: the person typed the device's code, the kit's own flow). A host that approves a request it started for a person who signed in directly passes its own value (Beacon: `browser` or `password`)
      *
+     * @throws InvalidArgumentException Since 2.19.0: `$signInMethod` is not one of `client_api.sign_in_methods` (checked first: nothing decided, nothing audited)
      * @throws DeviceAuthorizationNotPendingException When the request was decided, exchanged or expired meanwhile, or its device is gone (nothing issued)
      * @throws DeviceConfirmationsChangedException Since 2.14.0: `$shownConfirmations` differs from the families to confirm now (nothing decided: show the request again)
      * @throws DeviceAuthorizationRefusedException Since 2.2.0: the device linked another user's token (since 2.14.0 the request stays pending), or no ticked family may be granted (request denied, nothing issued)
      *
      * @return string The credential id the host issued (the first one when several families were approved)
      */
-    public function approve(DeviceAuthorization $authorization, UserInterface $user, ?string $clientIp = null, ?array $families = null, array $confirmed = [], ?array $shownConfirmations = null, ?array $shownScopes = null): string
+    public function approve(DeviceAuthorization $authorization, UserInterface $user, ?string $clientIp = null, ?array $families = null, array $confirmed = [], ?array $shownConfirmations = null, ?array $shownScopes = null, ?string $signInMethod = null): string
     {
+        // Since 2.19.0 (Beacon #160): checked before the request is read, so an unknown value decides nothing.
+        $method = $this->signInMethods->assertAllowed($signInMethod ?? SignInMethods::DEVICE_CODE);
         if ($shownConfirmations !== null) {
             sort($shownConfirmations, SORT_STRING);
         }
         // @igor-ignore - the closure runs once inside this call, it is not stored.
-        [$current, $outcome] = $this->decide($authorization, function (DeviceAuthorization $current) use ($user, $families, $confirmed, $shownConfirmations, $shownScopes): array {
+        [$current, $outcome] = $this->decide($authorization, function (DeviceAuthorization $current) use ($user, $families, $confirmed, $shownConfirmations, $shownScopes, $method): array {
             $ticked  = $families ?? [$current->getScopeFamily()];
             $refusal = null;
             $minted  = [];
@@ -561,9 +573,9 @@ final readonly class DeviceAuthorizationService
             }
             /* @var non-empty-array<string, string> $minted */
             if ($current->isMultiFamily()) {
-                $current->approveFamilies($this->userReferences->reference($user), $minted, $deviceKey);
+                $current->approveFamilies($this->userReferences->reference($user), $minted, $deviceKey, $method);
             } else {
-                $current->approve($this->userReferences->reference($user), reset($minted), $deviceKey);
+                $current->approve($this->userReferences->reference($user), reset($minted), $deviceKey, $method);
             }
 
             return ['credentials' => $minted, 'denied' => $denied];
@@ -1109,7 +1121,7 @@ final readonly class DeviceAuthorizationService
         /** @var UserInterface $user checked by familyRefusal() (a security user) */
         $user = $current->getUser();
 
-        return $this->authService->issueFamilyToken($user, $current->getClientType(), $current->getFamilyCredentialId($family), $family, $scopes, $current->getDeviceKey(), $this->cleanClientName($current->getClientName(), $current->getClientType()));
+        return $this->authService->issueFamilyToken($user, $current->getClientType(), $current->getFamilyCredentialId($family), $family, $scopes, $current->getDeviceKey(), $this->cleanClientName($current->getClientName(), $current->getClientType()), signInMethod: $current->getSignInMethod());
     }
 
     /**
@@ -1385,6 +1397,8 @@ final readonly class DeviceAuthorizationService
                 $scopes,
                 $authorization->getDeviceKey(),
                 $this->cleanClientName($authorization->getClientName(), $authorization->getClientType()),
+                // Since 2.19.0 (Beacon #160): the sign-in method recorded at approval.
+                signInMethod: $authorization->getSignInMethod(),
             );
             // @igor-ignore - Request-scoped value or I/O delegate (response, clock value, repository call); no worker state.
             $repository->remove($authorization);

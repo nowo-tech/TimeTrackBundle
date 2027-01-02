@@ -369,14 +369,15 @@ final readonly class DeviceFamilyExchangeService
             }
             $clientType = $locked->getClientType();
             $clientName = $locked->getClientName() ?? $clientType->value;
-            // Audit ZHK-I2: a minted token never outlives the time token it was exchanged for (at issue).
+            // Audit ZHK-I2: a minted token never outlives the time token it was exchanged for (at issue). Since 2.19.0 (Beacon
+            // #160) it records the time token's sign-in method: the device's session began that way.
             $notAfter = $locked->getExpiresAt();
             $tokens   = [];
             foreach ($granted as $family => $request) {
                 $credentialId = $this->credentialIssuer->issueForFamily($user, new DeviceCredentialRequest(TimeTrackUserRefs::fromUser($user), $clientType, $clientName, $family, $request->scopes, $deviceKey));
                 $minted[]     = [$credentialId, $family];
                 // @igor-ignore - Request-scoped value or I/O delegate (repository call); no worker state.
-                $tokens[$family] = [$credentialId, $this->authService->issueFamilyToken($user, $clientType, $credentialId, $family, $request->scopes, $deviceKey, $clientName, $notAfter, $lineage[$family]['originIssuedAt'] ?? null, $lineage[$family]['lastUsedAt'] ?? null)];
+                $tokens[$family] = [$credentialId, $this->authService->issueFamilyToken($user, $clientType, $credentialId, $family, $request->scopes, $deviceKey, $clientName, $notAfter, $lineage[$family]['originIssuedAt'] ?? null, $lineage[$family]['lastUsedAt'] ?? null, $locked->getSignInMethod())];
             }
 
             return ['rotated' => $rotated, 'tokens' => $tokens, 'refused' => $refused, 'deviceKey' => $deviceKey];

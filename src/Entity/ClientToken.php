@@ -9,6 +9,7 @@ use DateTimeImmutable;
 use Doctrine\ORM\Mapping as ORM;
 use Nowo\TimeTrackBundle\Client\ClientTokenRevoker;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamily;
+use Nowo\TimeTrackBundle\Client\SignInMethods;
 use Nowo\TimeTrackBundle\Enum\ClientScope;
 use Nowo\TimeTrackBundle\Enum\ClientType;
 use Nowo\TimeTrackBundle\ValueObject\Uuid;
@@ -53,6 +54,13 @@ class ClientToken
     #[ORM\Column(name: 'origin_issued_at', type: 'datetime_immutable', nullable: true)]
     private ?DateTimeImmutable $originIssuedAt;
 
+    /**
+     * Since 2.19.0 (Beacon #160): how the session was started ({@see SignInMethods}; null = stored before 2.19.0, shown as
+     * `unknown`).
+     */
+    #[ORM\Column(name: 'sign_in_method', type: 'string', length: 32, nullable: true)]
+    private ?string $signInMethod;
+
     /** @var list<string>|null Scope values; null = issued before 1.9 (the default scopes, {@see ClientScope::defaults()}) */
     #[ORM\Column(type: 'json', nullable: true)]
     private ?array $scopes;
@@ -69,6 +77,8 @@ class ClientToken
      *                                               issue time; null = this token's issue time)
      * @param DateTimeImmutable|null $lastUsedAt Since 2.15.0: the last use the token inherits (the exchange passes the device's
      *                                           last use of the family; null = never used)
+     * @param string|null $signInMethod Since 2.19.0: how the session was started ({@see SignInMethods}; checked by the
+     *                                  caller; null = not recorded)
      */
     public function __construct(
         #[ORM\Column(name: 'token_hash', type: 'string', length: 64, unique: true)]
@@ -92,7 +102,9 @@ class ClientToken
         private ?string $clientName = null,
         ?DateTimeImmutable $originIssuedAt = null,
         ?DateTimeImmutable $lastUsedAt = null,
+        ?string $signInMethod = null,
     ) {
+        $this->signInMethod   = $signInMethod;
         $this->id             = Uuid::generate()->toString();
         $this->createdAt      = $createdAt ?? new DateTimeImmutable();
         $this->originIssuedAt = $originIssuedAt instanceof DateTimeImmutable && $originIssuedAt < $this->createdAt ? $originIssuedAt : null;
@@ -189,6 +201,15 @@ class ClientToken
     public function getIssuedAt(): DateTimeImmutable
     {
         return $this->createdAt;
+    }
+
+    /**
+     * Since 2.19.0 (Beacon #160): how the session was started ({@see SignInMethods}; null = stored before 2.19.0, shown
+     * as {@see SignInMethods::UNKNOWN}).
+     */
+    public function getSignInMethod(): ?string
+    {
+        return $this->signInMethod;
     }
 
     /**

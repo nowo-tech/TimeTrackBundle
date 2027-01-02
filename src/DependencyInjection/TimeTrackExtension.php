@@ -68,6 +68,7 @@ use Nowo\TimeTrackBundle\Client\IdentityScopePolicy;
 use Nowo\TimeTrackBundle\Client\IdleCheckSettingsResolver;
 use Nowo\TimeTrackBundle\Client\NullClientUserProfileProvider;
 use Nowo\TimeTrackBundle\Client\OpaqueClientCredentialIssuer;
+use Nowo\TimeTrackBundle\Client\SignInMethods;
 use Nowo\TimeTrackBundle\Client\UpdateCredentialStateInterface;
 use Nowo\TimeTrackBundle\Command\BackfillEntryScopeCommand;
 use Nowo\TimeTrackBundle\Command\CalendarSyncCommand;
@@ -1600,7 +1601,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
      */
     private function registerClientApi(ContainerBuilder $container, array $config): void
     {
-        /** @var array{routes: array{include: list<string>}, allowed_origins: list<string>, allow_tauri_webview_origins: bool|null, allow_metadata: bool, settings_provider: string|null, credential_state: string|null, credential_issuer: string|null, task_access_checker: string|null, profile_provider: string|null, backdate: array{max_seconds: int, clock_skew_seconds: int}, idle: array{allow_reassign: bool}, idle_check: array{enabled: bool, threshold_minutes: int, answer_timeout_minutes: int, user_can_disable: bool, provider: string|null}, task_url: array{origin: string|null}, rate_limit: array{cache_pool: string, per_token: int, per_ip: int, device_per_ip: int, window_seconds: int}, audit: array{denial_interval_seconds: int}, device_flow: array{enabled: bool, default_page: bool, verification_uri: string|null, code_ttl: int, interval: int, lookup_limit: int, lookup_window_seconds: int, max_pending_per_prefix: int, max_pending: int, exchange: array{enabled: bool, client_types: list<string>, rate_limit: int, rate_limit_window_seconds: int, replay_window_seconds: int}, scope_families: array<string, array{label: string, scopes: array<string, string>, exchange?: string, exchange_scopes?: list<string>}>}, prefix: string, user_checker: array{enabled: bool, service: string|null, firewall: string|null, revoke_tokens: bool, required: bool}, context: array{policy: string|null, header: string, required: bool}, identity_scope: array{enabled: bool}, capabilities: array{provider: string|null, notifications_provider: string|null}, corrections: array{enabled: bool}, update_credential: array{enabled: bool, state: string|null, max_per_user: int, ttl: int, rate_limit: array{per_credential: int, per_ip: int, window_seconds: int}}, season: array{provider: string|null, allowed_origins: list<string>}} $api */
+        /** @var array{routes: array{include: list<string>}, allowed_origins: list<string>, allow_tauri_webview_origins: bool|null, allow_metadata: bool, settings_provider: string|null, credential_state: string|null, credential_issuer: string|null, task_access_checker: string|null, profile_provider: string|null, backdate: array{max_seconds: int, clock_skew_seconds: int}, idle: array{allow_reassign: bool}, idle_check: array{enabled: bool, threshold_minutes: int, answer_timeout_minutes: int, user_can_disable: bool, provider: string|null}, task_url: array{origin: string|null}, rate_limit: array{cache_pool: string, per_token: int, per_ip: int, device_per_ip: int, window_seconds: int}, audit: array{denial_interval_seconds: int}, device_flow: array{enabled: bool, default_page: bool, verification_uri: string|null, code_ttl: int, interval: int, lookup_limit: int, lookup_window_seconds: int, max_pending_per_prefix: int, max_pending: int, exchange: array{enabled: bool, client_types: list<string>, rate_limit: int, rate_limit_window_seconds: int, replay_window_seconds: int}, scope_families: array<string, array{label: string, scopes: array<string, string>, exchange?: string, exchange_scopes?: list<string>}>}, prefix: string, user_checker: array{enabled: bool, service: string|null, firewall: string|null, revoke_tokens: bool, required: bool}, context: array{policy: string|null, header: string, required: bool}, identity_scope: array{enabled: bool}, sign_in_methods: list<string>, capabilities: array{provider: string|null, notifications_provider: string|null}, corrections: array{enabled: bool}, update_credential: array{enabled: bool, state: string|null, max_per_user: int, ttl: int, rate_limit: array{per_credential: int, per_ip: int, window_seconds: int}}, season: array{provider: string|null, allowed_origins: list<string>}} $api */
         $api = $config['client_api'];
         /** @var array{provider: string|null, extension: array<string, string|null>, desktop: array<string, string|null>, min_supported_version: array{provider: string|null, extension: string|null, desktop: string|null, web: string|null}} $distribution */
         $distribution = $config['client_distribution'];
@@ -1744,6 +1745,11 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
         $container->getDefinition(DeviceScopeFamilyRegistry::class)->setArgument('$identityScope', $identityScope);
         $container->getDefinition(ClientApiGuard::class)->setArgument('$identityScopes', new Reference(IdentityScopePolicy::class));
 
+        // Since 2.19.0 (Beacon #160): the allowed sign-in methods recorded on client sessions.
+        $container->setDefinition(SignInMethods::class, (new Definition(SignInMethods::class))
+            ->setArguments(['$allowed' => array_values(array_unique($api['sign_in_methods']))]));
+        $container->getDefinition(ClientAuthService::class)->setArgument('$signInMethods', new Reference(SignInMethods::class));
+
         $container->setDefinition(DeviceAuthorizationService::class, (new Definition(DeviceAuthorizationService::class))
             ->setAutowired(true)
             ->setPublic(true)
@@ -1762,6 +1768,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
                 '$tokens'              => new Reference(ClientTokenRepositoryInterface::class),
                 '$scopeVisibility'     => new Reference(ClientScopeVisibilityInterface::class),
                 '$identityScopes'      => new Reference(IdentityScopePolicy::class),
+                '$signInMethods'       => new Reference(SignInMethods::class),
             ])
             ->addTag('monolog.logger', ['channel' => 'time_track']));
 

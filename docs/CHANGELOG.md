@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+  - [Added (2.19.0, unreleased)](#added-2190-unreleased)
 - [[2.18.1] - 2027-01-02](#2181---2027-01-02)
   - [Fixed (2.18.1, unreleased)](#fixed-2181-unreleased)
 - [[2.18.0] - 2027-01-02](#2180---2027-01-02)
@@ -380,6 +381,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Documentation](#documentation-13)
 
 ## [Unreleased]
+
+### Added (2.19.0, unreleased)
+
+- **Sign-in method of client sessions** (Beacon #160, option A): every client session records how it was started, in a
+  new nullable column `sign_in_method` (`VARCHAR(32)`) of `time_track_client_tokens`, and the device request records how
+  the person who approved it signed in (same column on `time_track_device_codes`, copied to every session it issues).
+  Schema change: apply `docs/sql/2.19.0` before you deploy ([UPGRADING](UPGRADING.md#to-2190)).
+  - New `client_api.sign_in_methods` (default `[app_password, device_code, browser, password]`): the allowed values
+    (lowercase letters, digits and underscores, 32 characters at most; must list `app_password` and `device_code`;
+    `unknown` is reserved). New `Client\SignInMethods` with the constants, `labelOf()` and `translationKeyOf()`.
+  - The bundle records `app_password` for `POST login` and `ClientAuthService::login()`, and `device_code` for the
+    device flow. The device token exchange and the desktop update credential copy the value of the session they come
+    from.
+  - `DeviceAuthorizationService::approve()` takes a new optional last argument `?string $signInMethod = null` (null =
+    `device_code`): a host that approves a request for a person who signed in directly passes its own value (Beacon's
+    `DesktopSessionIssuer::issue()`: `browser` or `password`). A value not in `client_api.sign_in_methods` throws
+    `InvalidArgumentException` before the request is read (nothing decided, nothing audited).
+    `ClientAuthService::issueToken()` takes the same optional argument, checked the same way; `issueFamilyToken()` takes
+    it too and checks only its form, so a device keeps a value removed from the list later.
+  - `ClientSessionView::$signInMethod` and `DeviceSignInView::$signInMethod` (optional last constructor arguments; null
+    for rows stored before 2.19.0) with `signInMethodLabel()` (`unknown` for null), `ConnectedDeviceView::signInMethodLabel()`
+    (the newest known value of the device's sessions), `ClientToken::getSignInMethod()`,
+    `DeviceAuthorization::getSignInMethod()`.
+  - The personal data export adds `signInMethod` to every `clientSessions` and `deviceSignIns` item (`unknown` for older
+    rows).
+  - Labels `sign_in_method.app_password|device_code|browser|password|unknown` in the 7 locales (domain
+    `NowoTimeTrackBundle`).
+- The consent text of the identity scope (`device.scope_identity_read` and its help, 7 locales, and
+  `TimeTrackPages::IDENTITY_LABEL`) names the organisations too (audit ZWJ-1): since 2.18.1 the identity-only `GET me`
+  carries the person's `contexts`. Hosts that override these keys should say the same.
+- Tests: the 2.19.0 reference SQL equals the schema tool's tables on SQLite, MySQL, MariaDB and PostgreSQL, also with
+  doctrine/dbal 3 (job "Load readiness"); the demo migration `Version20270102000000` and UPGRADING carry the same
+  statements.
 
 ## [2.18.1] - 2027-01-02
 

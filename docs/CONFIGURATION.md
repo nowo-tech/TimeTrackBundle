@@ -18,6 +18,7 @@ All options under `nowo_time_track` in `config/packages/nowo_time_track.yaml`.
   - [Session windows of a family (2.15)](#session-windows-of-a-family-215)
 - [Client capabilities (2.4)](#client-capabilities-24)
 - [Desktop identity scope (2.18)](#desktop-identity-scope-218)
+- [Sign-in methods (2.19)](#sign-in-methods-219)
 - [Season in GET me (2.17)](#season-in-get-me-217)
 - [Client API 1.10](#client-api-110)
 - [Client API 1.29](#client-api-129)
@@ -436,6 +437,30 @@ nowo_time_track:
 
 The port is an alias, not an option: `Nowo\TimeTrackBundle\Client\ClientEffectiveScopesInterface` (default
 `AllowAllClientEffectiveScopes`, every approved scope).
+
+## Sign-in methods (2.19)
+
+Since 2.19.0 (host application #160). Every client session records how it was started (column `sign_in_method` of
+`time_track_client_tokens`; the device request keeps the approver's in `time_track_device_codes` and copies it to the
+sessions it issues). The bundle records `app_password` (`POST login`) and `device_code` (the device flow); the device
+token exchange and the desktop update credential copy the value of the session they come from. A host that approves a
+request for a person who signed in another way passes its own value to `DeviceAuthorizationService::approve()` (last
+argument `$signInMethod`). Sessions stored before 2.19.0 have none and are listed and exported as `unknown`. Host side:
+[USAGE](USAGE.md#sign-in-method-of-a-session-219).
+
+| Key | Default | Description |
+|---|---|---|
+| `client_api.sign_in_methods` | `[app_password, device_code, browser, password]` | The values a session may record. Each: lowercase letters, digits and underscores, starting with a letter, 32 characters at most. Must list `app_password` and `device_code` (the bundle records them itself); `unknown` is reserved. A value passed to `approve()` or `ClientAuthService::issueToken()` that is not listed throws `InvalidArgumentException` (nothing decided or issued). Literal values only (no `%env()%`). Setting the key replaces the default; lists from several configuration files (for example `packages/` and `packages/prod/`) are appended, so an environment file can add a value but not remove one |
+
+```yaml
+nowo_time_track:
+    client_api:
+        sign_in_methods: [app_password, device_code, browser, password, sso]   # add your own value, e.g. a single sign-on
+```
+
+A value you add needs its own label (`sign_in_method.<value>` in the `NowoTimeTrackBundle` domain); the bundle translates
+the four defaults and `unknown` in its 7 locales. Removing a value later does not break a device that holds it: the
+device token exchange and the update credential keep the stored value.
 
 ## Season in GET me (2.17)
 

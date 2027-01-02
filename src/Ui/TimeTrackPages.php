@@ -58,8 +58,8 @@ final readonly class TimeTrackPages
     /** Bundle name of the theme exceptions (`nowo_ui_kit.theme.bundles.NowoTimeTrackBundle`). */
     public const BUNDLE = 'NowoTimeTrackBundle';
 
-    /** Since 2.18.0 (audit ZWB-5): English label of an identity-only time choice without a translator (`device.scope_identity_read`). */
-    public const IDENTITY_LABEL = 'Know who you are (name, e-mail, language)';
+    /** Since 2.18.0 (audit ZWB-5): English label of an identity-only time choice without a translator (`device.scope_identity_read`; since 2.19.0, audit ZWJ-1, it names the organisations too). */
+    public const IDENTITY_LABEL = 'Know who you are (name, e-mail, language, organisations)';
 
     /** The 1.x default layout `templates.layout` (removed in 2.0, with the key). */
     public const LEGACY_DEFAULT_LAYOUT = '@NowoTimeTrackBundle/layout.html.twig';

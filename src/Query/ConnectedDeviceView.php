@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Nowo\TimeTrackBundle\Query;
 
 use DateTimeImmutable;
+use Nowo\TimeTrackBundle\Client\SignInMethods;
 use Nowo\TimeTrackBundle\Enum\ClientType;
 
 /**
@@ -50,5 +51,21 @@ final readonly class ConnectedDeviceView
         }
 
         return $sessions;
+    }
+
+    /**
+     * Since 2.19.0 (Beacon #160): how the device signed in, for the device's row: the newest session's recorded
+     * {@see ClientSessionView::$signInMethod}, or `unknown` when none of its sessions has one (stored before 2.19.0).
+     * Translate it with {@see SignInMethods::translationKeyOf()}.
+     */
+    public function signInMethodLabel(): string
+    {
+        foreach ($this->sessions as $session) {
+            if ($session->signInMethod !== null) {
+                return $session->signInMethod;
+            }
+        }
+
+        return SignInMethods::UNKNOWN;
     }
 }
