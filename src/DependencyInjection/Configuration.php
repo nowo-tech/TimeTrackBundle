@@ -13,6 +13,7 @@ use Nowo\TimeTrackBundle\Client\ConfigDeviceScopeFamilyProvider;
 use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentials;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamily;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyRegistry;
+use Nowo\TimeTrackBundle\Client\SignInMethods;
 use Nowo\TimeTrackBundle\Enum\DeviceFamilyExchange;
 use Nowo\TimeTrackBundle\UserRef\UserMapping;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
@@ -1319,6 +1320,15 @@ final class Configuration implements ConfigurationInterface
                         ->booleanNode('enabled')->info('Default false: identity:read is never granted.')->defaultFalse()->end()
                     ->end()
                 ->end()
+                ->arrayNode('sign_in_methods')
+                    ->info('Since 2.19.0 (Beacon #160): how a client session may be started, recorded on the session (column sign_in_method) and shown in the session lists and the personal data export (a session stored before 2.19.0: "unknown"). The kit records app_password (POST login) and device_code (the device flow) itself; a host passes its own value to DeviceAuthorizationService::approve() (Beacon: browser, password). Each value: lowercase letters, digits and underscores, starting with a letter, 32 characters at most; must list app_password and device_code; "unknown" is reserved. Any other value is refused (InvalidArgumentException).')
+                    ->defaultValue(SignInMethods::DEFAULTS)
+                    ->scalarPrototype()->end()
+                    ->validate()
+                        ->ifTrue(static fn (array $methods): bool => self::invalidSignInMethods($methods) !== null)
+                        ->then(static fn (array $methods): never => throw new InvalidConfigurationException((string) self::invalidSignInMethods($methods)))
+                    ->end()
+                ->end()
                 ->arrayNode('capabilities')
                     ->info('Since 2.4.0: the client modules (scope families) a person may use, from a host ClientCapabilitiesProviderInterface asked before granting a family (device flow, password login), on every client API request of a family token (403 module_forbidden) and by GET me/capabilities. Off without a provider: every registered family is granted and usable (2.3 behaviour).')
                     ->addDefaultsIfNotSet()
@@ -1328,6 +1338,30 @@ final class Configuration implements ConfigurationInterface
                     ->end()
                 ->end()
             ->end();
+    }
+
+    /**
+     * Since 2.19.0 (Beacon #160): why a `client_api.sign_in_methods` list is refused, or null when it is valid.
+     *
+     * @param array<mixed> $methods
+     */
+    private static function invalidSignInMethods(array $methods): ?string
+    {
+        foreach ($methods as $method) {
+            if (!is_string($method) || preg_match(SignInMethods::PATTERN, $method) !== 1) {
+                return 'nowo_time_track.client_api.sign_in_methods: each value must be lowercase letters, digits and underscores, starting with a letter, 32 characters at most.';
+            }
+            if ($method === SignInMethods::UNKNOWN) {
+                return 'nowo_time_track.client_api.sign_in_methods: "unknown" is reserved for sessions stored before 2.19.0.';
+            }
+        }
+        foreach (SignInMethods::KIT as $kit) {
+            if (!in_array($kit, $methods, true)) {
+                return 'nowo_time_track.client_api.sign_in_methods: must list "' . $kit . '", which the bundle records itself.';
+            }
+        }
+
+        return null;
     }
 
     /**

@@ -359,7 +359,7 @@ final readonly class DoctrineTimeTrackQuery implements TimeEntryQueryInterface, 
             return [];
         }
         $query = $this->entityManager->createQueryBuilder()
-            ->select('c.id AS id', 'IDENTITY(c.user) AS userId', 'c.clientType AS clientType', 'c.credentialId AS credentialId', 'c.scopes AS scopes', 'c.createdAt AS createdAt', 'c.lastUsedAt AS lastUsedAt', 'c.expiresAt AS expiresAt', 'c.scopeFamily AS scopeFamily', 'c.deviceKey AS deviceKey', 'c.clientName AS clientName')
+            ->select('c.id AS id', 'IDENTITY(c.user) AS userId', 'c.clientType AS clientType', 'c.credentialId AS credentialId', 'c.scopes AS scopes', 'c.createdAt AS createdAt', 'c.lastUsedAt AS lastUsedAt', 'c.expiresAt AS expiresAt', 'c.scopeFamily AS scopeFamily', 'c.deviceKey AS deviceKey', 'c.clientName AS clientName', 'c.signInMethod AS signInMethod')
             ->from(ClientToken::class, 'c')
             ->where('IDENTITY(c.user) = :owner')
             ->setParameter('owner', $ownerId)
@@ -388,6 +388,7 @@ final readonly class DoctrineTimeTrackQuery implements TimeEntryQueryInterface, 
                 $family,
                 $this->nullableString($row['deviceKey']),
                 $this->nullableString($row['clientName']),
+                $this->nullableString($row['signInMethod']),
             );
         }
 
@@ -403,7 +404,7 @@ final readonly class DoctrineTimeTrackQuery implements TimeEntryQueryInterface, 
             return [];
         }
         $rows = $this->entityManager->createQueryBuilder()
-            ->select('d.id AS id', 'IDENTITY(d.user) AS userId', 'd.clientType AS clientType', 'd.clientName AS clientName', 'd.status AS status', 'd.scopes AS scopes', 'd.ipPrefix AS ipPrefix', 'd.createdAt AS createdAt', 'd.expiresAt AS expiresAt', 'd.lastPolledAt AS lastPolledAt', 'd.scopeFamily AS scopeFamily')
+            ->select('d.id AS id', 'IDENTITY(d.user) AS userId', 'd.clientType AS clientType', 'd.clientName AS clientName', 'd.status AS status', 'd.scopes AS scopes', 'd.ipPrefix AS ipPrefix', 'd.createdAt AS createdAt', 'd.expiresAt AS expiresAt', 'd.lastPolledAt AS lastPolledAt', 'd.scopeFamily AS scopeFamily', 'd.signInMethod AS signInMethod')
             ->from(DeviceAuthorization::class, 'd')
             ->where('IDENTITY(d.user) = :owner')
             ->setParameter('owner', $ownerId)
@@ -432,6 +433,7 @@ final readonly class DoctrineTimeTrackQuery implements TimeEntryQueryInterface, 
                 $this->date($row['expiresAt']),
                 $this->nullableDate($row['lastPolledAt']),
                 $family,
+                $this->nullableString($row['signInMethod']),
             );
         }
 

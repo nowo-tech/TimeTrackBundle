@@ -34,6 +34,7 @@ use Nowo\TimeTrackBundle\Client\DeviceScopeFamily;
 use Nowo\TimeTrackBundle\Client\DeviceSessionCascade;
 use Nowo\TimeTrackBundle\Client\IdentityScopePolicy;
 use Nowo\TimeTrackBundle\Client\IdleCheckSettingsResolver;
+use Nowo\TimeTrackBundle\Client\SignInMethods;
 use Nowo\TimeTrackBundle\DependencyInjection\Configuration;
 use Nowo\TimeTrackBundle\Dto\ClampedTime;
 use Nowo\TimeTrackBundle\Dto\TaskListQuery;
@@ -293,7 +294,8 @@ final readonly class TimeTrackClientApiController
 
             return $this->guard->moduleForbidden($request, DeviceScopeFamily::TIME, 'You may not hold any time tracking scope. No token was issued.');
         }
-        $token = $this->authService->issueToken($user, $clientType, $result->getCredentialId(), $scopes);
+        // Since 2.19.0 (Beacon #160): the session records that it was started with a host credential (an app password).
+        $token = $this->authService->issueToken($user, $clientType, $result->getCredentialId(), $scopes, SignInMethods::APP_PASSWORD);
         $this->auditor->record(ClientApiAuditAction::TokenIssued, $user, $result->getCredentialId(), $clientType, $clientIp, null, $token['scopeFamily']);
         // Since 2.12.0: a desktop sign-in also gets the device's update credential (rotated; shown once).
         $update = $this->updateCredentials?->issueFor($token['token'], $this->string($payload, DesktopUpdateCredentials::FIELD), $clientIp);

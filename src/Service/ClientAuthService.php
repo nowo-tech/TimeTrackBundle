@@ -7,6 +7,7 @@ namespace Nowo\TimeTrackBundle\Service;
 use DateInterval;
 use DateTimeImmutable;
 use Doctrine\Persistence\ManagerRegistry;
+use InvalidArgumentException;
 use Nowo\TimeTrackBundle\Client\ClientAccountChecker;
 use Nowo\TimeTrackBundle\Client\ClientApiGuard;
 use Nowo\TimeTrackBundle\Client\ClientApiSettings;
@@ -20,6 +21,7 @@ use Nowo\TimeTrackBundle\Client\ClientScopeVisibilityResolver;
 use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentials;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamily;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyRegistry;
+use Nowo\TimeTrackBundle\Client\SignInMethods;
 use Nowo\TimeTrackBundle\Doctrine\ManagedEntityRefresher;
 use Nowo\TimeTrackBundle\Dto\ClientSessionRecord;
 use Nowo\TimeTrackBundle\Entity\ClientToken;
@@ -70,6 +72,9 @@ final readonly class ClientAuthService
     /** Since 2.16.0: the host's scope visibility, fail closed. */
     private ClientScopeVisibilityResolver $scopeVisibility;
 
+    /** Since 2.19.0: the allowed sign-in methods (`client_api.sign_in_methods`). */
+    private SignInMethods $signInMethods;
+
     /**
      * @param ClientAuthenticatorInterface $authenticator Checks the client credentials
      * @param ClientTokenRepositoryInterface $tokenRepository Stores the hashed tokens
@@ -81,6 +86,7 @@ final readonly class ClientAuthService
      * @param ClientApiSettingsProviderInterface|null $settingsProvider Since 2.7.0: the sliding-expiry switch and windows, read on every use (null = fixed expiry, as up to 2.6)
      * @param ClientScopeVisibilityInterface|null $scopeVisibility Since 2.16.0: the time scopes a password login may grant the person (null = every scope)
      * @param DeviceScopeFamilyRegistry|null $families Since 2.15.0: the families whose own session windows apply to their tokens (null = the `clients.*` windows for every family, as up to 2.14)
+     * @param SignInMethods|null $signInMethods Since 2.19.0 (Beacon #160): the allowed sign-in methods (null = {@see SignInMethods::DEFAULTS})
      */
     public function __construct(
         private ClientAuthenticatorInterface $authenticator,
@@ -95,7 +101,9 @@ final readonly class ClientAuthService
         private ?ClientApiSettingsProviderInterface $settingsProvider = null,
         private ?DeviceScopeFamilyRegistry $families = null,
         ?ClientScopeVisibilityInterface $scopeVisibility = null,
+        ?SignInMethods $signInMethods = null,
     ) {
+        $this->signInMethods   = $signInMethods ?? new SignInMethods();
         $this->clock           = $clock ?? new NativeClock();
         $this->logger          = $logger ?? new NullLogger();
         $this->scopeVisibility = new ClientScopeVisibilityResolver($scopeVisibility, $this->logger);
@@ -111,6 +119,7 @@ final readonly class ClientAuthService
      *
      * Since 2.4.0 (audit ZDB-I2) the host's capabilities provider is asked too, as by `POST login`: a person who may not
      * use time tracking gets no token (null, like bad credentials; `POST login` answers `403 module_forbidden` instead).
+     * Since 2.19.0 the session records the sign-in method `app_password` ({@see SignInMethods::APP_PASSWORD}).
      *
      * @return array{token: string, expiresAt: string, scopes: list<string>, scopeFamily: string}|null The plain token, its expiry and scopes (since 2.2.0 and its scope family, `time`), or null on bad credentials (since 2.4.0 also when the person may not use time tracking)
      */
@@ -122,7 +131,7 @@ final readonly class ClientAuthService
         }
         $scopes = $this->passwordScopes($result->requireUser(), $result);
 
-        return $scopes === null ? null : $this->issueToken($result->requireUser(), $clientType, $result->getCredentialId(), $scopes);
+        return $scopes === null ? null : $this->issueToken($result->requireUser(), $clientType, $result->getCredentialId(), $scopes, SignInMethods::APP_PASSWORD);
     }
 
     /**
@@ -296,12 +305,15 @@ final readonly class ClientAuthService
      * @param ClientType $clientType Client holding the token
      * @param string|null $credentialId Host credential the token comes from
      * @param list<ClientScope>|null $scopes Granted scopes (null = the default scopes; an empty list grants none)
+     * @param string|null $signInMethod Since 2.19.0 (Beacon #160): how the session was started ({@see SignInMethods}; null = not recorded, listed as `unknown`)
+     *
+     * @throws InvalidArgumentException Since 2.19.0: `$signInMethod` is not one of `client_api.sign_in_methods` (nothing issued)
      *
      * @return array{token: string, expiresAt: string, scopes: list<string>, scopeFamily: string}
      */
-    public function issueToken(UserInterface $user, ClientType $clientType, ?string $credentialId = null, ?array $scopes = null): array
+    public function issueToken(UserInterface $user, ClientType $clientType, ?string $credentialId = null, ?array $scopes = null, ?string $signInMethod = null): array
     {
-        return $this->issueFamilyToken($user, $clientType, $credentialId, DeviceScopeFamily::TIME, ClientScope::values(ClientScope::normalize($scopes)));
+        return $this->issueFamilyToken($user, $clientType, $credentialId, DeviceScopeFamily::TIME, ClientScope::values(ClientScope::normalize($scopes)), signInMethod: $signInMethod === null ? null : $this->signInMethods->assertAllowed($signInMethod));
     }
 
     /**
@@ -324,11 +336,22 @@ final readonly class ClientAuthService
      *                                               the family's cap counts from it
      * @param DateTimeImmutable|null $lastUsedAt Since 2.15.0 (audit ZPH-1): the device's last use of the family (null = now):
      *                                           the family's idle window counts from it
+     * @param string|null $signInMethod Since 2.19.0 (Beacon #160): how the session was started ({@see SignInMethods}; null =
+     *                                  not recorded, listed as `unknown`). Stored as given when well-formed: the kit passes
+     *                                  a value checked against `client_api.sign_in_methods` when the session began
+     *                                  ({@see self::issueToken()}, {@see DeviceAuthorizationService::approve()}) or the one
+     *                                  the device's session already holds (poll, device token exchange, update credential),
+     *                                  so a value removed from the list later never breaks a device that holds it
+     *
+     * @throws InvalidArgumentException Since 2.19.0: `$signInMethod` is not well-formed ({@see SignInMethods::PATTERN}; nothing issued)
      *
      * @return array{token: string, expiresAt: string, scopes: list<string>, scopeFamily: string}
      */
-    public function issueFamilyToken(UserInterface $user, ClientType $clientType, ?string $credentialId, string $scopeFamily, array $scopes, ?string $deviceKey = null, ?string $clientName = null, ?DateTimeImmutable $notAfter = null, ?DateTimeImmutable $originIssuedAt = null, ?DateTimeImmutable $lastUsedAt = null): array
+    public function issueFamilyToken(UserInterface $user, ClientType $clientType, ?string $credentialId, string $scopeFamily, array $scopes, ?string $deviceKey = null, ?string $clientName = null, ?DateTimeImmutable $notAfter = null, ?DateTimeImmutable $originIssuedAt = null, ?DateTimeImmutable $lastUsedAt = null, ?string $signInMethod = null): array
     {
+        if ($signInMethod !== null) {
+            SignInMethods::assertWellFormed($signInMethod);
+        }
         $plainToken = $this->generatePlainToken();
         $now        = $this->clock->now();
         // @igor-ignore - DateTimeImmutable::add() returns a new instance; the clock value is not mutated.
@@ -356,6 +379,7 @@ final readonly class ClientAuthService
             $clientName,
             $family instanceof DeviceScopeFamily ? $origin : null,
             $family instanceof DeviceScopeFamily ? $lastUsed : null,
+            $signInMethod,
         );
         $this->tokenRepository->save($token);
 

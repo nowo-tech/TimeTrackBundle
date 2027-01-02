@@ -3,6 +3,9 @@
 ## Table of contents
 
 - [Unreleased](#unreleased)
+- [To 2.19.0](#to-2190)
+  - [Schema (2.19.0)](#schema-2190)
+  - [What changes (2.19.0)](#what-changes-2190)
 - [To 2.18.0](#to-2180)
   - [Activity types per person](#activity-types-per-person)
   - [Desktop identity scope](#desktop-identity-scope)
@@ -165,6 +168,121 @@
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
 
 ## Unreleased
+
+## To 2.19.0
+
+From **2.18.0**. Two nullable columns; nothing else changes until a host passes its own sign-in method.
+
+```bash
+composer update nowo-tech/time-track-bundle
+```
+
+### Schema (2.19.0)
+
+Apply the reference scripts of `docs/sql/2.19.0` **before you deploy 2.19.0** (default table prefix; adapt it if you
+changed `table_prefix`): the 2.19 code reads and writes the columns on every client token and device request. They add
+one nullable column, `sign_in_method` (`VARCHAR(32)`), to `time_track_client_tokens` (how the session was started) and
+to `time_track_device_codes` (how the person who approved the request signed in; copied to every session it issues).
+Existing rows keep NULL: they are listed and exported as `unknown`. No row is rewritten. A Doctrine Migrations host can
+copy `demo/symfony8/migrations/Version20270102000000.php` (MySQL). To roll back, deploy 2.18 first, then run the down
+script.
+
+MySQL 8.4 (`mysql-up.sql`):
+
+```sql
+-- TimeTrackBundle 2.19.0, MySQL 8.4, default table prefix. How a client session was started (Beacon #160): one nullable column on the client tokens and one on the device requests. Existing rows keep NULL (listed and exported as unknown). No row is rewritten.
+ALTER TABLE time_track_client_tokens ADD sign_in_method VARCHAR(32) DEFAULT NULL, ALGORITHM=INSTANT;
+ALTER TABLE time_track_device_codes ADD sign_in_method VARCHAR(32) DEFAULT NULL, ALGORITHM=INSTANT;
+```
+
+Rollback (`mysql-down.sql`):
+
+```sql
+-- TimeTrackBundle 2.19.0 rollback to 2.18, MySQL 8.4. Drops how a client session was started (2.19 code needs the columns: roll the code back first).
+ALTER TABLE time_track_client_tokens DROP sign_in_method;
+ALTER TABLE time_track_device_codes DROP sign_in_method;
+```
+
+MariaDB 10.6+ / 11.4 (`mariadb-up.sql`):
+
+```sql
+-- TimeTrackBundle 2.19.0, MariaDB 10.6+ / 11.4, default table prefix. How a client session was started (Beacon #160): one nullable column on the client tokens and one on the device requests. Existing rows keep NULL (listed and exported as unknown). No row is rewritten.
+ALTER TABLE time_track_client_tokens ADD sign_in_method VARCHAR(32) DEFAULT NULL, ALGORITHM=INSTANT;
+ALTER TABLE time_track_device_codes ADD sign_in_method VARCHAR(32) DEFAULT NULL, ALGORITHM=INSTANT;
+```
+
+Rollback (`mariadb-down.sql`):
+
+```sql
+-- TimeTrackBundle 2.19.0 rollback to 2.18, MariaDB 10.6+ / 11.4. Drops how a client session was started (2.19 code needs the columns: roll the code back first).
+ALTER TABLE time_track_client_tokens DROP sign_in_method;
+ALTER TABLE time_track_device_codes DROP sign_in_method;
+```
+
+PostgreSQL 16 / 17 (`postgresql-up.sql`):
+
+```sql
+-- TimeTrackBundle 2.19.0, PostgreSQL 16 / 17 (default table prefix). How a client session was started (Beacon #160): one nullable column on the client tokens and one on the device requests. Existing rows keep NULL (listed and exported as unknown). No row is rewritten. Adding a nullable column is metadata-only. Run with psql.
+\set ON_ERROR_STOP on
+BEGIN;
+ALTER TABLE time_track_client_tokens ADD sign_in_method VARCHAR(32) DEFAULT NULL;
+ALTER TABLE time_track_device_codes ADD sign_in_method VARCHAR(32) DEFAULT NULL;
+COMMIT;
+```
+
+Rollback (`postgresql-down.sql`):
+
+```sql
+-- TimeTrackBundle 2.19.0 rollback to 2.18, PostgreSQL 16 / 17. Drops how a client session was started (2.19 code needs the columns: roll the code back first). Run with psql.
+\set ON_ERROR_STOP on
+BEGIN;
+ALTER TABLE time_track_client_tokens DROP COLUMN sign_in_method;
+ALTER TABLE time_track_device_codes DROP COLUMN sign_in_method;
+COMMIT;
+```
+
+SQLite 3.35+ (`sqlite-up.sql`):
+
+```sql
+-- TimeTrackBundle 2.19.0, SQLite 3.35+ (default table prefix). How a client session was started (Beacon #160): one nullable column on the client tokens and one on the device requests. Existing rows keep NULL (listed and exported as unknown). No row is rewritten. ADD COLUMN needs no table rebuild. Run with the sqlite3 CLI.
+.bail on
+BEGIN;
+ALTER TABLE time_track_client_tokens ADD COLUMN sign_in_method VARCHAR(32) DEFAULT NULL;
+ALTER TABLE time_track_device_codes ADD COLUMN sign_in_method VARCHAR(32) DEFAULT NULL;
+COMMIT;
+```
+
+Rollback (`sqlite-down.sql`):
+
+```sql
+-- TimeTrackBundle 2.19.0 rollback to 2.18, SQLite 3.35+. Drops how a client session was started (2.19 code needs the columns: roll the code back first). Run with the sqlite3 CLI.
+.bail on
+BEGIN;
+ALTER TABLE time_track_client_tokens DROP COLUMN sign_in_method;
+ALTER TABLE time_track_device_codes DROP COLUMN sign_in_method;
+COMMIT;
+```
+
+### What changes (2.19.0)
+
+- **New, optional:** `client_api.sign_in_methods` (default `[app_password, device_code, browser, password]`): the values
+  a session may record. It must list `app_password` and `device_code`; `unknown` is reserved. See
+  [CONFIGURATION](CONFIGURATION.md#sign-in-methods-219).
+- The bundle records `app_password` for `POST login` (and `ClientAuthService::login()`) and `device_code` for the device
+  flow. The device token exchange and the desktop update credential copy the value of the session they come from.
+- **New, optional, backwards compatible:** `DeviceAuthorizationService::approve()` takes a last argument
+  `?string $signInMethod = null` (null = `device_code`). A host that starts and approves a request for a person who signed
+  in directly passes its own value (Beacon's `DesktopSessionIssuer::issue()`: `browser` or `password`). A value not in
+  `client_api.sign_in_methods` throws `InvalidArgumentException` before the request is read: nothing is decided, nothing
+  is audited. `ClientAuthService::issueToken()` takes the same optional last argument (checked the same way);
+  `issueFamilyToken()` takes it too and checks only its form, so a device keeps a value removed from the list later.
+- `ClientSessionView::$signInMethod`, `DeviceSignInView::$signInMethod` (null for older rows) and their
+  `signInMethodLabel()` (`unknown` for null), `ConnectedDeviceView::signInMethodLabel()`, `ClientToken::getSignInMethod()`
+  and `DeviceAuthorization::getSignInMethod()`. The personal data export adds `signInMethod` to each `clientSessions` and
+  `deviceSignIns` item (`unknown` for older rows). Labels: `SignInMethods::translationKeyOf()` (`sign_in_method.*`, domain
+  `NowoTimeTrackBundle`, 7 locales); a host value needs its own key.
+- A host that overrides `ClientAccessQueryInterface` or builds `ClientSessionView` / `DeviceSignInView` itself needs no
+  change: the new constructor arguments are optional and last.
 
 ## To 2.18.0
 

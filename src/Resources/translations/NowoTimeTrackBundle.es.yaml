@@ -255,3 +255,9 @@ history:
   channel_mcp: "MCP"
   channel_cli: "Consola"
   channel_system: "Sistema"
+sign_in_method:
+  app_password: "Contraseña de aplicación"
+  device_code: "Código de dispositivo"
+  browser: "Navegador"
+  password: "Contraseña"
+  unknown: "Desconocido"

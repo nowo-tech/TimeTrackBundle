@@ -11,6 +11,7 @@ use Nowo\TimeTrackBundle\Client\ClientScopeVisibilityInterface;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamily;
 use Nowo\TimeTrackBundle\Client\DeviceScopeRequest;
 use Nowo\TimeTrackBundle\Client\IdentityScopePolicy;
+use Nowo\TimeTrackBundle\Client\SignInMethods;
 use Nowo\TimeTrackBundle\Enum\ClientScope;
 use Nowo\TimeTrackBundle\Enum\ClientType;
 use Nowo\TimeTrackBundle\Enum\DeviceAuthorizationStatus;
@@ -59,6 +60,13 @@ class DeviceAuthorization
     /** @var list<string> */
     #[ORM\Column(type: 'json')]
     private array $scopes;
+
+    /**
+     * Since 2.19.0 (Beacon #160): how the person who approved the request signed in ({@see SignInMethods}), copied to every
+     * session the request issues; null = not approved yet, or approved before 2.19.0.
+     */
+    #[ORM\Column(name: 'sign_in_method', type: 'string', length: 32, nullable: true)]
+    private ?string $signInMethod = null;
 
     /**
      * Since 2.7.0 (Beacon Desktop Q-BD-6 option B): the families one approval offers when the device asked for more than
@@ -254,8 +262,9 @@ class DeviceAuthorization
      * => credential id); every other offered family is denied. The request's credential is the first minted one.
      *
      * @param non-empty-array<string, string> $credentials
+     * @param string|null $signInMethod Since 2.19.0: how the person signed in ({@see SignInMethods}; checked by the caller; null = not recorded)
      */
-    public function approveFamilies(object $user, array $credentials, string $deviceKey): void
+    public function approveFamilies(object $user, array $credentials, string $deviceKey, ?string $signInMethod = null): void
     {
         $families = $this->families ?? [];
         foreach ($families as $index => $entry) {
@@ -265,7 +274,7 @@ class DeviceAuthorization
         }
         // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.
         $this->families = $families;
-        $this->approve($user, reset($credentials), $deviceKey);
+        $this->approve($user, reset($credentials), $deviceKey, $signInMethod);
     }
 
     /**
@@ -326,6 +335,15 @@ class DeviceAuthorization
     public function getScopeFamily(): string
     {
         return $this->scopeFamily;
+    }
+
+    /**
+     * Since 2.19.0 (Beacon #160): how the person who approved the request signed in ({@see SignInMethods}; null = not
+     * approved yet, or approved before 2.19.0).
+     */
+    public function getSignInMethod(): ?string
+    {
+        return $this->signInMethod;
     }
 
     /** Since 2.2.0 (audit ZBV-M1): the user id of the token the device presented, or null. */
@@ -442,9 +460,12 @@ class DeviceAuthorization
      * Marks the request approved by the user with the credential the host issued.
      *
      * @param string|null $deviceKey Since 2.2.0: the device key given to the host (kept when null)
+     * @param string|null $signInMethod Since 2.19.0: how the person signed in ({@see SignInMethods}; checked by the caller; null = not recorded)
      */
-    public function approve(object $user, string $credentialId, ?string $deviceKey = null): void
+    public function approve(object $user, string $credentialId, ?string $deviceKey = null, ?string $signInMethod = null): void
     {
+        // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.
+        $this->signInMethod = $signInMethod;
         // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.
         $this->deviceKey = $deviceKey ?? $this->deviceKey;
         // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.

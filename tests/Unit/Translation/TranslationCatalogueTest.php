@@ -46,6 +46,7 @@ final class TranslationCatalogueTest extends TestCase
             'history.channel_system',
             'history.channel_web',
             'reports.source_web',
+            'sign_in_method.browser',
             'tasks.board',
         ],
         'es' => [
@@ -90,6 +91,8 @@ final class TranslationCatalogueTest extends TestCase
             'history.no',
             'reports.minutes',
             'reports.source_web',
+            'sign_in_method.browser',
+            'sign_in_method.password',
         ],
         'nl' => [
             'action.start',
@@ -104,6 +107,7 @@ final class TranslationCatalogueTest extends TestCase
             'history.intro',
             'reports.minutes',
             'reports.source_web',
+            'sign_in_method.browser',
             'timesheet.status.open',
         ],
         'pt' => [

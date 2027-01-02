@@ -229,7 +229,7 @@ final readonly class DesktopUpdateCredentials implements DesktopUpdateCredential
         $presentedHash = $presented !== null && self::isUpdateCredential($presented) ? ClientAuthService::hashToken($presented) : null;
         // The session's credential id: revokeByCredential() of it ends this credential too, but the row never counts as a
         // token using it (countByCredentialId() skips the family) and its state is never asked (UpdateCredentialStateInterface).
-        $credential = new ClientToken(ClientAuthService::hashToken($plain), $expiresAt, $session->getUser(), ClientType::Desktop, $now, $session->getCredentialId(), [], self::FAMILY, $deviceKey, $session->getClientName());
+        $credential = new ClientToken(ClientAuthService::hashToken($plain), $expiresAt, $session->getUser(), ClientType::Desktop, $now, $session->getCredentialId(), [], self::FAMILY, $deviceKey, $session->getClientName(), signInMethod: $session->getSignInMethod());
         $maxPerUser = max(1, $this->maxPerUser);
 
         // @igor-ignore - the closure runs once inside this call, it is not stored.
@@ -414,6 +414,7 @@ final readonly class DesktopUpdateCredentials implements DesktopUpdateCredential
             self::FAMILY,
             $token->getDeviceKey(),
             $token->getClientName(),
+            $token->getSignInMethod(),
         );
     }
 

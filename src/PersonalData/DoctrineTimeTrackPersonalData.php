@@ -144,6 +144,8 @@ final readonly class DoctrineTimeTrackPersonalData implements TimeTrackPersonalD
                 // Since 2.2.0: the scope family and the name the device gave.
                 'scopeFamily' => $session->scopeFamily,
                 'clientName'  => $session->clientName,
+                // Since 2.19.0 (Beacon #160): how the session was started (`unknown` when stored before 2.19.0).
+                'signInMethod' => $session->signInMethodLabel(),
             ], $this->clientAccess->sessionsOf($userId, true)),
             'deviceSignIns' => array_map(static fn (DeviceSignInView $device): array => [
                 'clientType'   => $device->clientType->value,
@@ -155,6 +157,8 @@ final readonly class DoctrineTimeTrackPersonalData implements TimeTrackPersonalD
                 'expiresAt'    => $device->expiresAt->format(DATE_ATOM),
                 'lastPolledAt' => $device->lastPolledAt?->format(DATE_ATOM),
                 'scopeFamily'  => $device->scopeFamily,
+                // Since 2.19.0 (Beacon #160): how the approver signed in (`unknown` when not recorded).
+                'signInMethod' => $device->signInMethodLabel(),
             ], $this->clientAccess->deviceSignInsOf($userId)),
             // Since 2.2.1 (audit ZCC-I1): requests linked to the user's token that the user does not own.
             'linkedDeviceSignIns'        => $this->linkedDeviceSignIns($userId),

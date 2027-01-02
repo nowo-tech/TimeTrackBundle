@@ -10,6 +10,7 @@
 
 ## Table of contents
 
+- [Re-audit 2.19 (sign-in method of client sessions)](#re-audit-219-sign-in-method-of-client-sessions)
 - [Re-audit 2.18 (identity scope, activity types per person)](#re-audit-218-identity-scope-activity-types-per-person)
 - [Re-audit 2.17 (season in GET me, host application spec 324)](#re-audit-217-season-in-get-me-host-application-spec-324)
 - [Re-audit 2.4 (client capabilities, host application spec 262)](#re-audit-24-client-capabilities-host-application-spec-262)
@@ -41,6 +42,15 @@
   - [W-03 — Route loader keeps a `$loaded` flag (Info)](#w-03--route-loader-keeps-a-loaded-flag-info)
 - [Usage recommendations in worker mode](#usage-recommendations-in-worker-mode)
 - [Re-audit triggers](#re-audit-triggers)
+
+## Re-audit 2.19 (sign-in method of client sessions)
+
+- `SignInMethods` is `final readonly` with only the `client_api.sign_in_methods` list, built once from the
+  configuration. The sign-in method travels as an argument (`approve()`, `issueToken()`, `issueFamilyToken()`) and on
+  the rows (`DeviceAuthorization`, `ClientToken`), never in a service property, a static or a memo.
+  `DeviceAuthorizationService` and `ClientAuthService` only gained the reference to it.
+- Tests: `SignInMethodTest` (one kernel: a password login, a device flow and host approvals in turn record their own
+  value; the exchange and the update credential inherit it).
 
 ## Re-audit 2.18 (identity scope, activity types per person)
 
