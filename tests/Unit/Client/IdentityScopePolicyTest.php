@@ -92,6 +92,7 @@ final class IdentityScopePolicyTest extends TestCase
         self::assertSame(['identity:read'], $none->effectiveScopes($this->token(self::DATA), $user), 'a member who lost time tracking');
         self::assertSame(['identity:read'], $none->effectiveScopes($this->token(['identity:read']), $user));
         self::assertSame([], $none->effectiveScopes($this->token(self::DATA, ClientType::Extension), $user), 'an extension is never identity-only');
+        self::assertSame([], $none->effectiveScopes($this->token([]), $user), 'audit ZWB-6: a token issued with no scope never becomes an identity token');
         self::assertTrue($none->isIdentityOnly(['identity:read']));
         self::assertFalse($none->isIdentityOnly(['identity:read', 'timer:read']));
 

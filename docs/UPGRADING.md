@@ -220,9 +220,8 @@ Opt-in (`client_api.identity_scope.enabled`, default `false`). Before you turn i
 
 What changes with it on: a viewer's desktop gets `["identity:read"]` in the `time` family; `GET me` / `me/capabilities`
 answer the effective `scopes`; for desktop tokens `GET me.features` follow the scopes; `grantableScopes.time` lists
-`identity:read`. Members' lists, the browser extension and `POST login` are unchanged. Turning it off again revokes
-nothing: identity-only tokens then answer `403 module_forbidden` on `GET me` and `403 insufficient_scope` elsewhere until
-they expire.
+`identity:read`. Members' lists and the browser extension are unchanged. Turning it off again revokes nothing, but an
+identity-only token stays identity-only until it expires (rule 5).
 
 **Fail-closed rules** (where the contract leaves a choice open, the bundle grants less):
 
@@ -233,11 +232,32 @@ they expire.
 3. A failing `ClientEffectiveScopesInterface` leaves the request no time-data scope: a desktop token keeps
    `["identity:read"]`, an extension token `[]`.
 4. `GET me.features` follow the scopes for desktop tokens only.
-5. Turning the option off revokes nothing: identity-only tokens answer `403 module_forbidden` on `GET me` and
-   `403 insufficient_scope` elsewhere until they expire.
+5. Turning the option off revokes nothing, and an identity-only token stays identity-only until it expires: every
+   time-data route answers `403 insufficient_scope`. `GET me` answers `403 module_forbidden` while your capabilities
+   provider refuses the module, and otherwise the identity-only body. A desktop token whose list holds no time-data
+   scope always gets the identity-only body, with the option on or off (audit ZWB-3).
 6. A member who lost time tracking between Approve and the token fetch gets an identity-only token.
 7. A viewer who becomes a member keeps `["identity:read"]` until they approve again: the port can only narrow the
    approved scopes, never widen them.
+8. An identity-only `GET me` answers only what the consent names (who you are: id, e-mail, name, language) and the
+   client metadata (`minSupportedVersion`, the all-false `features`, `limits.backdate`). `workingHours` and `daysOff`
+   are null, and there is no `privacy`, `limits.idle_check`, `contexts`, `context` or `season` (audit ZWB-2).
+9. `ClientApiGuard::authenticate($request)` and `check()` called without a scope ("any valid time token") refuse an
+   identity-only token with `403 insufficient_scope`, with the option on or off (audit ZWB-4). Only the identity routes
+   (`GET me`, `POST device/exchange`), `GET me/capabilities`, `POST device/code` with a Bearer and `POST logout` take
+   one. **Host routes that call `authenticate($request)` with no scope:** pass the scope they need, or expect the 403.
+10. `POST login` never issues an empty token. An authenticator whose scopes are only ones a password login drops
+    (`monitoring:write`, `identity:read`) now gets `403 module_forbidden` and no token. Before 2.18.0 it got a token
+    with `[]`, which would count as an identity token once the option is on (audit ZWB-6). A token stored with `[]` before the upgrade never becomes an
+    identity token.
+
+Also note:
+
+- The browser extension's `GET me.features` do not follow the effective scopes. Only desktop tokens are scoped (rule
+  4); an extension token never holds `identity:read` (audit ZWB-8).
+- `identity:read` is a reserved value of the `time` family, with the option on or off. A host scope family or an
+  authenticator cannot use it for anything else: `POST device/code` refuses it while the option is off
+  (`invalid_scope`), and a password login drops it (audit ZWB-9).
 
 Code that builds the services itself: `ClientApiGuard`, `DeviceAuthorizationService` and
 `TimeTrackClientApiController` take an optional last argument `IdentityScopePolicy $identityScopes`;

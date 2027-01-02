@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\TimeTrackBundle\Tests\Functional;
 
+use Nowo\TimeTrackBundle\Client\ClientApiGuard;
 use Nowo\TimeTrackBundle\Client\ClientEffectiveScopesInterface;
 use Nowo\TimeTrackBundle\Enum\ClientScope;
 use Nowo\TimeTrackBundle\Enum\ClientType;
@@ -14,6 +15,8 @@ use Nowo\TimeTrackBundle\Tests\Stub\ExchangeCredentialMinter;
 use Nowo\TimeTrackBundle\Tests\Stub\StubClientCapabilitiesProvider;
 use Nowo\TimeTrackBundle\Tests\Support\FunctionalKernel;
 use Symfony\Component\DomCrawler\Crawler;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\KernelInterface;
 use Symfony\Component\Routing\RouterInterface;
 
@@ -105,6 +108,17 @@ final class DesktopIdentityTokenTest extends FunctionalTestCase
         self::assertTrue(array_key_exists('meetings', $me) && $me['meetings'] === null, 'meetings: null');
         self::assertArrayNotHasKey('monitoring', $me);
         self::assertSame(['calendars' => null, 'workingTime' => null], $me['links'] ?? null);
+        // Audit ZWB-2: only what the consent names (who you are: name, e-mail, language) and the client metadata.
+        self::assertTrue(array_key_exists('workingHours', $me) && $me['workingHours'] === null, 'workingHours: null');
+        self::assertTrue(array_key_exists('daysOff', $me) && $me['daysOff'] === null, 'daysOff: null');
+        self::assertSame('person@example.com', $me['identifier'] ?? null);
+        self::assertArrayHasKey('locale', $me);
+        foreach (['privacy', 'contexts', 'context', 'season'] as $key) {
+            self::assertArrayNotHasKey($key, $me, $key);
+        }
+        self::assertIsArray($me['limits'] ?? null);
+        self::assertArrayNotHasKey('idle_check', $me['limits']);
+        self::assertArrayHasKey('backdate', $me['limits']);
 
         $capabilities = $this->api('GET', '/api/time-track/v1/me/capabilities', null, $token);
         self::assertResponseIsSuccessful();
@@ -162,6 +176,7 @@ final class DesktopIdentityTokenTest extends FunctionalTestCase
         self::assertSame(self::DESKTOP_TIME_SCOPES, $time['scopes'], 'identity:read is implied, not listed');
         $me = $this->api('GET', '/api/time-track/v1/me', null, $time['token']);
         self::assertSame(self::DESKTOP_TIME_SCOPES, $me['scopes'] ?? null);
+        self::assertArrayHasKey('idle_check', (array) ($me['limits'] ?? []), 'audit ZWB-2: a member keeps the idle limits');
         self::assertTrue($me['features']['start_backdate'] ?? null);
         $this->api('GET', '/api/time-track/v1/timer', null, $time['token']);
         self::assertResponseIsSuccessful();
@@ -214,6 +229,38 @@ final class DesktopIdentityTokenTest extends FunctionalTestCase
         foreach (['/api/time-track/v1/timer', '/api/time-track/v1/me'] as $path) {
             self::assertSame('module_forbidden', $this->api('GET', $path, null, $token)['error'] ?? null, $path);
         }
+    }
+
+    /** Audit ZWB-1: the second scope of `suggestions/accept` is read from the effective list, not the stored one. */
+    public function testANarrowedTokenCannotAcceptSuggestionsWithoutEntriesWrite(): void
+    {
+        $token = $this->storedDesktopToken([ClientScope::SuggestionsWrite, ClientScope::EntriesWrite]);
+
+        // Both scopes effective: past the scope checks (the calendar is off in this kernel).
+        $this->api('POST', '/api/time-track/v1/suggestions/accept', ['ids' => ['x']], $token);
+        self::assertResponseStatusCodeSame(404);
+
+        $this->directory()->dropped = ['entries:write'];
+        $body                       = $this->api('POST', '/api/time-track/v1/suggestions/accept', ['ids' => ['x']], $token);
+        self::assertResponseStatusCodeSame(403);
+        self::assertSame('insufficient_scope', $body['error'] ?? null);
+        self::assertSame('Bearer error="insufficient_scope", scope="entries:write"', $this->client->getResponse()->headers->get('WWW-Authenticate'));
+    }
+
+    /** Audit ZWB-4: "any valid token" (a host route calling authenticate() without a scope) never takes an identity token. */
+    public function testAHostRouteWithoutAScopeRefusesAnIdentityToken(): void
+    {
+        $member = $this->guard()->authenticate($this->bearer($this->desktopSignIn()['token']));
+        self::assertNotInstanceOf(Response::class, $member, 'a member token passes');
+
+        $this->becomeViewer();
+        $token   = $this->desktopSignIn()['token'];
+        $refused = $this->guard()->authenticate($this->bearer($token));
+        self::assertInstanceOf(Response::class, $refused);
+        self::assertSame(403, $refused->getStatusCode());
+        self::assertSame('insufficient_scope', json_decode((string) $refused->getContent(), true)['error'] ?? null);
+        self::assertSame('insufficient_scope', $this->guard()->check($token, '127.0.0.1', 'time')->error);
+        self::assertNotInstanceOf(Response::class, $this->guard()->authenticateIdentity($this->bearer($token)), 'the identity routes still take it');
     }
 
     public function testAFailingEffectiveCheckFailsClosedToIdentity(): void
@@ -341,6 +388,34 @@ final class DesktopIdentityTokenTest extends FunctionalTestCase
         }
 
         return $routes;
+    }
+
+    /**
+     * A desktop `time` token stored by hand with these scopes.
+     *
+     * @param list<ClientScope> $scopes
+     */
+    private function storedDesktopToken(array $scopes): string
+    {
+        $user = $this->entityManager()->find(AppUser::class, $this->user->getId());
+        self::assertInstanceOf(AppUser::class, $user);
+        $auth = self::getContainer()->get(ClientAuthService::class);
+        self::assertInstanceOf(ClientAuthService::class, $auth);
+
+        return (string) $auth->issueToken($user, ClientType::Desktop, null, $scopes)['token'];
+    }
+
+    private function bearer(string $token): Request
+    {
+        return Request::create('/api/time-track/v1/host-route', 'GET', server: ['HTTP_AUTHORIZATION' => 'Bearer ' . $token, 'REMOTE_ADDR' => '127.0.0.1']);
+    }
+
+    private function guard(): ClientApiGuard
+    {
+        $guard = self::getContainer()->get(ClientApiGuard::class);
+        self::assertInstanceOf(ClientApiGuard::class, $guard);
+
+        return $guard;
     }
 
     private function becomeViewer(): void

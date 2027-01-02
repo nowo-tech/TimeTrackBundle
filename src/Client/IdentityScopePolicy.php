@@ -129,7 +129,8 @@ final readonly class IdentityScopePolicy
             return array_values(array_filter($allowed, ClientScope::isDataValue(...)));
         }
 
-        return $this->allowsClient($token->getClientType()) ? [self::SCOPE] : [];
+        // Audit ZWB-6: a token issued with no scope (a password login before 2.18.0) never becomes an identity token.
+        return $approved !== [] && $this->allowsClient($token->getClientType()) ? [self::SCOPE] : [];
     }
 
     /**

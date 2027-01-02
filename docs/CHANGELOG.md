@@ -419,6 +419,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   activity type provider without the person, and the client API sets no security token (it checks the Bearer token
   itself), so a provider that reads the person from the security token found none. Hosts implement
   `ContextualActivityTypeProviderInterface` (see UPGRADING).
+- **Audit ZWB of the unreleased identity scope** (nothing here was ever released):
+  - ZWB-1: `POST suggestions/accept` read its second scope (`entries:write`) from the stored list. A port that
+    narrowed the token still let it create entries. It now reads the effective list.
+  - ZWB-2: an identity-only `GET me` answered working hours, days off (leave included), privacy, idle limits,
+    contexts and the season. None of that is in the consent text. It now answers only who you are and the client
+    metadata.
+  - ZWB-3: a desktop token whose list holds no time-data scope keeps the identity-only `GET me` after the option is
+    turned off.
+  - ZWB-4: `ClientApiGuard::authenticate()` / `check()` without a scope refuse identity-only tokens
+    (`403 insufficient_scope`).
+  - ZWB-5: the approval pages name an identity-only time choice by the identity label, not "Time tracking
+    (identity:read)".
+  - ZWB-6: `POST login` never issues an empty token, and a token stored with `[]` never becomes an identity token.
 
 ### Tests (2.18.0, unreleased)
 
@@ -430,6 +443,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (default off: nothing changes, port never asked), `ActivityTypeContextClientApiTest` (a Bearer token sees the same
   types as the web session of the person; `timer/allocate` and an interactive stop checked for the token's person) and
   `ActivityTypeLegacyProviderClientApiTest` (the 2.1 fallback and the root cause of the empty list).
+- Audit ZWB: a narrowing port refuses `suggestions/accept` without `entries:write`; the identity-only `GET me` body; a
+  stored identity token with the option off; `authenticate()` without a scope; the identity label of the approval
+  choice; no empty password token.
 
 ### Documentation (2.18.0, unreleased)
 

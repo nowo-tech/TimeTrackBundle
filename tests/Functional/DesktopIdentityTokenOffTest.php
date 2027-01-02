@@ -4,11 +4,20 @@ declare(strict_types=1);
 
 namespace Nowo\TimeTrackBundle\Tests\Functional;
 
+use Nowo\TimeTrackBundle\Client\ClientApiGuard;
+use Nowo\TimeTrackBundle\Client\ClientApiPrincipal;
+use Nowo\TimeTrackBundle\Enum\ClientScope;
+use Nowo\TimeTrackBundle\Enum\ClientType;
+use Nowo\TimeTrackBundle\Service\ClientAuthService;
+use Nowo\TimeTrackBundle\Tests\Fixtures\FunctionalEntity\AppUser;
 use Nowo\TimeTrackBundle\Tests\Fixtures\IdentityScope\Host\RoleDirectory;
 use Nowo\TimeTrackBundle\Tests\Stub\ExchangeCredentialMinter;
 use Nowo\TimeTrackBundle\Tests\Stub\StubClientCapabilitiesProvider;
 use Nowo\TimeTrackBundle\Tests\Support\FunctionalKernel;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\KernelInterface;
+
+use function array_key_exists;
 
 /**
  * Since 2.18.0 (Beacon #797, AC-5): `client_api.identity_scope.enabled` is false by default, and then nothing changes
@@ -76,6 +85,40 @@ final class DesktopIdentityTokenOffTest extends FunctionalTestCase
         self::assertSame('module_forbidden', $this->api('GET', '/api/time-track/v1/timer', null, $token)['error'] ?? null);
         self::assertSame('module_forbidden', $this->api('GET', '/api/time-track/v1/me', null, $token)['error'] ?? null);
         self::assertSame([], $this->directory()->effectiveAsked);
+    }
+
+    /**
+     * Audit ZWB-3 / ZWB-4: an identity token issued while the option was on stays fail-closed once it is turned off —
+     * `me` keeps the identity-only answer, the data routes and "any valid token" refuse it.
+     */
+    public function testAnIdentityTokenIssuedBeforeTheOptionWasTurnedOffStaysIdentityOnly(): void
+    {
+        $user = $this->entityManager()->find(AppUser::class, $this->user->getId());
+        self::assertInstanceOf(AppUser::class, $user);
+        $auth = self::getContainer()->get(ClientAuthService::class);
+        self::assertInstanceOf(ClientAuthService::class, $auth);
+        $token = (string) $auth->issueToken($user, ClientType::Desktop, null, [ClientScope::IdentityRead])['token'];
+
+        $me = $this->api('GET', '/api/time-track/v1/me', null, $token);
+        self::assertResponseIsSuccessful();
+        self::assertSame(['identity:read'], $me['scopes'] ?? null);
+        self::assertIsArray($me['features'] ?? null);
+        foreach (['start_backdate', 'workday', 'timesheets', 'balance', 'calendar_suggestions', 'manual_entries', 'meetings', 'task_effort'] as $feature) {
+            self::assertFalse($me['features'][$feature] ?? null, $feature);
+        }
+        foreach (['workingHours', 'daysOff', 'timesheet', 'meetings'] as $key) {
+            self::assertTrue(array_key_exists($key, $me) && $me[$key] === null, $key . ': null');
+        }
+        self::assertSame(['calendars' => null, 'workingTime' => null], $me['links'] ?? null);
+        self::assertArrayNotHasKey('idle_check', (array) ($me['limits'] ?? []));
+
+        self::assertSame('insufficient_scope', $this->api('GET', '/api/time-track/v1/timer', null, $token)['error'] ?? null);
+        $guard = self::getContainer()->get(ClientApiGuard::class);
+        self::assertInstanceOf(ClientApiGuard::class, $guard);
+        self::assertSame('insufficient_scope', $guard->check($token, '127.0.0.1', 'time')->error);
+        $refused = $guard->authenticate(Request::create('/host-route', server: ['HTTP_AUTHORIZATION' => 'Bearer ' . $token]));
+        self::assertNotInstanceOf(ClientApiPrincipal::class, $refused);
+        self::assertSame(403, $refused->getStatusCode());
     }
 
     private function directory(): RoleDirectory

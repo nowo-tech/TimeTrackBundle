@@ -52,7 +52,12 @@ who becomes a member keeps identity until they approve again.
   device/exchange`) for an identity-only token.
 - **FR-ID-005 Answers**: `GET me.scopes` / `GET me/capabilities.scopes` are the effective list; desktop `me.features`
   follow the scopes; `grantableScopes.time` lists `identity:read` while on; `links` kept.
-- **FR-ID-006 Login**: a password login never leaves a token holding `identity:read` alone (`403 module_forbidden`).
+- **FR-ID-006 Login**: a password login never leaves a token holding `identity:read` alone (`403 module_forbidden`),
+  nor an empty token; a token stored with `[]` never becomes an identity token (audit ZWB-6).
+- **Audit ZWB (2.18.0, before release)**: secondary scope checks read the effective list (ZWB-1); an identity-only
+  `GET me` answers only the consented identity fields and client metadata (ZWB-2), also for a stored identity token
+  once the option is off (ZWB-3); "any valid token" refuses identity-only tokens (ZWB-4); the approval pages name an
+  identity-only time choice by the identity label (ZWB-5).
 - **FR-AT-001 Contextual provider**: `ContextualActivityTypeProviderInterface::activityTypesFor(string $scopeKey,
   TimeSubjectContext $context)` takes the activity types slot when aliased; the person is the Bearer token's, the
   signed-in one, or the owner of the time.

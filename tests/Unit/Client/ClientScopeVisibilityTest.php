@@ -220,6 +220,7 @@ final class ClientScopeVisibilityTest extends TestCase
     {
         $auth = $this->stack->authService;
         self::assertNull($auth->passwordScopes($this->user, ClientAuthResult::success($this->user, null, ['identity:read'])));
+        self::assertNull($auth->passwordScopes($this->user, ClientAuthResult::success($this->user, null, ['monitoring:write'])), 'audit ZWB-6: no empty token either');
         $mixed = $auth->passwordScopes($this->user, ClientAuthResult::success($this->user, null, ['identity:read', 'timer:read']));
         self::assertIsArray($mixed);
         self::assertContains(ClientScope::TimerRead, $mixed);

@@ -30,6 +30,15 @@ final class DeviceFamiliesPageTest extends TestCase
         self::assertSame(['Time tracking (timer:read)' => 'time', 'chat (chat:read)' => 'chat'], (new TimeTrackPages())->familyChoices([$families[0], $families[1]]));
     }
 
+    /** Since 2.18.0 (audit ZWB-5): a time choice cut down to `identity:read` is named by what it grants. */
+    public function testAnIdentityOnlyTimeChoiceIsNamedByTheIdentityScope(): void
+    {
+        $families = [new DeviceScopeRequest('time', ['identity:read']), new DeviceScopeRequest('chat', ['chat:read'])];
+
+        self::assertSame(['Wer du bist' => 'time', 'chat (chat:read)' => 'chat'], (new TimeTrackPages())->familyChoices($families, 'Zeiterfassung', 'Wer du bist'));
+        self::assertSame([TimeTrackPages::IDENTITY_LABEL => 'time'], (new TimeTrackPages())->familyChoices([$families[0]]));
+    }
+
     public function testThePageIsAFormWithDenyInTheHeader(): void
     {
         $request = new DeviceAuthorization('d', 'u', ClientType::Desktop, 'Laptop', ['timer:read'], new DateTimeImmutable('2026-12-01 10:10'), new DateTimeImmutable('2026-12-01 10:00'), '203.0.113.0/24');

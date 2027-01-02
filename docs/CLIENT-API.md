@@ -275,7 +275,11 @@ WWW-Authenticate: Bearer error="insufficient_scope", scope="timer:read"
   `start_backdate` / `stop_backdate` / `idle_reassign` / `idle_check` ← `timer:write`). With no time-data scope, also
   `task_effort`, `activityTypes`, `requireAllocation` and `requireActivityType` are false and `subjects` is `[]`;
   `timesheet` and `meetings` are `null`, there is no `monitoring` key, `links.calendars`, `links.workingTime` (and
-  `links.leave`) are `null`. Identity fields, `contexts`, `context` and `season` are as for anybody.
+  `links.leave`) are `null`. Such an identity-only answer carries only what the consent names: `userId`,
+  `identifier`, `displayName`, `locale`, `scopes`, plus `minSupportedVersion`, `features` and `limits.backdate`.
+  `workingHours` and `daysOff` are `null`, `features.season` is false, and there is no `privacy`, `limits.idle_check`,
+  `contexts`, `context` or `season` key. A desktop token whose list holds no time-data scope gets this answer even after
+  the host turned the option off.
 - `GET me/capabilities`: `modules.time` keeps meaning "may track time"; `grantableScopes.time` (present only while it
   is true) lists `identity:read` among the time scopes; `links` is unchanged.
 

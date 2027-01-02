@@ -38,7 +38,6 @@ use Throwable;
 
 use function base64_encode;
 use function hash;
-use function in_array;
 use function min;
 use function random_bytes;
 use function rtrim;
@@ -130,21 +129,22 @@ final readonly class ClientAuthService
      * Since 2.16.0 (Beacon 2026-12-23): the time scopes a password login grants the person: the authenticator's scopes
      * without `monitoring:write` (1.26), cut down to those the person may hold
      * ({@see ClientScopeVisibilityInterface}, fail closed). Null when the host hid every one of them (no token: `POST
-     * login` answers `403 module_forbidden`); an authenticator that grants no scope still gets an empty list, as before.
-     * Since 2.18.0 `identity:read` is never granted here, and a list that held nothing else is refused too (null).
+     * login` answers `403 module_forbidden`). Since 2.18.0 `identity:read` is never granted here, and an authenticator
+     * whose scopes are only ones a password login drops gets no token either (null; before 2.18.0 an empty token).
      *
      * @return list<ClientScope>|null
      */
     public function passwordScopes(UserInterface $user, ClientAuthResult $result): ?array
     {
-        $scopes  = ClientScope::grantableByPassword($result->getScopes());
-        $values  = ClientScope::values($scopes);
-        $visible = $this->scopeVisibility->visibleScopes($user, DeviceScopeFamily::TIME, $values);
-        if ($values !== [] && $visible === []) {
+        $scopes = ClientScope::grantableByPassword($result->getScopes());
+        $values = ClientScope::values($scopes);
+        // Since 2.18.0 (Beacon #797, audit ZWB-6): a password login never issues an identity token, nor an empty token
+        // (an empty `desktop` token would count as an identity token once the identity scope is on).
+        if ($values === []) {
             return null;
         }
-        // Since 2.18.0 (Beacon #797): a password login never issues an identity token, nor an empty token in its place.
-        if ($values === [] && in_array(ClientScope::IdentityRead, $result->getScopes(), true)) {
+        $visible = $this->scopeVisibility->visibleScopes($user, DeviceScopeFamily::TIME, $values);
+        if ($visible === []) {
             return null;
         }
 
