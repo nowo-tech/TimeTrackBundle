@@ -265,8 +265,8 @@ Opt-in (`client_api.identity_scope.enabled`, default `false`). Before you turn i
    me/capabilities` with `modules.time: true` and a token lacking `timer:read` means "approve again".
 
 What changes with it on: a viewer's desktop gets `["identity:read"]` in the `time` family; `GET me` / `me/capabilities`
-answer the effective `scopes`; for desktop tokens `GET me.features` follow the scopes; `grantableScopes.time` lists
-`identity:read`. Members' lists and the browser extension are unchanged. Turning it off again revokes nothing, but an
+answer the effective `scopes`; for desktop tokens `GET me.features` follow the scopes (from 2.18.1 only for identity-only
+tokens; see [To 2.18.1](#to-2181)); `grantableScopes.time` lists `identity:read`. Members' lists and the browser extension are unchanged. Turning it off again revokes nothing, but an
 identity-only token stays identity-only until it expires (rule 5).
 
 **Fail-closed rules** (where the contract leaves a choice open, the bundle grants less):
