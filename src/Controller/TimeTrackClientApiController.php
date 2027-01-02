@@ -373,15 +373,16 @@ final readonly class TimeTrackClientApiController
      * host has a valid one: {@see ClientSeasonPresenter}).
      *
      * Since 2.18.0 (Beacon #797, C-2 / C-4), with `client_api.identity_scope.enabled`: an identity route (an identity-only
-     * desktop token passes without the module check), `scopes` is the request's effective list, and for a desktop token
-     * each time feature is false unless the effective list holds its scope (`workday` ← `workday:read`, `balance` ←
-     * `balance:read`, `timesheets` ← `timesheet:read`, `meetings` ← `meetings:read`, `monitoring` ← `monitoring:write`,
-     * `manual_entries` ← `entries:write`, `calendar_suggestions` ← `suggestions:read`, the timer ones ← `timer:write`);
-     * with no time-data scope at all every time feature is false, `subjects` is empty, `timesheet` and `meetings` are null,
-     * there is no `monitoring` key and the links are null. Audit ZWB-2: such an identity-only answer also has
-     * `workingHours` and `daysOff` null, `features.season` false, and no `privacy`, `limits.idle_check`, `contexts`,
-     * `context` or `season` key. Audit ZWB-3: a desktop token whose list holds no time-data scope gets this answer even
-     * after the option was turned off.
+     * desktop token passes without the module check) and `scopes` is the request's effective list. Since 2.18.1 (AC-6) a
+     * desktop token that holds a time-data scope gets the 2.17 `features` (the host's answer, informative only: each
+     * route checks its own scope), while the time data of the body follows the effective list (`timesheet` ←
+     * `timesheet:read`, `meetings` and `links.calendars` ← `meetings:read`, `monitoring` ← `monitoring:write`,
+     * `links.workingTime` / `links.leave` ← `workday:read`). With no time-data scope at all every time feature is false,
+     * `subjects` is empty, `timesheet` and `meetings` are null, there is no `monitoring` key and the links are null.
+     * Audit ZWB-2: such an identity-only answer also has `workingHours` and `daysOff` null, `features.season` false, and
+     * no `privacy`, `limits.idle_check` or `season` key; since 2.18.1 it keeps `contexts` and `context` (with a context
+     * policy, option on). Audit ZWB-3: a desktop token whose list holds no time-data scope gets this answer even after
+     * the option was turned off (then without `contexts` / `context`, as in 2.18.0).
      */
     #[Route('/api/time-track/me', name: 'nowo_time_track_api_me', methods: ['GET', 'OPTIONS'])]
     public function me(Request $request): Response
@@ -396,8 +397,9 @@ final readonly class TimeTrackClientApiController
 
         $user   = $principal->user;
         $scopes = $principal->scopeValues();
-        // Since 2.18.0 (Beacon #797, C-4; audit ZWB-3): a desktop token's features follow its effective scopes while the
+        // Since 2.18.0 (Beacon #797, C-4; audit ZWB-3): a desktop token's time data follows its effective scopes while the
         // identity scope is on, and always when its list holds no time-data scope (the option turned off after issuance).
+        // Since 2.18.1 (AC-6) `features` is trimmed only for the identity-only answer.
         $scoped = $principal->token->getClientType() === ClientType::Desktop
             && ($this->identityScopes?->isEnabled() === true || !ClientScope::holdsDataValue($scopes));
         // Audit ZWB-2 / ZWB-v-6: an identity-only answer carries what the consent names (who you are: name, e-mail,
@@ -455,10 +457,12 @@ final readonly class TimeTrackClientApiController
         if ($seasonEnabled) {
             $features['season'] = true;
         }
-        if ($scoped) {
-            $features = self::scopedFeatures($features, $scopes);
-            $meetings = $features['meetings'] ? $meetings : null;
-        }
+        // Since 2.18.1 (Beacon #797 AC-6): `features` is the 2.17 answer for every token that holds a time-data scope — what
+        // the host offers the person, whatever the token may do (Desktop compares a true feature with a missing scope to
+        // offer "Approve again"). It never grants anything: each route checks its own scope. The time data the body carries
+        // (timesheet, meetings, monitoring, links) still follows the token's effective scopes.
+        $granted  = $scoped ? self::scopedFeatures($features, $scopes) : $features;
+        $meetings = $granted['meetings'] === true ? $meetings : null;
 
         $body['features'] = $features;
         $body['limits']   = [
@@ -466,20 +470,20 @@ final readonly class TimeTrackClientApiController
             'idle_check' => $idleCheck->limitsToArray(),
         ];
         // Since 1.13: the current period of the current scope (null without timesheets).
-        $body['timesheet'] = $scoped && !$features['timesheets'] ? null : $this->workingTime?->timesheetSummary($user, $principal);
+        $body['timesheet'] = $scoped && $granted['timesheets'] !== true ? null : $this->workingTime?->timesheetSummary($user, $principal);
         // Since 1.14: meeting sync state (null when off) and the host's Calendars page for the Connect button.
         $body['meetings'] = $meetings;
-        if ($monitoring !== null && $features['monitoring']) {
+        if ($monitoring !== null && $granted['monitoring'] === true) {
             $body['monitoring'] = $monitoring;
         }
         $body['links'] = [
-            'calendars' => $scoped && !$features['meetings'] ? null : $this->meetings?->calendarsLink(),
+            'calendars' => $scoped && $granted['meetings'] !== true ? null : $this->meetings?->calendarsLink(),
             // Since 1.19 (spec 198): the host's working-time page, only while the workday API is on for the user.
-            'workingTime' => $features['workday'] ? $this->workingTime?->workingTimeLink() : null,
+            'workingTime' => $granted['workday'] === true ? $this->workingTime?->workingTimeLink() : null,
         ];
         if ($reportsLeave) {
             // Since 1.22 (spec 204): the host's Leave page, only while the workday API is on for the user (audit NG-4).
-            $body['links']['leave'] = $features['workday'] ? $this->workingTime?->leaveLink() : null;
+            $body['links']['leave'] = $granted['workday'] === true ? $this->workingTime?->leaveLink() : null;
         }
         // Since 2.2.0 (contract v0.5, Q-BD-7): with a context policy, the contexts the user may name and the one this request named.
         $contexts = $this->contexts?->contextsOf($user, DeviceScopeFamily::TIME);
@@ -1010,7 +1014,9 @@ final readonly class TimeTrackClientApiController
 
     /**
      * Since 2.18.0 (Beacon #797, C-4): the `me` features of a desktop token that holds a time-data scope, each false
-     * unless the effective scopes hold its scope (an identity-only token gets {@see self::identityOnlyMe()}).
+     * unless the effective scopes hold its scope (an identity-only token gets {@see self::identityOnlyMe()}). Since
+     * 2.18.1 (AC-6) only the time data of the body (timesheet, meetings, monitoring, links) follows it; `features`
+     * itself is the host's answer.
      *
      * @param array<string, mixed> $features
      * @param list<string> $scopes The effective scopes
@@ -1039,9 +1045,10 @@ final readonly class TimeTrackClientApiController
      * time-data scope: who the person is (the consent: name, e-mail, language) and the client metadata. Every time
      * feature is false (`task_details` and `idle_keep_note` stay true: they describe the server, not the person),
      * `subjects` is empty, `workingHours`, `daysOff`, `timesheet`, `meetings` and the links are null, and there is no
-     * `privacy`, `monitoring`, `limits.idle_check`, `contexts`, `context` or `season`. No host provider of time data is
-     * asked (working hours, days off, privacy, idle check, working time, calendar, meetings, monitoring, allocations,
-     * contexts, season).
+     * `privacy`, `monitoring`, `limits.idle_check` or `season`. No host provider of time data is asked (working hours,
+     * days off, privacy, idle check, working time, calendar, meetings, monitoring, allocations, season). Since 2.18.1
+     * (Beacon #797 AC-6), with the identity scope on and a context policy, `contexts` and `context` as in the full body
+     * (the policy's list of the person's own contexts, not time data); with the option off, neither key.
      */
     private function identityOnlyMe(Request $request, ClientApiPrincipal $principal): JsonResponse
     {
@@ -1066,6 +1073,16 @@ final readonly class TimeTrackClientApiController
             'meetings'  => null,
             'links'     => ['calendars' => null, 'workingTime' => null] + ($reportsLeave ? ['leave' => null] : []),
         ];
+        // Since 2.18.1 (Beacon #797 AC-6, contract §5.4): with the identity scope on, the person's own contexts and the one
+        // this request named, from the same context policy as the full body (Desktop needs them to pick the context of
+        // its other families; an empty list reads as "no context policy"). Off, the 2.18.0 body (audit ZWB-3 tokens).
+        if ($this->identityScopes?->isEnabled() === true) {
+            $contexts = $this->contexts?->contextsOf($principal->user, DeviceScopeFamily::TIME);
+            if ($contexts !== null) {
+                $body['contexts'] = $contexts;
+                $body['context']  = $principal->contextKey;
+            }
+        }
 
         return $this->responseFactory->json($body, Response::HTTP_OK, $request);
     }

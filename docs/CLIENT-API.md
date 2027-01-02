@@ -269,17 +269,24 @@ WWW-Authenticate: Bearer error="insufficient_scope", scope="timer:read"
   `modules.time: true` with a token lacking `timer:read` — offer *Approve again* (`device/code` with the time token as
   Bearer).
 - `GET me.scopes` and `GET me/capabilities.scopes` are the effective list, never empty for a time token of a desktop.
-- `GET me.features` of a desktop token: each feature is false unless the effective list holds its scope (`workday` ←
-  `workday:read`, `balance` ← `balance:read`, `timesheets` ← `timesheet:read`, `meetings` ← `meetings:read`,
-  `monitoring` ← `monitoring:write`, `manual_entries` ← `entries:write`, `calendar_suggestions` ← `suggestions:read`,
-  `start_backdate` / `stop_backdate` / `idle_reassign` / `idle_check` ← `timer:write`). With no time-data scope, also
-  `task_effort`, `activityTypes`, `requireAllocation` and `requireActivityType` are false and `subjects` is `[]`;
-  `timesheet` and `meetings` are `null`, there is no `monitoring` key, `links.calendars`, `links.workingTime` (and
-  `links.leave`) are `null`. Such an identity-only answer carries only what the consent names: `userId`,
-  `identifier`, `displayName`, `locale`, `scopes`, plus `minSupportedVersion`, `features` and `limits.backdate`.
-  `workingHours` and `daysOff` are `null`, `features.season` is false, and there is no `privacy`, `limits.idle_check`,
-  `contexts`, `context` or `season` key. A desktop token whose list holds no time-data scope gets this answer even after
-  the host turned the option off. The browser extension's `GET me` is never scoped: its whole body is the 2.17 one even
+- `GET me.features` of a desktop token that holds a time-data scope is the 2.17 answer (since 2.18.1): what the host
+  offers the person, whatever the token's scopes. It grants nothing: every route checks its own scope. Compare a true
+  feature with a missing scope (`workday` ↔ `workday:read`, `balance` ↔ `balance:read`, `timesheets` ↔
+  `timesheet:read`, `meetings` ↔ `meetings:read`, `monitoring` ↔ `monitoring:write`, `manual_entries` ↔
+  `entries:write`, `calendar_suggestions` ↔ `suggestions:read`, `start_backdate` / `stop_backdate` / `idle_reassign` /
+  `idle_check` ↔ `timer:write`) to offer *Approve again*. The time data of the body follows the effective list:
+  `timesheet` is `null` without `timesheet:read`, `meetings` and `links.calendars` without `meetings:read`,
+  `links.workingTime` / `links.leave` without `workday:read`, and there is no `monitoring` key without
+  `monitoring:write`. (2.18.0 also trimmed `features` for these tokens.)
+- With no time-data scope (identity-only), every time feature is false, also `task_effort`, `activityTypes`,
+  `requireAllocation` and `requireActivityType`, and `subjects` is `[]`; `timesheet` and `meetings` are `null`, there
+  is no `monitoring` key, `links.calendars`, `links.workingTime` (and `links.leave`) are `null`. Such an identity-only
+  answer carries only what the consent names: `userId`, `identifier`, `displayName`, `locale`, `scopes`, plus
+  `minSupportedVersion`, `features` and `limits.backdate`, and (since 2.18.1, with a context policy) `contexts` and
+  `context`: the person's own contexts and the one the request named, as in the full body. `workingHours` and
+  `daysOff` are `null`, `features.season` is false, and there is no `privacy`, `limits.idle_check` or `season` key. A
+  desktop token whose list holds no time-data scope gets this answer even after the host turned the option off (then
+  without `contexts` / `context`). The browser extension's `GET me` is never scoped: its whole body is the 2.17 one even
   when the host narrows its effective scopes (its time-data routes still check them).
 - `GET me/capabilities`: `modules.time` keeps meaning "may track time"; `grantableScopes.time` (present only while it
   is true) lists `identity:read` among the time scopes; `links` is unchanged.

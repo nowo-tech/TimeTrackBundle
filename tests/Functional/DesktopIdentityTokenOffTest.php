@@ -13,10 +13,12 @@ use Nowo\TimeTrackBundle\Tests\Fixtures\FunctionalEntity\AppUser;
 use Nowo\TimeTrackBundle\Tests\Fixtures\IdentityScope\Host\RoleDirectory;
 use Nowo\TimeTrackBundle\Tests\Stub\ExchangeCredentialMinter;
 use Nowo\TimeTrackBundle\Tests\Stub\StubClientCapabilitiesProvider;
+use Nowo\TimeTrackBundle\Tests\Stub\StubClientContextPolicy;
 use Nowo\TimeTrackBundle\Tests\Support\FunctionalKernel;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\KernelInterface;
 
+use function array_column;
 use function array_key_exists;
 
 /**
@@ -43,6 +45,8 @@ final class DesktopIdentityTokenOffTest extends FunctionalTestCase
                 'device_flow'       => ['enabled' => true],
                 'credential_issuer' => ExchangeCredentialMinter::class,
                 'capabilities'      => ['provider' => StubClientCapabilitiesProvider::class],
+                // Since 2.18.1: the identity-only body keeps no contexts while the option is off (the 2.18.0 body).
+                'context' => ['policy' => StubClientContextPolicy::class],
             ],
         ];
     }
@@ -79,7 +83,9 @@ final class DesktopIdentityTokenOffTest extends FunctionalTestCase
         $capabilities = $this->api('GET', '/api/time-track/v1/me/capabilities', null, $token);
         self::assertSame(['timer:read', 'timer:write', 'tasks:read', 'entries:read'], $capabilities['scopes'] ?? null);
         self::assertNotContains('identity:read', $capabilities['grantableScopes']['time'] ?? ['identity:read']);
-        self::assertSame(['timer:read', 'timer:write', 'tasks:read', 'entries:read'], $this->api('GET', '/api/time-track/v1/me', null, $token)['scopes'] ?? null);
+        $me = $this->api('GET', '/api/time-track/v1/me', null, $token);
+        self::assertSame(['timer:read', 'timer:write', 'tasks:read', 'entries:read'], $me['scopes'] ?? null);
+        self::assertSame(['personal', 'org:acme'], array_column((array) ($me['contexts'] ?? []), 'key'), 'a member keeps the contexts');
 
         // A member who loses the module keeps 2.17's answer, and the port is never asked.
         $this->directory()->viewers    = [(string) $this->user->getId()];
@@ -113,6 +119,8 @@ final class DesktopIdentityTokenOffTest extends FunctionalTestCase
         }
         self::assertSame(['calendars' => null, 'workingTime' => null], $me['links'] ?? null);
         self::assertArrayNotHasKey('idle_check', (array) ($me['limits'] ?? []));
+        self::assertArrayNotHasKey('contexts', $me, 'off: the 2.18.0 identity-only body');
+        self::assertArrayNotHasKey('context', $me);
 
         self::assertSame('insufficient_scope', $this->api('GET', '/api/time-track/v1/timer', null, $token)['error'] ?? null);
         $guard = self::getContainer()->get(ClientApiGuard::class);

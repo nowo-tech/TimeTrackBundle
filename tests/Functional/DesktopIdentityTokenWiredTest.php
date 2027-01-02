@@ -20,6 +20,7 @@ use Nowo\TimeTrackBundle\Tests\Support\FunctionalKernel;
 use Symfony\Component\HttpKernel\KernelInterface;
 
 use function array_column;
+use function array_key_exists;
 use function array_keys;
 
 /**
@@ -53,9 +54,12 @@ final class DesktopIdentityTokenWiredTest extends FunctionalTestCase
                 'profile_provider' => FullProfile::class,
                 'workday_provider' => StubWorkdayProvider::class,
                 'leave_provider'   => StubLeaveProvider::class,
-                'context'          => ['policy' => StubClientContextPolicy::class, 'header' => 'X-Beacon-Context'],
-                'season'           => ['provider' => StubClientSeasonSource::class],
-                'capabilities'     => ['provider' => StubClientCapabilitiesProvider::class],
+                // Since 2.18.1: the links that follow `workday:read`.
+                'links_working_time_route' => 'nowo_time_track_index',
+                'links_leave_route'        => 'nowo_time_track_index',
+                'context'                  => ['policy' => StubClientContextPolicy::class, 'header' => 'X-Beacon-Context'],
+                'season'                   => ['provider' => StubClientSeasonSource::class],
+                'capabilities'             => ['provider' => StubClientCapabilitiesProvider::class],
             ],
         ];
     }
@@ -101,9 +105,12 @@ final class DesktopIdentityTokenWiredTest extends FunctionalTestCase
             self::assertArrayHasKey($key, $me);
             self::assertNull($me[$key], $key);
         }
-        foreach (['privacy', 'contexts', 'context', 'season', 'monitoring'] as $key) {
+        foreach (['privacy', 'season', 'monitoring'] as $key) {
             self::assertArrayNotHasKey($key, $me, $key);
         }
+        // Since 2.18.1 (Beacon #797 AC-6, contract §5.4): the person's own contexts and the current one.
+        self::assertSame([['key' => 'personal', 'label' => 'Personal'], ['key' => 'org:acme', 'label' => 'Acme']], $me['contexts'] ?? null);
+        self::assertTrue(array_key_exists('context', $me) && $me['context'] === null, 'context: null without the header');
         self::assertSame(['backdate'], array_keys((array) ($me['limits'] ?? [])), 'no idle_check');
         self::assertFalse($me['features']['season'] ?? null);
         self::assertFalse($me['features']['leave'] ?? null);
@@ -112,6 +119,59 @@ final class DesktopIdentityTokenWiredTest extends FunctionalTestCase
 
         self::assertSame([], $this->service(FullProfile::class)->asked, 'no time-data question to the host');
         self::assertSame([], $this->service(StubClientSeasonSource::class)->asked);
+    }
+
+    /**
+     * Since 2.18.1 (Beacon #797 AC-6): an identity-only token's contexts are the person's own memberships, from the same
+     * policy as the full body, and `context` is the one the request named (checked by the guard like any request).
+     */
+    public function testAnIdentityOnlyTokenGetsThePersonsOwnContexts(): void
+    {
+        $token = $this->token([ClientScope::IdentityRead]);
+        $me    = $this->api('GET', '/api/time-track/v1/me', null, $token, self::HTTPS + ['HTTP_X_BEACON_CONTEXT' => 'org:acme']);
+        self::assertResponseIsSuccessful();
+        self::assertSame('org:acme', $me['context'] ?? null);
+        self::assertSame(['personal', 'org:acme'], array_column((array) ($me['contexts'] ?? []), 'key'));
+        foreach ((array) $me['contexts'] as $context) {
+            self::assertSame(['key', 'label'], array_keys((array) $context), 'a key and a label, nothing else');
+        }
+
+        // Another person's membership is not listed, and a context the person may not use is refused.
+        $this->service(StubClientContextPolicy::class)->members = [];
+        $me                                                     = $this->api('GET', '/api/time-track/v1/me', null, $token, self::HTTPS);
+        self::assertSame([['key' => 'personal', 'label' => 'Personal']], $me['contexts'] ?? null);
+        self::assertSame('context_forbidden', $this->api('GET', '/api/time-track/v1/me', null, $token, self::HTTPS + ['HTTP_X_BEACON_CONTEXT' => 'org:acme'])['error'] ?? null);
+
+        self::assertSame([], $this->service(FullProfile::class)->asked, 'still no time-data question to the host');
+    }
+
+    /**
+     * Since 2.18.1 (Beacon #797 AC-6): a desktop token from an older sign-in (no `workday:read`, no `timer:write`) keeps
+     * the host's true features — Desktop's cue to offer "Approve again" — while the routes still refuse it and the time
+     * data of the body still follows its scopes.
+     */
+    public function testAnOldSignInTokenKeepsTheHostsFeaturesButNotTheRoutes(): void
+    {
+        $token = $this->token([ClientScope::TimerRead, ClientScope::TasksRead, ClientScope::EntriesRead]);
+        $me    = $this->api('GET', '/api/time-track/v1/me', null, $token, self::HTTPS);
+        self::assertResponseIsSuccessful();
+        self::assertSame(['timer:read', 'tasks:read', 'entries:read'], $me['scopes'] ?? null);
+        foreach (['workday', 'leave', 'start_backdate', 'stop_backdate', 'idle_reassign', 'idle_check', 'season'] as $feature) {
+            self::assertTrue($me['features'][$feature] ?? null, $feature);
+        }
+        self::assertSame(['calendars' => null, 'workingTime' => null, 'leave' => null], $me['links'] ?? null, 'the working-time and leave links need workday:read');
+        self::assertArrayHasKey('idle_check', $me['limits'] ?? []);
+
+        $this->api('GET', '/api/time-track/v1/workday', null, $token, self::HTTPS);
+        self::assertResponseStatusCodeSame(403);
+        self::assertSame('Bearer error="insufficient_scope", scope="workday:read"', $this->client->getResponse()->headers->get('WWW-Authenticate'));
+        self::assertSame('insufficient_scope', $this->api('POST', '/api/time-track/v1/timer/start', ['taskId' => 'task-1', 'clientType' => 'desktop'], $token, self::HTTPS)['error'] ?? null);
+
+        // The full scopes: the same features, and now the link.
+        $full = $this->api('GET', '/api/time-track/v1/me', null, $this->token(self::MEMBER), self::HTTPS);
+        self::assertSame($me['features'], $full['features'] ?? null, 'features do not depend on the scopes');
+        self::assertIsString($full['links']['workingTime'] ?? null);
+        self::assertIsString($full['links']['leave'] ?? null);
     }
 
     /** Audit ZWB-v-2: an effective list without a time-data scope passes no "any valid token" check. */

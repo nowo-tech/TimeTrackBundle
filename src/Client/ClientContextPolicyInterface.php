@@ -37,6 +37,10 @@ interface ClientContextPolicyInterface
      * capabilities provider ({@see ClientCapabilitiesProviderInterface}) for that context on such a request. A host that
      * cannot list it first sets `client_api.context.required: true` (every request names its context).
      *
+     * Since 2.18.1 (Beacon #797 AC-6) it is also read for the `GET me` of an identity-only desktop token (with
+     * `client_api.identity_scope.enabled`), always for the token's own person: list only that person's own contexts
+     * (memberships), never other people or data.
+     *
      * @return list<ClientContextOption>
      */
     public function contextsOf(TimeTrackUserRef $user, string $scopeFamily): array;
