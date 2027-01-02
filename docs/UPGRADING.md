@@ -3,6 +3,7 @@
 ## Table of contents
 
 - [Unreleased](#unreleased)
+- [To 2.18.1](#to-2181)
 - [To 2.18.0](#to-2180)
   - [Activity types per person](#activity-types-per-person)
   - [Desktop identity scope](#desktop-identity-scope)
@@ -166,6 +167,36 @@
 
 ## Unreleased
 
+## To 2.18.1
+
+From **2.18.0**:
+
+```bash
+composer update nowo-tech/time-track-bundle
+```
+
+No database schema change, no configuration change. With `client_api.identity_scope.enabled: false` (the default)
+nothing changes. With it on, two answers of `GET me` for desktop tokens change (Beacon #797 AC-6). They replace rules 4
+and 8 of [To 2.18.0](#desktop-identity-scope):
+
+4. **`GET me.features` is trimmed only for identity-only tokens** (a desktop token whose effective list holds no
+   time-data scope). A token that holds a time-data scope gets the 2.17 `features`, the host's answer whatever the
+   token's scopes, so a client can compare a true feature with a missing scope and offer *Approve again* (a token from
+   an older sign-in lacks `monitoring:write`, `balance:read`, `meetings:read`, `workday:*` or `timesheet:*`).
+   `features` is information only: each route still checks its own scope and answers `403 insufficient_scope`, and
+   the time data of the body still follows the effective list: `timesheet` needs `timesheet:read`, `meetings` and
+   `links.calendars` need `meetings:read`, `links.workingTime` and `links.leave` need `workday:read`, and the
+   `monitoring` block needs `monitoring:write`.
+8. **The identity-only `GET me` also carries `contexts` and `context`** while the option is on and you configure a
+   `client_api.context.policy`. They come from the same policy as the full body: your
+   `ClientContextPolicyInterface::contextsOf()` for the token's person (their own memberships, as `{key, label}`) and
+   the context the request named (checked as on every request). The rest of the rule is unchanged: who you are (id,
+   e-mail, name, language), `minSupportedVersion`, `features` with every time feature false, `limits.backdate`,
+   `workingHours` and `daysOff` null, and no `privacy`, `limits.idle_check` or `season`. No provider of time data is
+   asked. A token of rule 5 (option turned off) keeps the 2.18.0 body, without `contexts` or `context`.
+
+Keep `contextsOf()` to the person's own contexts: an identity-only token now reads it too.
+
 ## To 2.18.0
 
 From **2.17.2**:
@@ -234,8 +265,8 @@ Opt-in (`client_api.identity_scope.enabled`, default `false`). Before you turn i
    me/capabilities` with `modules.time: true` and a token lacking `timer:read` means "approve again".
 
 What changes with it on: a viewer's desktop gets `["identity:read"]` in the `time` family; `GET me` / `me/capabilities`
-answer the effective `scopes`; for desktop tokens `GET me.features` follow the scopes; `grantableScopes.time` lists
-`identity:read`. Members' lists and the browser extension are unchanged. Turning it off again revokes nothing, but an
+answer the effective `scopes`; for desktop tokens `GET me.features` follow the scopes (from 2.18.1 only for identity-only
+tokens; see [To 2.18.1](#to-2181)); `grantableScopes.time` lists `identity:read`. Members' lists and the browser extension are unchanged. Turning it off again revokes nothing, but an
 identity-only token stays identity-only until it expires (rule 5).
 
 **Fail-closed rules** (where the contract leaves a choice open, the bundle grants less):
@@ -246,7 +277,7 @@ identity-only token stays identity-only until it expires (rule 5).
    `ClientScopeVisibilityInterface` wherever your instance switch is off.
 3. A failing `ClientEffectiveScopesInterface` leaves the request no time-data scope: a desktop token keeps
    `["identity:read"]`, an extension token `[]`.
-4. `GET me.features` follow the scopes for desktop tokens only.
+4. `GET me.features` follow the scopes for desktop tokens only. (Since 2.18.1: for identity-only desktop tokens only; see [To 2.18.1](#to-2181).)
 5. Turning the option off revokes nothing, and an identity-only token stays identity-only until it expires: every
    time-data route answers `403 insufficient_scope`. `GET me` answers `403 module_forbidden` while your capabilities
    provider refuses the module, and otherwise the identity-only body. A desktop token whose list holds no time-data
@@ -258,7 +289,8 @@ identity-only token stays identity-only until it expires (rule 5).
    client metadata: `minSupportedVersion`, `features` and `limits.backdate`. In `features` every time feature is false
    and `subjects` is empty; `task_details` and `idle_keep_note` stay true, because they describe the server, not the
    person. `workingHours` and `daysOff` are null, and there is no `privacy`, `limits.idle_check`, `contexts`, `context`
-   or `season` (audit ZWB-2). None of your providers is asked for time data (audit ZWB-v-6).
+   or `season` (audit ZWB-2). None of your providers is asked for time data (audit ZWB-v-6). (Since 2.18.1 it keeps
+   `contexts` and `context` while the option is on; see [To 2.18.1](#to-2181).)
 9. `ClientApiGuard::authenticate($request)` and `check()` called without a scope ("any valid time token") refuse a
    `time` token whose effective list holds no time-data scope with `403 insufficient_scope`, with the option on or off
    (audits ZWB-4, ZWB-v-2). That covers an identity-only token and a token your `ClientEffectiveScopesInterface`

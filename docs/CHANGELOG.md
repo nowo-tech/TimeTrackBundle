@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+  - [Fixed (2.18.1, unreleased)](#fixed-2181-unreleased)
 - [[2.18.0] - 2027-01-02](#2180---2027-01-02)
   - [Added (2.18.0, unreleased)](#added-2180-unreleased)
   - [Changed (2.18.0, also with the option off)](#changed-2180-also-with-the-option-off)
@@ -378,6 +379,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Documentation](#documentation-13)
 
 ## [Unreleased]
+
+### Fixed (2.18.1, unreleased)
+
+Only with `client_api.identity_scope.enabled: true` (Beacon #797 AC-6, from the review of Beacon Desktop 1.4.3). With
+the option off nothing changes from 2.18.0. See [UPGRADING](UPGRADING.md#to-2181).
+
+- **`GET me.features` of a desktop token with time-data scopes is the 2.17 answer again.** 2.18.0 trimmed it to the
+  token's scopes, so a token from an older sign-in (without `monitoring:write`, `balance:read`, `meetings:read`,
+  `workday:*` or `timesheet:*`) saw those features as false. Desktop compares a true feature with a missing scope to
+  offer *Approve again*, so the offer never appeared and monitoring was never offered. Now only an identity-only token
+  (no time-data scope) gets the trimmed features. `features` grants nothing: every route still checks its own scope
+  (`403 insufficient_scope`), and the time data of the body still follows the effective scopes (`timesheet`,
+  `meetings`, `monitoring`, `links.calendars`, `links.workingTime`, `links.leave`).
+- **The identity-only `GET me` keeps `contexts` and `context`** (contract §5.4). With a `client_api.context.policy`,
+  they are the person's own contexts from that policy and the context the request named, as in the full body.
+  Desktop 1.4.3 read the missing list as "host without a context policy" and sent `personal`, so a person who belongs
+  to organisations only never got Chat connected. The rest of that body is unchanged: no `privacy`, `season` or
+  `limits.idle_check`, and `workingHours` / `daysOff` are null.
 
 ## [2.18.0] - 2027-01-02
 
