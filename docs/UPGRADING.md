@@ -3,6 +3,7 @@
 ## Table of contents
 
 - [Unreleased](#unreleased)
+- [To 2.18.0](#to-2180)
   - [Activity types per person](#activity-types-per-person)
   - [Desktop identity scope](#desktop-identity-scope)
 - [To 2.17.2](#to-2172)
@@ -164,6 +165,14 @@
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
 
 ## Unreleased
+
+## To 2.18.0
+
+From **2.17.2**:
+
+```bash
+composer update nowo-tech/time-track-bundle
+```
 
 From **2.17.2**. No database schema change. Nothing changes until you set `client_api.identity_scope.enabled: true` or
 alias `ContextualActivityTypeProviderInterface`, **except two answers that change also with the option off**
