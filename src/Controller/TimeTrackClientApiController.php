@@ -1042,7 +1042,7 @@ final readonly class TimeTrackClientApiController
 
     /**
      * Since 2.18.0 (Beacon #797, audits ZWB-2 / ZWB-v-6): `GET me` of a desktop token whose effective list holds no
-     * time-data scope: who the person is (the consent: name, e-mail, language) and the client metadata. Every time
+     * time-data scope: who the person is (the consent: name, e-mail, language and, since 2.18.1, organisations) and the client metadata. Every time
      * feature is false (`task_details` and `idle_keep_note` stay true: they describe the server, not the person),
      * `subjects` is empty, `workingHours`, `daysOff`, `timesheet`, `meetings` and the links are null, and there is no
      * `privacy`, `monitoring`, `limits.idle_check` or `season`. No host provider of time data is asked (working hours,

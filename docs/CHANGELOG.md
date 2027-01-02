@@ -408,6 +408,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     rows).
   - Labels `sign_in_method.app_password|device_code|browser|password|unknown` in the 7 locales (domain
     `NowoTimeTrackBundle`).
+- The consent text of the identity scope (`device.scope_identity_read` and its help, 7 locales, and
+  `TimeTrackPages::IDENTITY_LABEL`) names the organisations too (audit ZWJ-1): since 2.18.1 the identity-only `GET me`
+  carries the person's `contexts`. Hosts that override these keys should say the same.
 - Tests: the 2.19.0 reference SQL equals the schema tool's tables on SQLite, MySQL, MariaDB and PostgreSQL, also with
   doctrine/dbal 3 (job "Load readiness"); the demo migration `Version20270102000000` and UPGRADING carry the same
   statements.

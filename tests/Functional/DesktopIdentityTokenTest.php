@@ -286,7 +286,7 @@ final class DesktopIdentityTokenTest extends FunctionalTestCase
         $this->becomeViewer();
         $grant = $this->deviceCode(['clientType' => 'desktop', 'clientName' => 'Laptop', 'family' => 'time', 'scopes' => self::DESKTOP_TIME_SCOPES]);
         $page  = $this->openApproval($grant);
-        self::assertStringContainsString('Know who you are (name, e-mail, language)', $page->filter('body')->text());
+        self::assertStringContainsString('Know who you are (name, e-mail, language, organisations)', $page->filter('body')->text());
         self::assertStringNotContainsString('timer:write', $page->filter('[data-testid="time-track-device-confirm"]')->text());
         $this->approve($page);
         self::assertSame(['identity:read'], $this->deviceToken($grant, 'time')['scopes'] ?? null);
