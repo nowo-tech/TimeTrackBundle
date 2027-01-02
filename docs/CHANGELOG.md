@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - [[Unreleased]](#unreleased)
   - [Added (2.18.0, unreleased)](#added-2180-unreleased)
+  - [Changed (2.18.0, also with the option off)](#changed-2180-also-with-the-option-off)
   - [Fixed (2.18.0, unreleased)](#fixed-2180-unreleased)
   - [Tests (2.18.0, unreleased)](#tests-2180-unreleased)
   - [Documentation (2.18.0, unreleased)](#documentation-2180-unreleased)
@@ -412,6 +413,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without a person gets no type (deny by default). A provider of the 2.1 interface is asked as before.
   `ActivityTypeCatalog::listForPerson()` and the optional `$owner` of `AllocationGuard::activityType()` carry it.
 
+### Changed (2.18.0, also with the option off)
+
+These two answers change even while `client_api.identity_scope.enabled` is false (audit ZWB-v-3):
+
+- **`POST login` with an authenticator that grants only scopes a password login drops** (`monitoring:write`,
+  `identity:read`) answers `403 module_forbidden` and issues no token. 2.16.0–2.17.2 issued a token with `[]` scopes
+  (ZWB-6).
+- **`GET me` of a desktop token whose list holds no time-data scope** (a token stored with `[]` by such a login before
+  the upgrade, or an `identity:read` token issued while the option was on) is the identity-only body. `workingHours` and
+  `daysOff` are null, every time feature is false, and there is no `privacy`, `limits.idle_check`, `contexts`, `context`
+  or `season` (ZWB-2, ZWB-3). A token stored with `[]` keeps passing `ClientApiGuard::authenticate()` without a scope
+  while the option is off, as in 2.17 (ZWB-v-2).
+
 ### Fixed (2.18.0, unreleased)
 
 - **`GET activity-types` answered an empty list over a Bearer token** while the same person's web session listed the
@@ -431,7 +445,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     (`403 insufficient_scope`).
   - ZWB-5: the approval pages name an identity-only time choice by the identity label, not "Time tracking
     (identity:read)".
-  - ZWB-6: `POST login` never issues an empty token, and a token stored with `[]` never becomes an identity token.
+  - ZWB-6: `POST login` never issues an empty token (see "Changed"), and a token stored with `[]` never becomes an
+    identity token.
+  - ZWB-v-2: `ClientApiGuard::authenticate()` / `check()` without a scope refuse any `time` token whose effective list
+    holds no time-data scope, not only `["identity:read"]` (a port that narrows a token to nothing). The one exception
+    is a token stored with `[]` while the option is off, which keeps the 2.17 answer.
+  - ZWB-v-6: an identity-only `GET me` asks no host provider for time data (working hours, days off, privacy, idle
+    check, working time, calendar, meetings, monitoring, allocations, contexts, season).
 
 ### Tests (2.18.0, unreleased)
 
@@ -445,7 +465,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ActivityTypeLegacyProviderClientApiTest` (the 2.1 fallback and the root cause of the empty list).
 - Audit ZWB: a narrowing port refuses `suggestions/accept` without `entries:write`; the identity-only `GET me` body; a
   stored identity token with the option off; `authenticate()` without a scope; the identity label of the approval
-  choice; no empty password token.
+  choice; no empty password token. `DesktopIdentityTokenWiredTest` (ZWB-v-1): a host with working hours, days off with
+  leave, privacy, a context policy, a season source and the workday and leave providers. An identity-only token gets
+  none of them and no provider is asked; a member token gets them all; a token narrowed to nothing passes no "any valid
+  token" check.
 
 ### Documentation (2.18.0, unreleased)
 

@@ -57,7 +57,9 @@ who becomes a member keeps identity until they approve again.
 - **Audit ZWB (2.18.0, before release)**: secondary scope checks read the effective list (ZWB-1); an identity-only
   `GET me` answers only the consented identity fields and client metadata (ZWB-2), also for a stored identity token
   once the option is off (ZWB-3); "any valid token" refuses identity-only tokens (ZWB-4); the approval pages name an
-  identity-only time choice by the identity label (ZWB-5).
+  identity-only time choice by the identity label (ZWB-5). Delta check ZWB-v: "any valid token" needs a time-data
+  scope in the effective list, except a `[]` token stored while off (ZWB-v-2); the identity-only `GET me` asks no host
+  provider (ZWB-v-6); the two answers that change also with the option off are listed as "Changed" (ZWB-v-3).
 - **FR-AT-001 Contextual provider**: `ContextualActivityTypeProviderInterface::activityTypesFor(string $scopeKey,
   TimeSubjectContext $context)` takes the activity types slot when aliased; the person is the Bearer token's, the
   signed-in one, or the owner of the time.

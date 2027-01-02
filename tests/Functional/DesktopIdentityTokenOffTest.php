@@ -20,9 +20,11 @@ use Symfony\Component\HttpKernel\KernelInterface;
 use function array_key_exists;
 
 /**
- * Since 2.18.0 (Beacon #797, AC-5): `client_api.identity_scope.enabled` is false by default, and then nothing changes
- * from 2.17 — even with a host that implements both ports: `identity:read` is not a scope of the `time` family, a viewer
- * gets no time token, members keep their lists and the per-request effective scopes port is never asked.
+ * Since 2.18.0 (Beacon #797, AC-5): `client_api.identity_scope.enabled` is false by default, and then members see no
+ * change from 2.17 — even with a host that implements both ports: `identity:read` is not a scope of the `time` family, a
+ * viewer gets no time token, members keep their lists and the per-request effective scopes port is never asked. Two
+ * answers change also with the option off (audit ZWB-v-3, CHANGELOG "Changed"): a password login that would grant no
+ * scope gets no token, and a desktop token whose list holds no time-data scope gets the identity-only `GET me`.
  */
 final class DesktopIdentityTokenOffTest extends FunctionalTestCase
 {
@@ -119,6 +121,29 @@ final class DesktopIdentityTokenOffTest extends FunctionalTestCase
         $refused = $guard->authenticate(Request::create('/host-route', server: ['HTTP_AUTHORIZATION' => 'Bearer ' . $token]));
         self::assertNotInstanceOf(ClientApiPrincipal::class, $refused);
         self::assertSame(403, $refused->getStatusCode());
+    }
+
+    /**
+     * Audit ZWB-v-2 / ZWB-v-3: a desktop token stored with no scope (a 2.16–2.17 password login) keeps passing "any
+     * valid token" with the option off, as in 2.17, but its `GET me` is the identity-only body (changed also off).
+     */
+    public function testAnEmptyStoredTokenKeepsTheAnyTokenCheckButGetsTheIdentityOnlyMe(): void
+    {
+        $user = $this->entityManager()->find(AppUser::class, $this->user->getId());
+        self::assertInstanceOf(AppUser::class, $user);
+        $auth = self::getContainer()->get(ClientAuthService::class);
+        self::assertInstanceOf(ClientAuthService::class, $auth);
+        $token = (string) $auth->issueToken($user, ClientType::Desktop, null, [])['token'];
+
+        $guard = self::getContainer()->get(ClientApiGuard::class);
+        self::assertInstanceOf(ClientApiGuard::class, $guard);
+        self::assertNull($guard->check($token, '127.0.0.1', 'time')->error);
+
+        $me = $this->api('GET', '/api/time-track/v1/me', null, $token);
+        self::assertResponseIsSuccessful();
+        self::assertSame([], $me['scopes'] ?? null);
+        self::assertTrue(array_key_exists('workingHours', $me) && $me['workingHours'] === null);
+        self::assertArrayNotHasKey('idle_check', (array) ($me['limits'] ?? []));
     }
 
     private function directory(): RoleDirectory

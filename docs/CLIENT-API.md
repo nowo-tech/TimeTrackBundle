@@ -279,7 +279,8 @@ WWW-Authenticate: Bearer error="insufficient_scope", scope="timer:read"
   `identifier`, `displayName`, `locale`, `scopes`, plus `minSupportedVersion`, `features` and `limits.backdate`.
   `workingHours` and `daysOff` are `null`, `features.season` is false, and there is no `privacy`, `limits.idle_check`,
   `contexts`, `context` or `season` key. A desktop token whose list holds no time-data scope gets this answer even after
-  the host turned the option off.
+  the host turned the option off. The browser extension's `GET me` is never scoped: its whole body is the 2.17 one even
+  when the host narrows its effective scopes (its time-data routes still check them).
 - `GET me/capabilities`: `modules.time` keeps meaning "may track time"; `grantableScopes.time` (present only while it
   is true) lists `identity:read` among the time scopes; `links` is unchanged.
 

@@ -86,7 +86,6 @@ use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Core\User\UserInterface;
 use Symfony\Contracts\Translation\TranslatorInterface;
 
-use function array_intersect_key;
 use function array_key_exists;
 use function array_map;
 use function array_replace;
@@ -399,26 +398,16 @@ final readonly class TimeTrackClientApiController
         // identity scope is on, and always when its list holds no time-data scope (the option turned off after issuance).
         $scoped = $principal->token->getClientType() === ClientType::Desktop
             && ($this->identityScopes?->isEnabled() === true || !ClientScope::holdsDataValue($scopes));
-        // Audit ZWB-2: an identity-only answer carries what the consent names (who you are: name, e-mail, language) and
-        // the client metadata, never working hours, days off, privacy, idle limits, contexts or the season.
-        $identityOnly = $scoped && !ClientScope::holdsDataValue($scopes);
-        $workingHours = $identityOnly ? null : ClientWorkingHoursNormalizer::normalize($this->profileProvider->getWorkingHours($user), $this->logger);
-        $body         = [
-            'userId'       => UserIdResolver::getId($user),
-            'identifier'   => $user->getUserIdentifier(),
-            'displayName'  => $this->profileProvider->getDisplayName($user),
-            'scopes'       => $scopes,
-            'workingHours' => $workingHours,
-            'locale'       => $this->userLocale($user),
-            'daysOff'      => $identityOnly ? null : $this->daysOff($user, $workingHours['timezone'] ?? null),
-        ];
-        $minSupportedVersion = $this->minSupportedVersionProvider?->getMinSupportedVersion($principal->token->getClientType());
-        if ($minSupportedVersion !== null && preg_match(Configuration::SEMVER_PATTERN, $minSupportedVersion) === 1) {
-            $body['minSupportedVersion'] = $minSupportedVersion;
+        // Audit ZWB-2 / ZWB-v-6: an identity-only answer carries what the consent names (who you are: name, e-mail,
+        // language) and the client metadata, and asks no host provider for time data.
+        if ($scoped && !ClientScope::holdsDataValue($scopes)) {
+            return $this->identityOnlyMe($request, $principal);
         }
+        $workingHours = ClientWorkingHoursNormalizer::normalize($this->profileProvider->getWorkingHours($user), $this->logger);
+        $body         = $this->identityFields($principal, $workingHours, $this->daysOff($user, $workingHours['timezone'] ?? null));
         // Since 1.23.0 also the framework-free ClientUserPrivacySourceInterface ({@see Ports}).
         $privacy = Ports::privacy($this->profileProvider);
-        if (!$identityOnly && $privacy instanceof ClientUserPrivacyProviderInterface) {
+        if ($privacy instanceof ClientUserPrivacyProviderInterface) {
             $body['privacy'] = ClientPrivacyNormalizer::normalize($privacy->getPrivacy($user, $this->privacyLocale($request)), $this->logger);
         }
 
@@ -474,9 +463,6 @@ final readonly class TimeTrackClientApiController
             'backdate'   => ['max_seconds' => $settings->backdate->maxSeconds, 'clock_skew_seconds' => $settings->backdate->clockSkewSeconds],
             'idle_check' => $idleCheck->limitsToArray(),
         ];
-        if ($identityOnly) {
-            unset($body['limits']['idle_check']);
-        }
         // Since 1.13: the current period of the current scope (null without timesheets).
         $body['timesheet'] = $scoped && !$features['timesheets'] ? null : $this->workingTime?->timesheetSummary($user, $principal);
         // Since 1.14: meeting sync state (null when off) and the host's Calendars page for the Connect button.
@@ -494,13 +480,13 @@ final readonly class TimeTrackClientApiController
             $body['links']['leave'] = $features['workday'] ? $this->workingTime?->leaveLink() : null;
         }
         // Since 2.2.0 (contract v0.5, Q-BD-7): with a context policy, the contexts the user may name and the one this request named.
-        $contexts = $identityOnly ? null : $this->contexts?->contextsOf($user, DeviceScopeFamily::TIME);
+        $contexts = $this->contexts?->contextsOf($user, DeviceScopeFamily::TIME);
         if ($contexts !== null) {
             $body['contexts'] = $contexts;
             $body['context']  = $principal->contextKey;
         }
         // Since 2.17.0 (Beacon spec 324): the season, asked once here, after every check passed; never fails the response.
-        if ($seasonEnabled && !$identityOnly) {
+        if ($seasonEnabled) {
             $season = $this->season?->seasonFor($user, $this->seasonLocale($request, $body['locale']), $principal->contextKey, $request);
             if ($season !== null) {
                 $body['season'] = $season;
@@ -1021,8 +1007,8 @@ final readonly class TimeTrackClientApiController
     }
 
     /**
-     * Since 2.18.0 (Beacon #797, C-4): the `me` features of a desktop token, each false unless the effective scopes hold
-     * its scope; with no time-data scope every time feature is false and `subjects` is empty.
+     * Since 2.18.0 (Beacon #797, C-4): the `me` features of a desktop token that holds a time-data scope, each false
+     * unless the effective scopes hold its scope (an identity-only token gets {@see self::identityOnlyMe()}).
      *
      * @param array<string, mixed> $features
      * @param list<string> $scopes The effective scopes
@@ -1042,16 +1028,73 @@ final readonly class TimeTrackClientApiController
                 $features[$key] = $has($scope) && $features[$key] === true;
             }
         }
-        if (!ClientScope::holdsDataValue($scopes)) {
-            foreach (['task_effort', 'activityTypes', 'requireAllocation', 'requireActivityType'] as $key) {
-                $features[$key] = false;
-            }
-            $features['subjects'] = [];
-            // Audit ZWB-2: no season for an identity-only token (the key only when the body carries it).
-            $features = array_replace($features, array_intersect_key(['season' => false], $features));
-        }
 
         return $features;
+    }
+
+    /**
+     * Since 2.18.0 (Beacon #797, audits ZWB-2 / ZWB-v-6): `GET me` of a desktop token whose effective list holds no
+     * time-data scope: who the person is (the consent: name, e-mail, language) and the client metadata. Every time
+     * feature is false (`task_details` and `idle_keep_note` stay true: they describe the server, not the person),
+     * `subjects` is empty, `workingHours`, `daysOff`, `timesheet`, `meetings` and the links are null, and there is no
+     * `privacy`, `monitoring`, `limits.idle_check`, `contexts`, `context` or `season`. No host provider of time data is
+     * asked (working hours, days off, privacy, idle check, working time, calendar, meetings, monitoring, allocations,
+     * contexts, season).
+     */
+    private function identityOnlyMe(Request $request, ClientApiPrincipal $principal): JsonResponse
+    {
+        $reportsLeave = $this->workingTime?->reportsLeave() ?? false;
+        $features     = [
+            'task_details'   => true, 'start_backdate' => false, 'stop_backdate' => false, 'idle_reassign' => false, 'idle_keep_note' => true,
+            'idle_check'     => false, 'workday' => false, 'timesheets' => false, 'balance' => false, 'calendar_suggestions' => false,
+            'manual_entries' => false, 'task_effort' => false, 'meetings' => false,
+        ];
+        if ($reportsLeave) {
+            $features['leave'] = false;
+        }
+        $features += ['monitoring' => false, 'subjects' => [], 'activityTypes' => false, 'requireAllocation' => false, 'requireActivityType' => false];
+        if ($this->season?->isEnabled() ?? false) {
+            $features['season'] = false;
+        }
+        $backdate = $this->settingsProvider->getSettings()->backdate;
+        $body     = $this->identityFields($principal, null, null) + [
+            'features'  => $features,
+            'limits'    => ['backdate' => ['max_seconds' => $backdate->maxSeconds, 'clock_skew_seconds' => $backdate->clockSkewSeconds]],
+            'timesheet' => null,
+            'meetings'  => null,
+            'links'     => ['calendars' => null, 'workingTime' => null] + ($reportsLeave ? ['leave' => null] : []),
+        ];
+
+        return $this->responseFactory->json($body, Response::HTTP_OK, $request);
+    }
+
+    /**
+     * The identity fields of `GET me` (and `minSupportedVersion` for the token's client type when the host sets a valid
+     * semver one).
+     *
+     * @param array<string, mixed>|null $workingHours
+     * @param list<array<string, mixed>>|null $daysOff
+     *
+     * @return array<string, mixed>
+     */
+    private function identityFields(ClientApiPrincipal $principal, ?array $workingHours, ?array $daysOff): array
+    {
+        $user = $principal->user;
+        $body = [
+            'userId'       => UserIdResolver::getId($user),
+            'identifier'   => $user->getUserIdentifier(),
+            'displayName'  => $this->profileProvider->getDisplayName($user),
+            'scopes'       => $principal->scopeValues(),
+            'workingHours' => $workingHours,
+            'locale'       => $this->userLocale($user),
+            'daysOff'      => $daysOff,
+        ];
+        $minSupportedVersion = $this->minSupportedVersionProvider?->getMinSupportedVersion($principal->token->getClientType());
+        if ($minSupportedVersion !== null && preg_match(Configuration::SEMVER_PATTERN, $minSupportedVersion) === 1) {
+            $body['minSupportedVersion'] = $minSupportedVersion;
+        }
+
+        return $body;
     }
 
     /**

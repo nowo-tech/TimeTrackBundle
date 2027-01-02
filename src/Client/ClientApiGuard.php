@@ -97,7 +97,7 @@ final readonly class ClientApiGuard
      * another scope family is refused (`403 insufficient_scope`), and with a context policy the context header is checked
      * and the allowed key set as the {@see CurrentClientContext::ATTRIBUTE} request attribute.
      *
-     * @param ClientScope|null $scope Required scope (null = any valid `time` token; since 2.18.0 never an identity-only one: `403 insufficient_scope`)
+     * @param ClientScope|null $scope Required scope (null = any valid `time` token; since 2.18.0 one whose effective list holds a time-data scope, else `403 insufficient_scope`)
      */
     public function authenticate(Request $request, ?ClientScope $scope = null): ClientApiPrincipal|Response
     {
@@ -315,10 +315,12 @@ final readonly class ClientApiGuard
 
             return ClientTokenCheck::refused('insufficient_scope', 0, $scope, $token);
         }
-        // Since 2.18.0 (audit ZWB-4): "any valid token" ({@see self::authenticate()} and {@see self::check()} without a
-        // scope) never means an identity-only token, even with the identity scope turned off after it was issued; only
-        // the identity routes and `me/capabilities` take one.
-        if ($scope === null && $moduleCheck && !$identityRoute && $effective === [IdentityScopePolicy::SCOPE]) {
+        // Since 2.18.0 (audits ZWB-4, ZWB-v-2): "any valid token" ({@see self::authenticate()} and {@see self::check()}
+        // without a scope) means a `time` token whose effective list holds a time-data scope, even with the identity
+        // scope turned off after issuance; only the identity routes and `me/capabilities` take another. One exception
+        // keeps 2.17: a token stored with no scope while the option is off.
+        if ($scope === null && $moduleCheck && !$identityRoute && $token->isTimeFamily() && !ClientScope::holdsDataValue($effective)
+            && ($this->identityScopes->isEnabled() || $token->getScopeValues() !== [])) {
             $this->auditor->denied('insufficient_scope', $token, $clientIp);
 
             return ClientTokenCheck::refused('insufficient_scope', 0, $scopeFamily, $token);

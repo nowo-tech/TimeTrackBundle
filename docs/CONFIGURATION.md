@@ -418,7 +418,9 @@ nowo_time_track:
 ## Desktop identity scope (2.18)
 
 Since 2.18.0 (host application #797). Off by default: `identity:read` is never granted, listed or accepted, and the
-scopes of every request are the token's stored ones (the 2.17 behaviour). Host side:
+scopes of every request are the token's stored ones (the 2.17 behaviour). Two answers change also with the option off:
+a password login that would grant no scope gets no token, and a desktop token whose list holds no time-data scope gets
+the identity-only `GET me` ([CHANGELOG](CHANGELOG.md) "Changed (also with the option off)"). Host side:
 [USAGE](USAGE.md#identity-only-desktop-tokens-218); wire format: [CLIENT-API](CLIENT-API.md#changes-in-218-identity-scope-and-effective-scopes).
 
 | Key | Default | Description |

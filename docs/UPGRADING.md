@@ -165,8 +165,14 @@
 
 ## Unreleased
 
-From **2.17.2**. No database schema change; nothing changes until you set `client_api.identity_scope.enabled: true` or
-alias `ContextualActivityTypeProviderInterface`.
+From **2.17.2**. No database schema change. Nothing changes until you set `client_api.identity_scope.enabled: true` or
+alias `ContextualActivityTypeProviderInterface`, **except two answers that change also with the option off**
+([CHANGELOG](CHANGELOG.md) "Changed (2.18.0, also with the option off)", audit ZWB-v-3):
+
+- `POST login` with an authenticator that grants only `monitoring:write` (or `identity:read`) answers `403
+  module_forbidden` and issues no token; 2.16.0–2.17.2 issued a token with `[]` scopes (rule 10 below).
+- `GET me` of a desktop token whose list holds no time-data scope (such a `[]` token stored before the upgrade) is the
+  identity-only body (rule 8 below).
 
 ```bash
 composer update nowo-tech/time-track-bundle
@@ -240,10 +246,15 @@ identity-only token stays identity-only until it expires (rule 5).
 7. A viewer who becomes a member keeps `["identity:read"]` until they approve again: the port can only narrow the
    approved scopes, never widen them.
 8. An identity-only `GET me` answers only what the consent names (who you are: id, e-mail, name, language) and the
-   client metadata (`minSupportedVersion`, the all-false `features`, `limits.backdate`). `workingHours` and `daysOff`
-   are null, and there is no `privacy`, `limits.idle_check`, `contexts`, `context` or `season` (audit ZWB-2).
-9. `ClientApiGuard::authenticate($request)` and `check()` called without a scope ("any valid time token") refuse an
-   identity-only token with `403 insufficient_scope`, with the option on or off (audit ZWB-4). Only the identity routes
+   client metadata: `minSupportedVersion`, `features` and `limits.backdate`. In `features` every time feature is false
+   and `subjects` is empty; `task_details` and `idle_keep_note` stay true, because they describe the server, not the
+   person. `workingHours` and `daysOff` are null, and there is no `privacy`, `limits.idle_check`, `contexts`, `context`
+   or `season` (audit ZWB-2). None of your providers is asked for time data (audit ZWB-v-6).
+9. `ClientApiGuard::authenticate($request)` and `check()` called without a scope ("any valid time token") refuse a
+   `time` token whose effective list holds no time-data scope with `403 insufficient_scope`, with the option on or off
+   (audits ZWB-4, ZWB-v-2). That covers an identity-only token and a token your `ClientEffectiveScopesInterface`
+   narrowed to nothing. The one exception is a token stored with `[]` while the option is off, which keeps the 2.17
+   answer. Only the identity routes
    (`GET me`, `POST device/exchange`), `GET me/capabilities`, `POST device/code` with a Bearer and `POST logout` take
    one. **Host routes that call `authenticate($request)` with no scope:** pass the scope they need, or expect the 403.
 10. `POST login` never issues an empty token. An authenticator whose scopes are only ones a password login drops
@@ -253,8 +264,11 @@ identity-only token stays identity-only until it expires (rule 5).
 
 Also note:
 
-- The browser extension's `GET me.features` do not follow the effective scopes. Only desktop tokens are scoped (rule
-  4); an extension token never holds `identity:read` (audit ZWB-8).
+- The browser extension's `GET me` is not scoped: not only `features` but the whole body (working hours, days off,
+  privacy, timesheet, meetings, links, contexts, season) is the 2.17 one, even when your
+  `ClientEffectiveScopesInterface` narrows the token. Only desktop tokens are scoped (rule 4). The extension's
+  time-data routes still check the effective scopes, and an extension token never holds `identity:read` (audits
+  ZWB-8, ZWB-v-4).
 - `identity:read` is a reserved value of the `time` family, with the option on or off. A host scope family or an
   authenticator cannot use it for anything else: `POST device/code` refuses it while the option is off
   (`invalid_scope`), and a password login drops it (audit ZWB-9).
