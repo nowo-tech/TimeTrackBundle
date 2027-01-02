@@ -2,7 +2,7 @@
 
 **Baseline spec**: [`spec.md`](spec.md)  
 **Package**: `nowo-tech/time-track-bundle`  
-**Last audited**: 2026-12-30 (2.17.1: this inventory alone lists every one of the 633 files once, including the 2.9 to 2.17 files); 2026-12-17 (audit: the 14 files of 2.5–2.8 listed in "Files added after the last baseline review"; every `git ls-files src` file now has a row in one of the inventories); 2026-11-29 (2.5.0: the files of corrected and voided entries and their history are in [`009-correct-void-history`](../009-correct-void-history/code-inventory.md)); 2026-11-27 (2.2.0: the union of this inventory and those of specs [`002`](../002-client-api/code-inventory.md), [`005`](../005-time-subject-activity/code-inventory.md) and [`006`](../006-scope-families/code-inventory.md) maps every one of the 566 files of `git ls-files src`, checked path by path; 2026-11-25 (2.1.0: new files in [`005-time-subject-activity`](../005-time-subject-activity/code-inventory.md)); 2026-11-24 (2.0.0: removed 1.x files dropped, the Port/Internal shapes and RemovedPortsPass mapped; 1.41.0 monitoring files mapped; 2026-11-23 1.40.0 writes by id mapped; 2026-11-22 v1.37.0 files mapped; 2026-11-20 v1.31.0; full `src/` recount; units added since 1.2 mapped to semantic requirement IDs; 1.29 and 1.30 units added)
+**Last audited**: 2027-01-01 (2.18.0: + the 4 files of [`019`](../019-identity-scope-activity-context/spec.md), 637 files, each listed once; every production file has an FR id); 2026-12-30 (2.17.1: this inventory alone lists every one of the 633 files once, including the 2.9 to 2.17 files); 2026-12-17 (audit: the 14 files of 2.5–2.8 listed in "Files added after the last baseline review"; every `git ls-files src` file now has a row in one of the inventories); 2026-11-29 (2.5.0: the files of corrected and voided entries and their history are in [`009-correct-void-history`](../009-correct-void-history/code-inventory.md)); 2026-11-27 (2.2.0: the union of this inventory and those of specs [`002`](../002-client-api/code-inventory.md), [`005`](../005-time-subject-activity/code-inventory.md) and [`006`](../006-scope-families/code-inventory.md) maps every one of the 566 files of `git ls-files src`, checked path by path; 2026-11-25 (2.1.0: new files in [`005-time-subject-activity`](../005-time-subject-activity/code-inventory.md)); 2026-11-24 (2.0.0: removed 1.x files dropped, the Port/Internal shapes and RemovedPortsPass mapped; 1.41.0 monitoring files mapped; 2026-11-23 1.40.0 writes by id mapped; 2026-11-22 v1.37.0 files mapped; 2026-11-20 v1.31.0; full `src/` recount; units added since 1.2 mapped to semantic requirement IDs; 1.29 and 1.30 units added)
 
 ## PHP classes (`src/**/*.php`)
 
@@ -41,6 +41,7 @@
 | `Service/ClientAuthService.php` | Client auth service | FR-SVC-002, FR-CLIENT-007 |
 | `Service/TeamAccessGuard.php` | Manager access guard | FR-SVC-003 |
 | `Support/UserIdResolver.php` | User id helper | FR-SUP-001 |
+| `Client/AllowAllClientEffectiveScopes.php` | [`019`](../019-identity-scope-activity-context/spec.md) | FR-ID-003 |
 | `Client/ClientAuthenticatorInterface.php` | Client auth IF | FR-CLIENT-001 |
 | `Client/DefaultClientAuthenticator.php` | Default client auth | FR-CLIENT-001 |
 | `Client/ClientLoginRateLimiter.php` | Login rate limit | FR-CLIENT-002 |
@@ -722,6 +723,7 @@ The files below were mapped only in a feature inventory, or in none. They are li
 | `Client/ClientFamilyCredentialMinterInterface.php` | [`006`](../006-scope-families/spec.md) | FR-FAM-005 |
 | `Client/ClientFamilyPrincipal.php` | [`006`](../006-scope-families/spec.md) | FR-FAM-006 |
 | `Client/ClientFamilyTokenAuthenticator.php` | [`006`](../006-scope-families/spec.md) | FR-FAM-006 |
+| `Client/ClientEffectiveScopesInterface.php` | [`019`](../019-identity-scope-activity-context/spec.md) | FR-ID-003 |
 | `Client/ClientScopeVisibilityInterface.php` | [`017`](../017-client-scope-visibility/spec.md) | FR-SV-001 |
 | `Client/ClientScopeVisibilityResolver.php` | [`017`](../017-client-scope-visibility/spec.md) | FR-SV-004, FR-SV-008, FR-SV-009 |
 | `Client/ClientSeason.php` | [`018`](../018-client-season/spec.md) | FR-SE-002 |
@@ -741,6 +743,7 @@ The files below were mapped only in a feature inventory, or in none. They are li
 | `Client/DeviceScopeFamilyRegistry.php` | [`006`](../006-scope-families/spec.md) | FR-FAM-002, FR-FAM-003 |
 | `Client/DeviceScopeRequest.php` | [`006`](../006-scope-families/spec.md) | FR-FAM-001, FR-FAM-003 |
 | `Client/DeviceSessionCascade.php` | [`013`](../013-device-exchange-void-imported/spec.md) | FR-DL-002, FR-DX-003 |
+| `Client/IdentityScopePolicy.php` | [`019`](../019-identity-scope-activity-context/spec.md) | FR-ID-001, FR-ID-002, FR-ID-003 |
 | `Client/OrphanedCredentialRevokerInterface.php` | [`006`](../006-scope-families/spec.md) | FR-FAM-005 |
 | `Client/UpdateCredentialStateInterface.php` | Desktop update credential (2.12.0) | FR-UPD-004 |
 | `Command/CheckAllocationCommand.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-005 |
@@ -798,6 +801,7 @@ The files below were mapped only in a feature inventory, or in none. They are li
 | `Subject/ActivityTypeCatalog.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-002 |
 | `Subject/ActivityTypeList.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-001 |
 | `Subject/ActivityTypeProviderInterface.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-002 |
+| `Subject/ContextualActivityTypeProviderInterface.php` | [`019`](../019-identity-scope-activity-context/spec.md) | FR-AT-001, FR-AT-002 |
 | `Subject/AllocationGuard.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-003 |
 | `Subject/AllocationLabeler.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-007 |
 | `Subject/AllocationLabels.php` | [`005`](../005-time-subject-activity/spec.md) | FR-SUBJ-007 |
@@ -822,8 +826,8 @@ Every file tracked under `src/` (PHP classes, Twig views, XML mapping, YAML conf
 
 | Category | Files | Mapped |
 | --- | ---: | ---: |
-| PHP classes (`src/**/*.php`) | 597 | 597 |
+| PHP classes (`src/**/*.php`) | 601 | 601 |
 | Other production files (Twig, XML mapping, YAML, translations) | 36 | 36 |
-| **Total production sources** | **633** | **633** |
+| **Total production sources** | **637** | **637** |
 
-Audit command (2.17.1, 2026-12-30): `git ls-files src | wc -l` → 633.
+Audit command (2.18.0, 2027-01-01): `git ls-files src | wc -l` → 637.

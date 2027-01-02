@@ -72,6 +72,8 @@ device:
   scopes: "Autorisations"
   scope_monitoring_write: "Surveillance de l'activité (monitoring:write)"
   scope_monitoring_write_help: "Permet à cet appareil d'envoyer les captures floutées, le temps par application et le niveau d'activité prévus par la politique de surveillance de votre organisation, uniquement pendant que votre propre minuteur tourne. N'approuvez que si vous avez lu l'avis de surveillance."
+  scope_identity_read: "Savoir qui vous êtes (nom, e-mail, langue)"
+  scope_identity_read_help: "Permet à cet appareil d'afficher qui est connecté. Il n'ouvre aucune de vos données de temps : ni minuteur, ni saisies, ni feuilles de temps, ni temps de travail."
   requested_at: "Demandé le"
   requested_from: "Demandé depuis (réseau)"
   expires: "Expire"

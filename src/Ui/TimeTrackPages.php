@@ -58,6 +58,9 @@ final readonly class TimeTrackPages
     /** Bundle name of the theme exceptions (`nowo_ui_kit.theme.bundles.NowoTimeTrackBundle`). */
     public const BUNDLE = 'NowoTimeTrackBundle';
 
+    /** Since 2.18.0 (audit ZWB-5): English label of an identity-only time choice without a translator (`device.scope_identity_read`). */
+    public const IDENTITY_LABEL = 'Know who you are (name, e-mail, language)';
+
     /** The 1.x default layout `templates.layout` (removed in 2.0, with the key). */
     public const LEGACY_DEFAULT_LAYOUT = '@NowoTimeTrackBundle/layout.html.twig';
 
@@ -221,6 +224,11 @@ final readonly class TimeTrackPages
     public function deviceConfirmPage(DeviceAuthorization $authorization, FormView $approveForm, FormView $denyForm, ?array $visibleScopes = null): ShowPage
     {
         $scopes = $visibleScopes === null ? $authorization->getScopeValues() : array_values(array_filter($authorization->getScopeValues(), static fn (string $scope): bool => in_array($scope, $visibleScopes, true)));
+        // Since 2.18.0 (Beacon #797): a desktop that may only learn who the person is gets `identity:read` in place of
+        // the time scopes it asked for (DeviceAuthorizationService::visibleScopesOf()).
+        if ($visibleScopes === [ClientScope::IdentityRead->value]) {
+            $scopes = $visibleScopes;
+        }
 
         return new ShowPage(
             new PageHeader(
@@ -237,10 +245,13 @@ final readonly class TimeTrackPages
             [new DetailSection(self::label('device.request'), [
                 new DetailItem(self::label('device.client_name'), '"' . $this->claimedName($authorization) . '"'),
                 new DetailItem(self::label('device.client_type'), self::label('reports.source_' . $authorization->getClientType()->value)),
-                new DetailItem(self::label('device.family'), $this->familyLabel($authorization->getScopeFamily())),
+                // Audit ZWB-5: a time request cut down to `identity:read` is named by what it grants.
+                new DetailItem(self::label('device.family'), $authorization->getScopeFamily() === DeviceScopeFamily::TIME && $scopes === [ClientScope::IdentityRead->value] ? self::label('device.scope_identity_read') : $this->familyLabel($authorization->getScopeFamily())),
                 new DetailItem(self::label('device.scopes'), implode(', ', $this->scopeLabels($authorization, $scopes))),
                 // Since 1.26 (audit PM-L9): the most sensitive scope is spelled out (since 2.16.0 only when visible).
                 ...($authorization->getScopeFamily() === DeviceScopeFamily::TIME && in_array(ClientScope::MonitoringWrite->value, $scopes, true) ? [new DetailItem(self::label('device.scope_monitoring_write'), self::label('device.scope_monitoring_write_help'))] : []),
+                // Since 2.18.0 (Beacon #797): the identity scope in plain words.
+                ...($authorization->getScopeFamily() === DeviceScopeFamily::TIME && in_array(ClientScope::IdentityRead->value, $scopes, true) ? [new DetailItem(self::label('device.scope_identity_read'), self::label('device.scope_identity_read_help'))] : []),
                 new DetailItem(self::label('device.requested_at'), $authorization->getCreatedAt()->format('Y-m-d H:i')),
                 new DetailItem(self::label('device.requested_from'), $authorization->getIpPrefix() ?? '—'),
                 new DetailItem(self::label('device.expires'), $authorization->getExpiresAt()->format('Y-m-d H:i')),
@@ -304,13 +315,19 @@ final readonly class TimeTrackPages
      *
      * @param list<DeviceScopeRequest> $families
      * @param string|null $timeLabel Label of the bundle's own family (null = {@see DeviceScopeFamilyRegistry::TIME_LABEL})
+     * @param string|null $identityLabel Since 2.18.0 (audit ZWB-5): label of a time choice whose scopes are `["identity:read"]` alone (null = {@see self::IDENTITY_LABEL})
      *
      * @return array<string, string>
      */
-    public function familyChoices(array $families, ?string $timeLabel = null): array
+    public function familyChoices(array $families, ?string $timeLabel = null, ?string $identityLabel = null): array
     {
         $choices = [];
         foreach ($families as $request) {
+            if ($request->family === DeviceScopeFamily::TIME && $request->scopes === [ClientScope::IdentityRead->value]) {
+                $choices[$identityLabel ?? self::IDENTITY_LABEL] = $request->family;
+
+                continue;
+            }
             $family = $request->family === DeviceScopeFamily::TIME ? null : $this->families?->get($request->family);
             $labels = [];
             foreach ($request->scopes as $scope) {

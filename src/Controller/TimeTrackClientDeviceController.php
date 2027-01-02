@@ -110,7 +110,7 @@ final readonly class TimeTrackClientDeviceController
             }
             // Since 2.7.0: the person is known: families they may not be granted are dropped now (asked again at approval).
             if ($hasFamilies) {
-                $families = $this->deviceService->grantableFamilies($families, $link['user']);
+                $families = $this->deviceService->grantableFamilies($families, $link['user'], $clientType);
             }
         }
         if ($families === []) {
@@ -196,7 +196,8 @@ final readonly class TimeTrackClientDeviceController
         if (!$this->exchange instanceof DeviceFamilyExchangeService) {
             return $this->responseFactory->error('not_found', 'The device token exchange is not enabled: use the device flow.', Response::HTTP_NOT_FOUND, $request);
         }
-        $principal = $this->guard->authenticate($request);
+        // Since 2.18.0 (Beacon #797): an identity route, so an identity-only desktop token may mint its other families.
+        $principal = $this->guard->authenticateIdentity($request);
         if (!$principal instanceof ClientApiPrincipal) {
             return $principal;
         }

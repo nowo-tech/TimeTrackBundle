@@ -1,0 +1,14 @@
+# Code inventory — 019 identity scope and activity types per person (2.18.0)
+
+| Area | Files | Requirements | Tests |
+| --- | --- | --- | --- |
+| Scope and switch | `src/Enum/ClientScope.php` (`IdentityRead`, `isDataValue()`, `holdsDataValue()`), `src/DependencyInjection/Configuration.php` (`client_api.identity_scope.enabled`), `src/DependencyInjection/TimeTrackExtension.php`, `src/Client/DeviceScopeFamilyRegistry.php` (`$identityScope`) | FR-ID-001 | `tests/Functional/DesktopIdentityTokenOffTest.php`, `tests/Unit/Client/DeviceScopeFamilyRegistryTest.php` |
+| Policy and port | `src/Client/IdentityScopePolicy.php`, `src/Client/ClientEffectiveScopesInterface.php`, `src/Client/AllowAllClientEffectiveScopes.php` | FR-ID-002, FR-ID-003 | `tests/Unit/Client/IdentityScopePolicyTest.php` |
+| Grant | `src/Service/DeviceAuthorizationService.php`, `src/Entity/DeviceAuthorization.php` (`narrowToIdentity()`), `src/Controller/TimeTrackClientDeviceController.php`, `src/Ui/TimeTrackPages.php`, `src/Resources/translations/*.yaml` (`device.scope_identity_read*`) | FR-ID-002 | `tests/Functional/DesktopIdentityTokenTest.php` |
+| Guard | `src/Client/ClientApiGuard.php` (`authenticateIdentity()`), `src/Client/ClientTokenCheck.php`, `src/Client/ClientApiPrincipal.php` (`scopeValues()`) | FR-ID-003, FR-ID-004 | `tests/Functional/DesktopIdentityTokenTest.php` |
+| Answers | `src/Controller/TimeTrackClientApiController.php` (`me()`, `capabilities()`, `scopedFeatures()`) | FR-ID-005 | `tests/Functional/DesktopIdentityTokenTest.php` |
+| Login | `src/Service/ClientAuthService.php` (`passwordScopes()`) | FR-ID-006 | `DesktopIdentityTokenTest::testALoginNeverIssuesAnIdentityToken` |
+| Activity types | `src/Subject/ContextualActivityTypeProviderInterface.php`, `src/Subject/ActivityTypeCatalog.php`, `src/Subject/AllocationGuard.php`, `src/Subject/AllocationLabeler.php`, `src/DependencyInjection/Compiler/TimeSubjectProvidersPass.php`, `src/Service/TimerService.php`, `src/Entry/TimeEntryOperations.php`, `src/Controller/TimeTrackClientAllocationApiController.php`, `src/Controller/TimeTrackManageController.php`, `src/Command/CheckAllocationCommand.php` | FR-AT-001, FR-AT-002 | `tests/Functional/ActivityTypeContextClientApiTest.php`, `tests/Functional/ActivityTypeLegacyProviderClientApiTest.php`, `tests/Unit/Subject/ActivityTypeCatalogTest.php` |
+| Worker mode | all of the above | FR-AT-003 | `ActivityTypeContextClientApiTest::testWorkerModeTwoPeopleTakingTurnsGetTheirOwnTypes` |
+| Test support | `tests/Fixtures/ActivityTypeContext/*`, `tests/Fixtures/IdentityScope/Host/RoleDirectory.php`, `tests/Stub/RecordingContextualActivityTypeProvider.php`, `tests/Stub/RecordingEffectiveScopes.php`, `tests/Support/FunctionalKernel.php` | — | — |
+| Docs | `docs/CLIENT-API.md`, `docs/CONFIGURATION.md`, `docs/USAGE.md`, `docs/FRANKENPHP-WORKER-AUDIT.md`, `docs/UPGRADING.md`, `docs/CHANGELOG.md` | all | — |

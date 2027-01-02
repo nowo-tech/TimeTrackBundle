@@ -17,6 +17,7 @@ All options under `nowo_time_track` in `config/packages/nowo_time_track.yaml`.
 - [Device-flow scope families and tenant context (2.2)](#device-flow-scope-families-and-tenant-context-22)
   - [Session windows of a family (2.15)](#session-windows-of-a-family-215)
 - [Client capabilities (2.4)](#client-capabilities-24)
+- [Desktop identity scope (2.18)](#desktop-identity-scope-218)
 - [Season in GET me (2.17)](#season-in-get-me-217)
 - [Client API 1.10](#client-api-110)
 - [Client API 1.29](#client-api-129)
@@ -413,6 +414,28 @@ nowo_time_track:
             provider: App\TimeTrack\Client\WebPermissionCapabilities
             notifications_provider: App\TimeTrack\Client\PreviewMaximums   # since 2.5.1
 ```
+
+## Desktop identity scope (2.18)
+
+Since 2.18.0 (host application #797). Off by default: `identity:read` is never granted, listed or accepted, and the
+scopes of every request are the token's stored ones (the 2.17 behaviour). Two answers change also with the option off:
+a password login that would grant no scope gets no token, and a desktop token whose list holds no time-data scope gets
+the identity-only `GET me` ([CHANGELOG](CHANGELOG.md) "Changed (also with the option off)"). Host side:
+[USAGE](USAGE.md#identity-only-desktop-tokens-218); wire format: [CLIENT-API](CLIENT-API.md#changes-in-218-identity-scope-and-effective-scopes).
+
+| Key | Default | Description |
+|---|---|---|
+| `client_api.identity_scope.enabled` | `false` | A literal `true` / `false`. On: a `desktop` client whose person may not track time (or holds none of the time scopes asked) gets a `time` token with `identity:read` alone, where your `ClientScopeVisibilityInterface` lets the person hold it; the scopes of each request of a `time` token are *approved ∩ `ClientEffectiveScopesInterface`* (identity alone when no time-data scope is left); `GET me` / `me/capabilities` answer those scopes. Never for the browser extension or a password login |
+
+```yaml
+nowo_time_track:
+    client_api:
+        identity_scope:
+            enabled: true   # after the clients that hide Time on 403 insufficient_scope are out
+```
+
+The port is an alias, not an option: `Nowo\TimeTrackBundle\Client\ClientEffectiveScopesInterface` (default
+`AllowAllClientEffectiveScopes`, every approved scope).
 
 ## Season in GET me (2.17)
 

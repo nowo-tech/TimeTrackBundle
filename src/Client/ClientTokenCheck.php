@@ -18,6 +18,7 @@ final readonly class ClientTokenCheck
 {
     /**
      * @param string|null $requiredScope The scope that was missing (`insufficient_scope`), or the family (`module_forbidden`)
+     * @param list<string>|null $scopes Since 2.18.0: the effective scopes of a passed request (null = the token's stored scopes)
      */
     private function __construct(
         public ?ClientToken $token,
@@ -26,15 +27,18 @@ final readonly class ClientTokenCheck
         public ?string $error,
         public int $retryAfter = 0,
         public ?string $requiredScope = null,
+        public ?array $scopes = null,
     ) {
     }
 
     /**
      * An authenticated request.
+     *
+     * @param list<string>|null $scopes Since 2.18.0: the effective scopes of the request (null = the token's stored scopes)
      */
-    public static function passed(ClientToken $token, UserInterface $user, ?string $contextKey): self
+    public static function passed(ClientToken $token, UserInterface $user, ?string $contextKey, ?array $scopes = null): self
     {
-        return new self($token, $user, $contextKey, null);
+        return new self($token, $user, $contextKey, null, 0, null, $scopes);
     }
 
     /**

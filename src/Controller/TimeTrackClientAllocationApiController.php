@@ -183,7 +183,7 @@ final readonly class TimeTrackClientAllocationApiController
 
         return $this->responseFactory->json([
             'scopeKey'      => $scope,
-            'activityTypes' => array_map(static fn (ActivityType $type): array => ['key' => $type->key, 'label' => $type->label, 'group' => $type->group], $this->allocations->guard()->activityTypes()->listFor($scope)->active()),
+            'activityTypes' => array_map(static fn (ActivityType $type): array => ['key' => $type->key, 'label' => $type->label, 'group' => $type->group], $this->allocations->guard()->activityTypes()->listForPerson($principal->user, $scope)->active()),
         ], Response::HTTP_OK, $request);
     }
 

@@ -86,7 +86,7 @@ final class ClientAuthServiceTest extends TestCase
         self::assertSame(['timer:read', 'timer:write'], $default->login('u@example.com', 'secret', ClientType::Desktop)['scopes'] ?? null);
         $none = $this->createStub(ClientAuthenticatorInterface::class);
         $none->method('authenticate')->willReturn(ClientAuthResult::success($user, null, [ClientScope::MonitoringWrite]));
-        self::assertSame([], (new ClientAuthService($none, $this->repository, 3600, scopeVisibility: $visibility))->login('u@example.com', 'secret', ClientType::Desktop)['scopes'] ?? null, 'an authenticator that grants nothing a password may give still gets its empty token, as before');
+        self::assertNull((new ClientAuthService($none, $this->repository, 3600, scopeVisibility: $visibility))->login('u@example.com', 'secret', ClientType::Desktop), 'since 2.18.0 (audit ZWB-6): an authenticator that grants nothing a password may give gets no token (before: an empty one)');
     }
 
     public function testLoginReturnsNullOnFailure(): void

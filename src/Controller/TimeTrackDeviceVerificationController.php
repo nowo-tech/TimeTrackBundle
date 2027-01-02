@@ -314,7 +314,7 @@ final class TimeTrackDeviceVerificationController extends AbstractController
         $boxes      = $this->hasBoxes($authorization);
         $shown      = $decision === 'approve' && ($forPage || $boxes) ? ($shownFamilies ?? $this->deviceService->approvableFamilies($authorization, $user)) : [];
         $approvable = $boxes ? $shown : [];
-        $families   = $approvable === [] ? [] : $this->pages->familyChoices($approvable, $this->translator?->trans('device.family_time', [], 'NowoTimeTrackBundle'));
+        $families   = $approvable === [] ? [] : $this->pages->familyChoices($approvable, $this->translator?->trans('device.family_time', [], 'NowoTimeTrackBundle'), $this->translator?->trans('device.scope_identity_read', [], 'NowoTimeTrackBundle'));
 
         return $this->factory()->createNamed('', DeviceDecisionType::class, ['decision' => $decision, 'request' => $authorization->getId()], [
             'csrf_token_id' => $this->deviceService->csrfTokenId($decision, $authorization),

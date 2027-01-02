@@ -10,6 +10,7 @@ use Doctrine\ORM\Mapping as ORM;
 use Nowo\TimeTrackBundle\Client\ClientScopeVisibilityInterface;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamily;
 use Nowo\TimeTrackBundle\Client\DeviceScopeRequest;
+use Nowo\TimeTrackBundle\Client\IdentityScopePolicy;
 use Nowo\TimeTrackBundle\Enum\ClientScope;
 use Nowo\TimeTrackBundle\Enum\ClientType;
 use Nowo\TimeTrackBundle\Enum\DeviceAuthorizationStatus;
@@ -162,6 +163,30 @@ class DeviceAuthorization
         foreach ($families as $index => $entry) {
             if ($entry['family'] === $family) {
                 $families[$index]['scopes'] = $keep($entry['scopes']);
+            }
+        }
+        // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.
+        $this->families = $families;
+    }
+
+    /**
+     * Since 2.18.0 (Beacon #797): replaces the scopes of an offered family with the identity scope alone (a desktop whose
+     * person may only be identified: {@see IdentityScopePolicy}). The only change that is
+     * not a narrowing: the service calls it for the `time` family and `identity:read` only.
+     */
+    public function narrowToIdentity(string $family, string $identityScope): void
+    {
+        if ($family === $this->scopeFamily) {
+            // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.
+            $this->scopes = [$identityScope];
+        }
+        if ($this->families === null) {
+            return;
+        }
+        $families = $this->families;
+        foreach ($families as $index => $entry) {
+            if ($entry['family'] === $family) {
+                $families[$index]['scopes'] = [$identityScope];
             }
         }
         // @igor-ignore - Doctrine entity field; instance-scoped, not a shared service.

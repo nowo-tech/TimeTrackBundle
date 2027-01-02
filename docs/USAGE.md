@@ -22,8 +22,9 @@
 - [Device-flow scope families (2.2, the desktop client)](#device-flow-scope-families-22-the-desktop-client)
   - [Register a family](#register-a-family)
   - [Shorter sessions for one family (2.15)](#shorter-sessions-for-one-family-215)
-  - [What the token exchange may give (2.13)](#what-the-token-exchange-may-give-213)
   - [Scopes a person may hold (2.16)](#scopes-a-person-may-hold-216)
+  - [Identity-only desktop tokens (2.18)](#identity-only-desktop-tokens-218)
+  - [What the token exchange may give (2.13)](#what-the-token-exchange-may-give-213)
   - [Your own approval code](#your-own-approval-code)
   - [Two approvals chained by the app (Q-BD-6)](#two-approvals-chained-by-the-app-q-bd-6)
   - [Authenticate another bundle's API with a family token](#authenticate-another-bundles-api-with-a-family-token)
@@ -34,6 +35,7 @@
   - [Standard Symfony host](#standard-symfony-host)
   - [DDD / hexagonal host](#ddd--hexagonal-host)
   - [Rules worth knowing](#rules-worth-knowing)
+  - [Activity types per person (2.18)](#activity-types-per-person-218)
 - [Entry access by id (1.37)](#entry-access-by-id-137)
 - [Writes by id (1.40)](#writes-by-id-140)
   - [Read an entry by id](#read-an-entry-by-id)
@@ -907,6 +909,57 @@ services:
 - Keep it cheap, with no request, user or tenant state between calls (FrankenPHP worker mode). It is asked on each
   page render (more than once per family) and again under the lock.
 
+### Identity-only desktop tokens (2.18)
+
+With `client_api.identity_scope.enabled: true` ([CONFIGURATION](CONFIGURATION.md#desktop-identity-scope-218)) a person
+who may not track time (your `ClientCapabilitiesProviderInterface` refuses `time`) can still sign in to the desktop app:
+their `time` token holds `identity:read` alone. It opens `GET me`, `GET me/capabilities`, `POST device/exchange` (to mint
+their other families), `POST device/code` with the token as Bearer, `POST logout` and your updater route; every time-data
+route answers `403 insufficient_scope`.
+
+1. **Who may hold it:** `identity:read` is a scope of the `time` family; your `ClientScopeVisibilityInterface` decides
+   (show it to active accounts while your own switch is on). Hidden, nothing changes for that person.
+2. **Scopes on every request:** alias `Client\ClientEffectiveScopesInterface`:
+
+```php
+use Nowo\TimeTrackBundle\Client\ClientEffectiveScopesInterface;
+
+final readonly class WebScopeChecks implements ClientEffectiveScopesInterface
+{
+    public function __construct(private TimeScopeRules $rules)
+    {
+    }
+
+    public function effectiveScopes(string $userId, string $clientType, array $approvedScopes): array
+    {
+        // The approved scopes the person may hold now: the same checks as the web (read-only, one call per request).
+        return array_values(array_filter($approvedScopes, fn (string $scope): bool => $this->rules->mayHold($userId, $scope)));
+    }
+}
+```
+
+```yaml
+services:
+    Nowo\TimeTrackBundle\Client\ClientEffectiveScopesInterface: '@App\TimeTrack\WebScopeChecks'
+```
+
+- The request's scopes are *approved ∩ your answer*; you can never add one. With no time-data scope left a desktop
+  token keeps `["identity:read"]` (never `[]`); an extension token keeps `[]`. If the service throws, the request keeps
+  no time-data scope (warning `effective_scopes_failed`, exception class only).
+- So a member who loses time tracking drops to identity on the next request (nothing revoked), and a viewer who gains
+  it keeps identity until they approve again (the approved list was `["identity:read"]`). `GET me/capabilities` then
+  answers `modules.time: true` with `scopes: ["identity:read"]`: the client's cue to offer *Approve again*.
+- **Grants:** the approval page and `approve()` give the `time` family `["identity:read"]` in place of the time scopes
+  asked when the person may not track time (or may hold none of them) and may hold `identity:read`; a member keeps
+  their list, `identity:read` implied. Your own sign-in code passes the client type:
+  `grantableFamilies($families, $user, ClientType::Desktop)`, `visibleScopesOf($user, $family, ClientType::Desktop)`;
+  without it no identity scope is granted.
+- **Never:** for the browser extension, for `POST login` (a login keeps no identity-only token: `403
+  module_forbidden`), as a default scope, or while the option is off.
+- The scope is checked before the module: a data route answers `insufficient_scope`, never `module_forbidden`. A
+  token that keeps time-data scopes still gets the module check on every route (members unchanged).
+- Keep the service cheap and stateless (FrankenPHP worker mode): it runs on every request of a time token.
+
 ### What the token exchange may give (2.13)
 
 With `client_api.device_flow.exchange.enabled`, a device that holds a `time` token gets the tokens of the other families
@@ -1205,6 +1258,51 @@ between calls (FrankenPHP worker mode, kernel reset false): cache in your own ta
 - Built-in "the tenant itself" provider: `entries.subjects.scope_subject.enabled: true` (type `organisation`, never next
   to a task, over your timesheet scope port).
 - After a back-fill, run `nowo:time-track:entries:check-allocation` (see UPGRADING "To 2.1.0").
+
+### Activity types per person (2.18)
+
+When the types depend on **who** asks (for example the person's organization), implement
+`Subject\ContextualActivityTypeProviderInterface::activityTypesFor(string $scopeKey, TimeSubjectContext $context)`
+instead, and alias that interface to your service:
+
+```php
+use Nowo\TimeTrackBundle\Subject\{ActivityType, ActivityTypeList, ContextualActivityTypeProviderInterface, TimeSubjectContext};
+
+final readonly class OrganizationActivityTypes implements ContextualActivityTypeProviderInterface
+{
+    public function __construct(private Organizations $organizations, private TypeCatalog $catalog)
+    {
+    }
+
+    public function activityTypesFor(string $scopeKey, TimeSubjectContext $context): ActivityTypeList
+    {
+        $organization = $this->organizations->ofUserId((string) $context->actor->id);
+
+        return $organization === null ? ActivityTypeList::empty() : ActivityTypeList::of(array_map(
+            static fn ($type): ActivityType => new ActivityType($type->key, $type->label, $type->billable, $type->active),
+            $this->catalog->of($organization),
+        ));
+    }
+}
+```
+
+```yaml
+services:
+    Nowo\TimeTrackBundle\Subject\ContextualActivityTypeProviderInterface: '@App\TimeTrack\OrganizationActivityTypes'
+```
+
+- `$context->actor` is the person of the call: the **Bearer token's person** on the client API (`GET activity-types`,
+  `timer/*`, `POST entries`, the labels of reads), the signed-in person on the web routes, the owner of the time on every
+  write (also a correction through `TimeEntryOperationsInterface`), the row's owner in
+  `nowo:time-track:entries:check-allocation` (a reference by id and `user_class`). `$context->scopeKey` equals
+  `$scopeKey`.
+- **Never read the person from `Security`, the token storage, the session or the request stack**: the client API checks
+  the Bearer token itself and sets no security token, so such a provider answers the web and not the clients (the
+  empty `GET activity-types` of UPGRADING "Unreleased").
+- No person (a call the bundle cannot tie to one): your provider is not asked and no type is accepted.
+- The contextual alias wins over `ActivityTypeProviderInterface` when both are set; a 2.1 provider alone is asked as
+  before, without the person. The other rules of the 2.1 provider apply (retired types inactive, at most 500, an
+  exception is logged and read as "no types", nothing kept between calls).
 
 ## Entry access by id (1.37)
 

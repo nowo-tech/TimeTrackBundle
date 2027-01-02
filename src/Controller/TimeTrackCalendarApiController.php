@@ -266,7 +266,7 @@ final readonly class TimeTrackCalendarApiController
         if ($principal instanceof Response) {
             return $principal;
         }
-        if (!$principal->token->hasScope(ClientScope::EntriesWrite)) {
+        if (!in_array(ClientScope::EntriesWrite->value, $principal->scopeValues(), true)) {
             return $this->responseFactory->error('insufficient_scope', 'The token lacks the "entries:write" scope.', Response::HTTP_FORBIDDEN, $request, [
                 'WWW-Authenticate' => 'Bearer error="insufficient_scope", scope="entries:write"',
             ]);

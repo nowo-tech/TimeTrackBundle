@@ -16,6 +16,8 @@ use Nowo\TimeTrackBundle\Enum\TimesheetPeriodKind;
 use Nowo\TimeTrackBundle\Repository\DoctrineOrmTimesheetRepository;
 use Nowo\TimeTrackBundle\Subject\ActivityTypeCatalog;
 use Nowo\TimeTrackBundle\Subject\TimeSubjectRegistry;
+use Nowo\TimeTrackBundle\Tests\Fixtures\FunctionalEntity\AppUser;
+use Nowo\TimeTrackBundle\Tests\Stub\RecordingContextualActivityTypeProvider;
 use Nowo\TimeTrackBundle\Tests\Stub\StubTimesheetApproverProvider;
 use Nowo\TimeTrackBundle\Tests\Support\FunctionalKernel;
 use Nowo\TimeTrackBundle\Timesheet\Period;
@@ -175,6 +177,31 @@ final class CheckAllocationCommandTest extends FunctionalTestCase
 
         self::assertSame(Command::SUCCESS, $tester->getStatusCode());
         self::assertStringContainsString('Checked 1 allocated row(s); 0 allocated entries sit in a locked or submitted period.', $tester->getDisplay());
+    }
+
+    /**
+     * Since 2.18.0 (Beacon #810): with a contextual provider the keys are checked against the row owner's types; without
+     * the user class (a command built by hand) no person is known and every key is unknown (deny by default).
+     */
+    public function testAContextualProviderChecksTheKeysOfTheRowsOwner(): void
+    {
+        $id = $this->entry('task-1', 'org-a');
+        $this->allocate('time_track_entries', $id, null, null, 'dev');
+        $subjects = self::getContainer()->get(TimeSubjectRegistry::class);
+        self::assertInstanceOf(TimeSubjectRegistry::class, $subjects);
+        $provider = new RecordingContextualActivityTypeProvider();
+        $types    = new ActivityTypeCatalog($provider);
+
+        $tester = new CommandTester(new CheckAllocationCommand($this->bundleEntityManager(), $subjects, $types, null, AppUser::class));
+        $tester->execute([]);
+        self::assertSame(Command::SUCCESS, $tester->getStatusCode(), $tester->getDisplay());
+        self::assertSame([[(string) $this->user->getId(), 'org-a', 'org-a']], $provider->asked);
+
+        $anonymous = new CommandTester(new CheckAllocationCommand($this->bundleEntityManager(), $subjects, $types));
+        $anonymous->execute([]);
+        self::assertSame(Command::FAILURE, $anonymous->getStatusCode());
+        self::assertStringContainsString(CheckAllocationCommand::UNKNOWN_KEY, $anonymous->getDisplay());
+        self::assertCount(1, $provider->asked, 'not asked without a person');
     }
 
     /**

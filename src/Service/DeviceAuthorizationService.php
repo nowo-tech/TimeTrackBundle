@@ -19,6 +19,7 @@ use Nowo\TimeTrackBundle\Client\DeviceCredentialRequest;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamily;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyRegistry;
 use Nowo\TimeTrackBundle\Client\DeviceScopeRequest;
+use Nowo\TimeTrackBundle\Client\IdentityScopePolicy;
 use Nowo\TimeTrackBundle\Client\OrphanedCredentialRevokerInterface;
 use Nowo\TimeTrackBundle\Dto\ClientSessionRecord;
 use Nowo\TimeTrackBundle\Dto\DeviceCodeGrant;
@@ -136,6 +137,9 @@ final readonly class DeviceAuthorizationService
     /** Since 2.16.0: the host's scope visibility, fail closed. */
     private ClientScopeVisibilityResolver $scopeVisibility;
 
+    /** Since 2.18.0: the rules of the `identity:read` scope (off by default). */
+    private IdentityScopePolicy $identityScopes;
+
     /**
      * @param int $codeTtlSeconds Lifetime of a request (`expiresIn`)
      * @param int $intervalSeconds Minimum polling interval (`interval`; faster polls get `slow_down`)
@@ -148,6 +152,7 @@ final readonly class DeviceAuthorizationService
      * @param ClientCapabilitiesResolver|null $capabilities Since 2.4.0: whether the user may be granted the family, asked at approval and exchange (null = always)
      * @param ClientTokenRepositoryInterface|null $tokens Since 2.13.0 (audit ZOD-L1): the token store, asked whether the device that linked a request still has a session when it implements {@see DeviceClientTokenRepositoryInterface} (otherwise not checked)
      * @param ClientScopeVisibilityInterface|null $scopeVisibility Since 2.16.0: which requested scopes the person may hold, asked by the approval page and again by {@see self::approve()} under the lock (null = every scope)
+     * @param IdentityScopePolicy|null $identityScopes Since 2.18.0 (Beacon #797): the `identity:read` grant of a `desktop` client (null = off)
      */
     public function __construct(
         private DeviceAuthorizationRepositoryInterface $repository,
@@ -169,7 +174,9 @@ final readonly class DeviceAuthorizationService
         private ?ClientCapabilitiesResolver $capabilities = null,
         private ?ClientTokenRepositoryInterface $tokens = null,
         ?ClientScopeVisibilityInterface $scopeVisibility = null,
+        ?IdentityScopePolicy $identityScopes = null,
     ) {
+        $this->identityScopes  = $identityScopes ?? new IdentityScopePolicy();
         $this->scopeVisibility = new ClientScopeVisibilityResolver($scopeVisibility, $this->logger);
         $this->clock           = $clock ?? new NativeClock();
         $this->userReferences  = $userReferences ?? new PassThroughUserReferenceResolver();
@@ -250,13 +257,18 @@ final readonly class DeviceAuthorizationService
      * Since 2.7.0: the families the user may be granted ({@see ClientCapabilitiesProviderInterface}, asked with
      * {@see ClientCapabilitiesProviderInterface::ANY_CONTEXT}; all of them without a provider), in the order given.
      *
+     * Since 2.18.0 (Beacon #797), with `client_api.identity_scope.enabled` and a `desktop` client, the `time` family is
+     * also grantable to a person who may not track time when they may hold `identity:read`
+     * ({@see self::visibleScopesOf()} then gives `["identity:read"]`). Without `$clientType` it is not (deny by default).
+     *
      * @param list<DeviceScopeRequest> $families
+     * @param ClientType|null $clientType Since 2.18.0: the client asking (null = unknown: no identity grant)
      *
      * @return list<DeviceScopeRequest>
      */
-    public function grantableFamilies(array $families, object $user): array
+    public function grantableFamilies(array $families, object $user, ?ClientType $clientType = null): array
     {
-        return array_values(array_filter($families, fn (DeviceScopeRequest $family): bool => $this->canGrant($user, $family->family)));
+        return array_values(array_filter($families, fn (DeviceScopeRequest $family): bool => $this->canGrant($user, $family->family, $clientType)));
     }
 
     /**
@@ -272,10 +284,10 @@ final readonly class DeviceAuthorizationService
     {
         $approvable = [];
         foreach ($authorization->getOfferedFamilies() as $family) {
-            if ($this->grantRefusal($user, $family) !== null) {
+            if ($this->grantRefusal($user, $family, $authorization->getClientType()) !== null) {
                 continue;
             }
-            $visible = $this->visibleScopesOf($user, $family);
+            $visible = $this->visibleScopesOf($user, $family, $authorization->getClientType());
             if ($visible !== []) {
                 $approvable[] = new DeviceScopeRequest($family->family, $visible);
             }
@@ -290,11 +302,23 @@ final readonly class DeviceAuthorizationService
      * closed: a failing host check, or a user without an id, hides every scope (the failure is logged without the
      * person).
      *
+     * Since 2.18.0 (Beacon #797) the `time` family follows {@see IdentityScopePolicy::grantScopes()}: its time-data
+     * scopes when the person may track time and holds one; otherwise, with `client_api.identity_scope.enabled` and a
+     * `desktop` client, `["identity:read"]` alone (also when the request did not ask for it); else nothing.
+     * `identity:read` is never listed next to a time-data scope, and never without `$clientType`.
+     *
+     * @param ClientType|null $clientType Since 2.18.0: the client of the request (null = unknown: no identity scope)
+     *
      * @return list<string>
      */
-    public function visibleScopesOf(object $user, DeviceScopeRequest $family): array
+    public function visibleScopesOf(object $user, DeviceScopeRequest $family, ?ClientType $clientType = null): array
     {
-        return $this->scopeVisibility->visibleScopes($user, $family->family, $family->scopes);
+        $visible = $this->scopeVisibility->visibleScopes($user, $family->family, $family->scopes);
+        if ($family->family !== DeviceScopeFamily::TIME) {
+            return $visible;
+        }
+
+        return $this->identityScopes->grantScopes($user, $clientType, $visible, $this->tracksTime($user));
     }
 
     /**
@@ -347,13 +371,15 @@ final readonly class DeviceAuthorizationService
      * or one of its scopes is no longer registered, {@see DeviceAuthorizationRefusedException::FAMILY_NOT_GRANTED} when the
      * host's capabilities provider refuses the family to the user (asked with
      * {@see ClientCapabilitiesProviderInterface::ANY_CONTEXT}). The device token exchange asks the same.
+     *
+     * @param ClientType|null $clientType Since 2.18.0: the client of the request, for the identity grant ({@see self::grantableFamilies()})
      */
-    public function grantRefusal(object $user, DeviceScopeRequest $family): ?string
+    public function grantRefusal(object $user, DeviceScopeRequest $family, ?ClientType $clientType = null): ?string
     {
         return match (true) {
-            !$this->isRequestAvailable($family)      => DeviceAuthorizationRefusedException::FAMILY_UNAVAILABLE,
-            !$this->canGrant($user, $family->family) => DeviceAuthorizationRefusedException::FAMILY_NOT_GRANTED,
-            default                                  => null,
+            !$this->isRequestAvailable($family)                   => DeviceAuthorizationRefusedException::FAMILY_UNAVAILABLE,
+            !$this->canGrant($user, $family->family, $clientType) => DeviceAuthorizationRefusedException::FAMILY_NOT_GRANTED,
+            default                                               => null,
         };
     }
 
@@ -470,10 +496,10 @@ final readonly class DeviceAuthorizationService
             foreach ($current->getOfferedFamilies() as $offered) {
                 // Since 2.2.0 (audit ZBV-L1) / 2.4.0 (spec 262): refused under the lock when no longer registered or grantable.
                 // Since 2.9.0 the registry and grant rules are those of grantRefusal() (the device token exchange too).
-                $reason = !in_array($offered->family, $ticked, true) ? DeviceAuthorizationRefusedException::NOTHING_SELECTED : $this->grantRefusal($user, $offered);
+                $reason = !in_array($offered->family, $ticked, true) ? DeviceAuthorizationRefusedException::NOTHING_SELECTED : $this->grantRefusal($user, $offered, $current->getClientType());
                 // Since 2.16.0 (Beacon 2026-12-23): only the scopes the person may hold, asked again under the lock; a
                 // family with none left is refused like one the person may not use. A forged form never adds a scope.
-                $visible = $reason === null ? $this->visibleScopesOf($user, $offered) : [];
+                $visible = $reason === null ? $this->visibleScopesOf($user, $offered, $current->getClientType()) : [];
                 if ($shownScopes !== null) {
                     // Since 2.16.0 (audit ZPK-2): never a scope the page did not show, though it became visible since.
                     $shown   = $shownScopes[$offered->family] ?? [];
@@ -512,8 +538,13 @@ final readonly class DeviceAuthorizationService
             // before 2.2 gets a new device key now).
             $deviceKey = $current->getDeviceKey() ?? Uuid::generate()->toString();
             foreach ($scopes as $family => $visible) {
-                // Since 2.16.0: the request keeps only the granted scopes, so the token holds no hidden one.
-                $current->narrowScopes($family, $visible);
+                // Since 2.16.0: the request keeps only the granted scopes, so the token holds no hidden one. Since 2.18.0
+                // (Beacon #797) an identity grant keeps `identity:read` alone, in place of the time scopes asked.
+                if ($family === DeviceScopeFamily::TIME && $visible === [IdentityScopePolicy::SCOPE]) {
+                    $current->narrowToIdentity($family, IdentityScopePolicy::SCOPE);
+                } else {
+                    $current->narrowScopes($family, $visible);
+                }
             }
             foreach ($current->getOfferedFamilies() as $offered) {
                 if (isset($minted[$offered->family])) {
@@ -583,7 +614,7 @@ final readonly class DeviceAuthorizationService
     public function isGrantableTo(DeviceAuthorization $authorization, object $user): bool
     {
         foreach ($authorization->getOfferedFamilies() as $family) {
-            if ($this->canGrant($user, $family->family)) {
+            if ($this->canGrant($user, $family->family, $authorization->getClientType())) {
                 return true;
             }
         }
@@ -958,9 +989,25 @@ final readonly class DeviceAuthorizationService
         return true;
     }
 
-    private function canGrant(object $user, string $family): bool
+    /**
+     * Whether the family may be granted to the person: the host's capabilities provider, or since 2.18.0 (Beacon #797) for
+     * the `time` family the identity grant of a `desktop` client ({@see IdentityScopePolicy::isGrantable()}).
+     */
+    private function canGrant(object $user, string $family, ?ClientType $clientType = null): bool
     {
-        return !$this->capabilities instanceof ClientCapabilitiesResolver || $this->capabilities->canGrant($user, $family);
+        if (!$this->capabilities instanceof ClientCapabilitiesResolver || $this->capabilities->canGrant($user, $family)) {
+            return true;
+        }
+
+        return $family === DeviceScopeFamily::TIME && $this->identityScopes->isGrantable($user, $clientType);
+    }
+
+    /**
+     * Since 2.18.0: whether the person may use time tracking (the capabilities provider; always without one).
+     */
+    private function tracksTime(object $user): bool
+    {
+        return !$this->capabilities instanceof ClientCapabilitiesResolver || $this->capabilities->canGrant($user, DeviceScopeFamily::TIME);
     }
 
     /**
@@ -1076,7 +1123,7 @@ final readonly class DeviceAuthorizationService
         $user    = $authorization->getUser();
         $offered = array_values(array_filter($authorization->getOfferedFamilies(), static fn (DeviceScopeRequest $request): bool => $request->family === $family))[0] ?? null;
 
-        return $user === null || !$offered instanceof DeviceScopeRequest ? [] : $this->visibleScopesOf($user, $offered);
+        return $user === null || !$offered instanceof DeviceScopeRequest ? [] : $this->visibleScopesOf($user, $offered, $authorization->getClientType());
     }
 
     /**
@@ -1097,7 +1144,7 @@ final readonly class DeviceAuthorizationService
             !$user instanceof UserInterface                                                                      => 'account_inactive',
             $this->accountChecker instanceof ClientAccountChecker && !$this->accountChecker->isUserActive($user) => 'account_inactive',
             !$request instanceof DeviceScopeRequest || !$this->isRequestAvailable($request)                      => DeviceAuthorizationRefusedException::FAMILY_UNAVAILABLE,
-            !$this->canGrant($user, $family)                                                                     => DeviceAuthorizationRefusedException::FAMILY_NOT_GRANTED,
+            !$this->canGrant($user, $family, $authorization->getClientType())                                    => DeviceAuthorizationRefusedException::FAMILY_NOT_GRANTED,
             default                                                                                              => null,
         };
     }

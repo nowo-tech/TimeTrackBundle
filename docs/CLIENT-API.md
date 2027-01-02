@@ -14,6 +14,10 @@ defaults (`clients.routes.*`, `route_prefix`). Host wiring: [USAGE](USAGE.md#hos
   - [Alias policy](#alias-policy)
   - [Hosts must check](#hosts-must-check)
 - [Account check on every token use (1.29)](#account-check-on-every-token-use-129)
+- [Changes in 2.18 (identity scope and effective scopes)](#changes-in-218-identity-scope-and-effective-scopes)
+  - [The `identity:read` scope](#the-identityread-scope)
+  - [Effective scopes on every request](#effective-scopes-on-every-request)
+  - [Client checklist (2.18)](#client-checklist-218)
 - [Changes in 2.17 (season in GET me)](#changes-in-217-season-in-get-me)
   - [GET me: `season`](#get-me-season)
   - [Client checklist (2.17)](#client-checklist-217)
@@ -233,6 +237,58 @@ signs in again. With `revoke_tokens: false` the token works again as soon as the
 after the token lookup and before the last-used update, `ClientCredentialStateInterface`, the rate limit and the scope
 check. Options:
 [CONFIGURATION](CONFIGURATION.md#client-api-129).
+
+## Changes in 2.18 (identity scope and effective scopes)
+
+Host application #797. Only while the host sets `client_api.identity_scope.enabled: true`; otherwise every answer is
+the 2.17 one.
+
+### The `identity:read` scope
+
+- A scope of the `time` family, for `desktop` clients only. A desktop whose person may not track time gets a `time`
+  token with `"scopes": ["identity:read"]` from `device/token` (and the host's own sign-in routes), also when it asked
+  for the time scopes: there is no need to ask for it. Members get their time scopes, with `identity:read` implied and
+  not listed. The browser extension and `POST login` never get it.
+- The identity routes take that token: `GET me`, `GET me/capabilities`, `POST device/exchange`, `POST device/code` with
+  the token as Bearer, `POST logout`, the host's updater route. Every other route answers:
+
+```
+HTTP/1.1 403 Forbidden
+WWW-Authenticate: Bearer error="insufficient_scope", scope="timer:read"
+
+{"error": "insufficient_scope", "message": "The token lacks the \"timer:read\" scope."}
+```
+
+  never `401` (keep the session) and never `module_forbidden` (the scope is checked before the module).
+
+### Effective scopes on every request
+
+- The scopes of a request are those approved **and** still allowed now. A member who loses time tracking drops to
+  `["identity:read"]` on the next request, with the same token; back to member, the approved list is whole again. A
+  viewer who becomes a member keeps `["identity:read"]` until they approve again: `GET me/capabilities` then answers
+  `modules.time: true` with a token lacking `timer:read` — offer *Approve again* (`device/code` with the time token as
+  Bearer).
+- `GET me.scopes` and `GET me/capabilities.scopes` are the effective list, never empty for a time token of a desktop.
+- `GET me.features` of a desktop token: each feature is false unless the effective list holds its scope (`workday` ←
+  `workday:read`, `balance` ← `balance:read`, `timesheets` ← `timesheet:read`, `meetings` ← `meetings:read`,
+  `monitoring` ← `monitoring:write`, `manual_entries` ← `entries:write`, `calendar_suggestions` ← `suggestions:read`,
+  `start_backdate` / `stop_backdate` / `idle_reassign` / `idle_check` ← `timer:write`). With no time-data scope, also
+  `task_effort`, `activityTypes`, `requireAllocation` and `requireActivityType` are false and `subjects` is `[]`;
+  `timesheet` and `meetings` are `null`, there is no `monitoring` key, `links.calendars`, `links.workingTime` (and
+  `links.leave`) are `null`. Such an identity-only answer carries only what the consent names: `userId`,
+  `identifier`, `displayName`, `locale`, `scopes`, plus `minSupportedVersion`, `features` and `limits.backdate`.
+  `workingHours` and `daysOff` are `null`, `features.season` is false, and there is no `privacy`, `limits.idle_check`,
+  `contexts`, `context` or `season` key. A desktop token whose list holds no time-data scope gets this answer even after
+  the host turned the option off. The browser extension's `GET me` is never scoped: its whole body is the 2.17 one even
+  when the host narrows its effective scopes (its time-data routes still check them).
+- `GET me/capabilities`: `modules.time` keeps meaning "may track time"; `grantableScopes.time` (present only while it
+  is true) lists `identity:read` among the time scopes; `links` is unchanged.
+
+### Client checklist (2.18)
+
+- Treat `403 insufficient_scope` on a time route as "hide Time", never as a sign-out.
+- Read `GET me.scopes` (not the sign-in answer) to decide what to show: it can change without a new sign-in.
+- A `200` of `device/token` for the `time` family may carry `["identity:read"]` alone: store it like any time token.
 
 ## Changes in 2.17 (season in GET me)
 

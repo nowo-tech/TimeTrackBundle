@@ -72,7 +72,9 @@ final class DeviceScopeFamilyRegistryTest extends TestCase
         self::assertSame(DeviceScopeFamilyRegistry::TIME_LABEL, $registry->labelOf('time'));
         self::assertSame('voice', $registry->labelOf('voice'));
         self::assertNull($registry->get('voice'));
-        self::assertSame(ClientScope::values(ClientScope::cases()), DeviceScopeFamilyRegistry::timeFamily()->scopeValues());
+        self::assertSame(array_values(array_diff(ClientScope::values(ClientScope::cases()), ['identity:read'])), DeviceScopeFamilyRegistry::timeFamily()->scopeValues(), 'since 2.18.0 identity:read only when enabled');
+        self::assertSame(ClientScope::values(ClientScope::cases()), DeviceScopeFamilyRegistry::timeFamily(true)->scopeValues());
+        self::assertContains('identity:read', (new DeviceScopeFamilyRegistry([], true))->get('time')?->scopeValues() ?? []);
         self::assertSame(['time'], array_keys((new DeviceScopeFamilyRegistry())->all()));
     }
 

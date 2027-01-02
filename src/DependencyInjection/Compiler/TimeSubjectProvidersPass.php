@@ -7,6 +7,7 @@ namespace Nowo\TimeTrackBundle\DependencyInjection\Compiler;
 use LogicException;
 use Nowo\TimeTrackBundle\Port\Ports;
 use Nowo\TimeTrackBundle\Subject\ActivityTypeProviderInterface;
+use Nowo\TimeTrackBundle\Subject\ContextualActivityTypeProviderInterface;
 use Nowo\TimeTrackBundle\Subject\TimeSubjectProviderInterface;
 use Nowo\TimeTrackBundle\Subject\TimeSubjectRef;
 use Nowo\TimeTrackBundle\Subject\TimeSubjectRegistry;
@@ -31,7 +32,8 @@ use function sprintf;
  *   {@see TimeSubjectRef::TYPE_PATTERN}, or on two providers for one type. The bundle's own built-in provider takes its
  *   configured type from the tag's `type` attribute.
  * - The `ActivityTypeProviderInterface` id the application defines (an alias to its service) becomes the
- *   `nowo_time_track.port.activity_types` slot.
+ *   `nowo_time_track.port.activity_types` slot; since 2.18.0 the `ContextualActivityTypeProviderInterface` id does,
+ *   and wins when both are defined.
  * - `entries.require_allocation: true` with `entries.allow_without_task: true` and no subject provider fails the build: a
  *   timer without a task could never be allocated, so every interactive stop of one would be refused.
  *
@@ -50,7 +52,10 @@ final class TimeSubjectProvidersPass implements CompilerPassInterface
      */
     public function process(ContainerBuilder $container): void
     {
-        if ($container->hasAlias(ActivityTypeProviderInterface::class) || $container->hasDefinition(ActivityTypeProviderInterface::class)) {
+        // Since 2.18.0 (Beacon #810): the contextual interface first, so a service that implements both gets the person.
+        if ($container->hasAlias(ContextualActivityTypeProviderInterface::class) || $container->hasDefinition(ContextualActivityTypeProviderInterface::class)) {
+            $container->setAlias(self::ACTIVITY_TYPES_SLOT, ContextualActivityTypeProviderInterface::class)->setPublic(false);
+        } elseif ($container->hasAlias(ActivityTypeProviderInterface::class) || $container->hasDefinition(ActivityTypeProviderInterface::class)) {
             $container->setAlias(self::ACTIVITY_TYPES_SLOT, ActivityTypeProviderInterface::class)->setPublic(false);
         }
         if (!$container->hasDefinition(TimeSubjectRegistry::class)) {

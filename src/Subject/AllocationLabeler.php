@@ -61,7 +61,7 @@ final readonly class AllocationLabeler
         $types = [];
         if ($this->activityTypes->isEnabled()) {
             foreach ($scopes as $scopeKey => $_) {
-                $types[(string) $scopeKey] = $this->activityTypes->listFor((string) $scopeKey);
+                $types[(string) $scopeKey] = $this->activityTypes->listForPerson($viewer, (string) $scopeKey);
             }
         }
 

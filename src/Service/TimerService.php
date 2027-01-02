@@ -512,7 +512,7 @@ final readonly class TimerService
         $changes = $key !== null && $patch->changesActivityTypeOf($timer->getActivityTypeKey());
         if ($key !== null && ($changes || $this->allocations->activityTypes()->isEnabled())) {
             $scope = $scope === false ? $this->timerScopeKey($user, $timer) : $scope;
-            $types = $this->allocations->activityTypes()->listFor($scope);
+            $types = $this->allocations->activityTypes()->listForPerson($user, $scope);
             if ($changes) {
                 $this->allocations->activityType($scope, $key, $types);
             }
@@ -1342,7 +1342,7 @@ final readonly class TimerService
         $interactive    = $stop['interactive'] ?? false;
         if ($types === null && $timer->getActivityTypeKey() !== null && $this->allocations->activityTypes()->isEnabled()) {
             // Since 2.1.0: the scope's activity types, read before the lock, give the entry its billable default (Q-TS-9).
-            $types = $this->allocations->activityTypes()->listFor($this->timerScopeKey($user, $timer));
+            $types = $this->allocations->activityTypes()->listForPerson($user, $this->timerScopeKey($user, $timer));
         }
         $allocations = $this->allocations;
         // Since 1.27.0 (Beacon spec 239): the entry is built from the timer as read under the delete's lock, so a task
@@ -1693,7 +1693,7 @@ final readonly class TimerService
         $reassigned->assignScopeKey($targetScope);
         $reassigned->allocate($allocation->subject, $allocation->activityTypeKey);
         $reassigned->markOrigin($this->channelOf($timer), false); // the service-account mark is set by closeTimer()
-        $this->applyBillableDefault($reassigned, $allocation->activityTypeKey === null ? null : $this->allocations->activityTypes()->listFor($targetScope)->find($allocation->activityTypeKey));
+        $this->applyBillableDefault($reassigned, $allocation->activityTypeKey === null ? null : $this->allocations->activityTypes()->listForPerson($user, $targetScope)->find($allocation->activityTypeKey));
         $hasOwnEntry = $from > $timer->getStartedAt();
 
         $entry = $this->closeTimer($user, $timer, $from, null, null, [$reassigned], $hasOwnEntry);

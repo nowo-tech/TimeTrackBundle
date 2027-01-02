@@ -19,11 +19,24 @@ final readonly class ClientApiPrincipal
      * Pairs the user with the token.
      *
      * @param string|null $contextKey Since 2.2.0: the tenant context the request named and the host policy allowed (null = none)
+     * @param list<string>|null $scopes Since 2.18.0: the effective scopes of this request (null = the token's stored scopes)
      */
     public function __construct(
         public UserInterface $user,
         public ClientToken $token,
         public ?string $contextKey = null,
+        public ?array $scopes = null,
     ) {
+    }
+
+    /**
+     * Since 2.18.0 (Beacon #797): the scope values this request may use — the effective list the guard worked out, else
+     * the token's stored scopes.
+     *
+     * @return list<string>
+     */
+    public function scopeValues(): array
+    {
+        return $this->scopes ?? $this->token->getScopeValues();
     }
 }

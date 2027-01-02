@@ -72,6 +72,8 @@ device:
   scopes: "Permissions"
   scope_monitoring_write: "Activity monitoring (monitoring:write)"
   scope_monitoring_write_help: "Lets this device send the blurred screenshots, app time and activity level your organisation's monitoring policy lists, only while your own timer runs. Approve only if you have read the monitoring notice."
+  scope_identity_read: "Know who you are (name, e-mail, language)"
+  scope_identity_read_help: "Lets this device show who is signed in. It opens none of your time data: no timer, entries, timesheets or working hours."
   requested_at: "Requested at"
   requested_from: "Requested from (network)"
   expires: "Expires"
