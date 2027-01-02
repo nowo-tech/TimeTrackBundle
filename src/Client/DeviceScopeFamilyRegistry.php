@@ -37,8 +37,9 @@ final readonly class DeviceScopeFamilyRegistry
 
     /**
      * @param iterable<DeviceScopeFamilyProviderInterface> $providers The tagged providers
+     * @param bool $identityScope Since 2.18.0: `client_api.identity_scope.enabled` (the `time` family registers `identity:read`)
      */
-    public function __construct(private iterable $providers = [])
+    public function __construct(private iterable $providers = [], private bool $identityScope = false)
     {
     }
 
@@ -53,9 +54,10 @@ final readonly class DeviceScopeFamilyRegistry
      */
     public function all(): array
     {
-        $time     = self::timeFamily();
+        $time     = self::timeFamily($this->identityScope);
         $families = [DeviceScopeFamily::TIME => $time];
-        $owners   = array_fill_keys($time->scopeValues(), DeviceScopeFamily::TIME);
+        // Since 2.18.0: `identity:read` stays the bundle's, registered or not.
+        $owners = array_fill_keys([...$time->scopeValues(), ClientScope::IdentityRead->value], DeviceScopeFamily::TIME);
         foreach ($this->providers as $provider) {
             foreach ($provider->scopeFamilies() as $family) {
                 // @phpstan-ignore instanceof.alwaysTrue (a host provider may break its own phpdoc)
@@ -219,13 +221,17 @@ final readonly class DeviceScopeFamilyRegistry
     }
 
     /**
-     * The bundle's `time` family: every {@see ClientScope} case.
+     * The bundle's `time` family: every {@see ClientScope} case (since 2.18.0 `identity:read` only with `$identityScope`).
+     *
+     * @param bool $identityScope Since 2.18.0: `client_api.identity_scope.enabled`
      */
-    public static function timeFamily(): DeviceScopeFamily
+    public static function timeFamily(bool $identityScope = false): DeviceScopeFamily
     {
         $scopes = [];
         foreach (ClientScope::cases() as $scope) {
-            $scopes[$scope->value] = $scope->value;
+            if ($scope !== ClientScope::IdentityRead || $identityScope) {
+                $scopes[$scope->value] = $scope->value;
+            }
         }
 
         return new DeviceScopeFamily(DeviceScopeFamily::TIME, self::TIME_LABEL, $scopes);

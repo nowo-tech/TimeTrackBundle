@@ -47,6 +47,13 @@ enum ClientScope: string
      * discard. Explicit grant only, never a default: request it in the device flow when `GET me.monitoring` is present.
      */
     case MonitoringWrite = 'monitoring:write';
+    /**
+     * Since 2.18.0 (Beacon #797, desktop identity token): opens the identity routes only (`GET me`, `GET me/capabilities`,
+     * `POST device/exchange`, `POST device/code` with a Bearer, `POST logout`, the updater), never a time-data route.
+     * Never a default, never granted by a password login, granted to `desktop` clients only and only while
+     * `client_api.identity_scope.enabled` is true; on a token with time-data scopes it is implied, not listed.
+     */
+    case IdentityRead = 'identity:read';
 
     /**
      * Every scope.
@@ -127,7 +134,8 @@ enum ClientScope: string
 
     /**
      * Since 1.26 (Beacon Q5): the scopes a password login (app password, `POST login`) may grant — the list without
-     * `monitoring:write`, which only the device flow (the user's explicit approval on the consent page) can grant.
+     * `monitoring:write`, which only the device flow (the user's explicit approval on the consent page) can grant, and
+     * since 2.18.0 without `identity:read`.
      *
      * @param list<self> $scopes
      *
@@ -135,7 +143,32 @@ enum ClientScope: string
      */
     public static function grantableByPassword(array $scopes): array
     {
-        return array_values(array_filter($scopes, static fn (self $scope): bool => $scope !== self::MonitoringWrite));
+        // Since 2.18.0 also without `identity:read`: a password login never issues an identity token.
+        return array_values(array_filter($scopes, static fn (self $scope): bool => $scope !== self::MonitoringWrite && $scope !== self::IdentityRead));
+    }
+
+    /**
+     * Since 2.18.0: whether a scope value opens time data (every scope but `identity:read`).
+     */
+    public static function isDataValue(string $scope): bool
+    {
+        return $scope !== self::IdentityRead->value;
+    }
+
+    /**
+     * Since 2.18.0: whether a list of scope values holds at least one time-data scope ({@see self::isDataValue()}).
+     *
+     * @param list<string> $scopes
+     */
+    public static function holdsDataValue(array $scopes): bool
+    {
+        foreach ($scopes as $scope) {
+            if (self::isDataValue($scope)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

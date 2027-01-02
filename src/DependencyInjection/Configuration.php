@@ -1312,6 +1312,13 @@ final class Configuration implements ConfigurationInterface
     {
         $clientApi
             ->children()
+                ->arrayNode('identity_scope')
+                    ->info('Since 2.18.0 (Beacon #797): the identity:read scope of the time family and the effective scopes of time tokens. On: a desktop client whose person may not track time (or holds none of the time scopes asked) gets a time token with identity:read alone, which opens GET me, GET me/capabilities, POST device/exchange, POST device/code with a Bearer, POST logout and the updater, and every time-data route answers 403 insufficient_scope; the scopes of each time request are approved ∩ ClientEffectiveScopesInterface. Off (default): identity:read is never granted, listed or accepted (2.17 behaviour).')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->booleanNode('enabled')->info('Default false: identity:read is never granted.')->defaultFalse()->end()
+                    ->end()
+                ->end()
                 ->arrayNode('capabilities')
                     ->info('Since 2.4.0: the client modules (scope families) a person may use, from a host ClientCapabilitiesProviderInterface asked before granting a family (device flow, password login), on every client API request of a family token (403 module_forbidden) and by GET me/capabilities. Off without a provider: every registered family is granted and usable (2.3 behaviour).')
                     ->addDefaultsIfNotSet()

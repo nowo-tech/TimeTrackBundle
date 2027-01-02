@@ -8,6 +8,7 @@ use Doctrine\Bundle\DoctrineBundle\DependencyInjection\Configuration as Doctrine
 use Doctrine\Bundle\DoctrineBundle\DoctrineBundle;
 use Nowo\FormKitBundle\NowoFormKitBundle;
 use Nowo\TimeTrackBundle\Calendar\CalendarOAuthClients;
+use Nowo\TimeTrackBundle\Client\ClientEffectiveScopesInterface;
 use Nowo\TimeTrackBundle\Client\ClientScopeVisibilityInterface;
 use Nowo\TimeTrackBundle\DependencyInjection\Compiler\PrivateEntityManagerPass;
 use Nowo\TimeTrackBundle\Integration\ServiceAccountPolicyInterface;
@@ -15,6 +16,7 @@ use Nowo\TimeTrackBundle\Integration\TimeEntryBillableDefaultProviderInterface;
 use Nowo\TimeTrackBundle\Repository\MonitoringUploadIntentRepositoryInterface;
 use Nowo\TimeTrackBundle\Repository\TimeEntryRepositoryInterface;
 use Nowo\TimeTrackBundle\Subject\ActivityTypeProviderInterface;
+use Nowo\TimeTrackBundle\Subject\ContextualActivityTypeProviderInterface;
 use Nowo\TimeTrackBundle\Tests\Fixtures\DddHost\HostUser;
 use Nowo\TimeTrackBundle\Tests\Fixtures\FunctionalEntity\AppUser;
 use Nowo\TimeTrackBundle\Tests\Fixtures\HostTimer\HostTimerTestController;
@@ -266,6 +268,18 @@ final class FunctionalKernel extends Kernel implements CompilerPassInterface
             } else {
                 $container->services()->defaults()->autowire()->autoconfigure()
                     ->load($namespace, __DIR__ . '/../Fixtures/' . $path . '/*');
+                if ($this->serviceFixture === 'ActivityTypeContext/Contextual') {
+                    // Since 2.18.0 (Beacon #810): the host aliases the contextual port to its service.
+                    $container->services()->alias(ContextualActivityTypeProviderInterface::class, $namespace . 'PersonActivityTypeProvider');
+                }
+                if ($this->serviceFixture === 'ActivityTypeContext/SessionOnly') {
+                    $container->services()->alias(ActivityTypeProviderInterface::class, $namespace . 'SessionActivityTypeProvider');
+                }
+                if ($this->serviceFixture === 'IdentityScope/Host') {
+                    // Since 2.18.0 (Beacon #797): one host service behind both ports (the bundle's aliases lose).
+                    $container->services()->alias(ClientScopeVisibilityInterface::class, $namespace . 'RoleDirectory');
+                    $container->services()->alias(ClientEffectiveScopesInterface::class, $namespace . 'RoleDirectory');
+                }
                 if ($this->serviceFixture === 'DeviceExchange/ScopeVisibility') {
                     // Since 2.16.0: the host aliases the port to its service, as USAGE tells (the bundle's alias loses).
                     $container->services()->alias(ClientScopeVisibilityInterface::class, $namespace . 'HookScopeVisibility');

@@ -11,6 +11,7 @@ use Doctrine\DBAL\Exception\DeadlockException;
 use Nowo\TimeTrackBundle\Client\AllowAllClientScopeVisibility;
 use Nowo\TimeTrackBundle\Client\ClientAccountChecker;
 use Nowo\TimeTrackBundle\Client\ClientAuthenticatorInterface;
+use Nowo\TimeTrackBundle\Client\ClientAuthResult;
 use Nowo\TimeTrackBundle\Client\ClientCapabilitiesResolver;
 use Nowo\TimeTrackBundle\Client\ClientScopeVisibilityInterface;
 use Nowo\TimeTrackBundle\Client\ConfigDeviceScopeFamilyProvider;
@@ -19,6 +20,7 @@ use Nowo\TimeTrackBundle\Client\DeviceScopeRequest;
 use Nowo\TimeTrackBundle\Dto\DeviceCodeGrant;
 use Nowo\TimeTrackBundle\Entity\DeviceAuthorization;
 use Nowo\TimeTrackBundle\Enum\ClientApiAuditAction;
+use Nowo\TimeTrackBundle\Enum\ClientScope;
 use Nowo\TimeTrackBundle\Enum\ClientType;
 use Nowo\TimeTrackBundle\Enum\DeviceAuthorizationStatus;
 use Nowo\TimeTrackBundle\Event\ClientApiEvent;
@@ -195,6 +197,33 @@ final class ClientScopeVisibilityTest extends TestCase
         $multi->narrowScopes('time', []);
         self::assertSame([], $multi->getScopeValues());
         self::assertSame([['time', []], ['chat', ['chat:support']]], $this->families($multi->getOfferedFamilies()));
+    }
+
+    /** Since 2.18.0 (Beacon #797): an identity grant replaces the time scopes of a single or a multi-family request. */
+    public function testNarrowToIdentityReplacesTheTimeScopesOnly(): void
+    {
+        $single = new DeviceAuthorization('d', 'u', ClientType::Desktop, 'x', ['timer:read', 'timer:write'], new DateTimeImmutable('+1 hour'), new DateTimeImmutable());
+        $single->narrowToIdentity('chat', 'identity:read');
+        self::assertSame(['timer:read', 'timer:write'], $single->getScopeValues(), 'another family leaves it alone');
+        $single->narrowToIdentity('time', 'identity:read');
+        self::assertSame(['identity:read'], $single->getScopeValues());
+
+        $multi = new DeviceAuthorization('d2', 'u2', ClientType::Desktop, 'x', ['timer:read'], new DateTimeImmutable('+1 hour'), new DateTimeImmutable());
+        $multi->offerFamilies([$this->time(), $this->chat()]);
+        $multi->narrowToIdentity('time', 'identity:read');
+        self::assertSame(['identity:read'], $multi->getScopeValues());
+        self::assertSame([['time', ['identity:read']], ['chat', ['chat:read', 'chat:support']]], $this->families($multi->getOfferedFamilies()));
+    }
+
+    /** Since 2.18.0 (Beacon #797): a password login never issues a token holding `identity:read` alone, nor an empty one. */
+    public function testAPasswordLoginNeverIssuesAnIdentityToken(): void
+    {
+        $auth = $this->stack->authService;
+        self::assertNull($auth->passwordScopes($this->user, ClientAuthResult::success($this->user, null, ['identity:read'])));
+        $mixed = $auth->passwordScopes($this->user, ClientAuthResult::success($this->user, null, ['identity:read', 'timer:read']));
+        self::assertIsArray($mixed);
+        self::assertContains(ClientScope::TimerRead, $mixed);
+        self::assertNotContains(ClientScope::IdentityRead, $mixed);
     }
 
     /** Audit ZPK-1: a database failure of the hook reaches the transaction runner; nothing is logged as "hidden". */

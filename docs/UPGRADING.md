@@ -3,6 +3,8 @@
 ## Table of contents
 
 - [Unreleased](#unreleased)
+  - [Activity types per person](#activity-types-per-person)
+  - [Desktop identity scope](#desktop-identity-scope)
 - [To 2.17.2](#to-2172)
 - [To 2.17.1](#to-2171)
 - [To 2.17.0](#to-2170)
@@ -162,6 +164,86 @@
   - [Twig-CS-Fixer (maintainers)](#twig-cs-fixer-maintainers)
 
 ## Unreleased
+
+From **2.17.2**. No database schema change; nothing changes until you set `client_api.identity_scope.enabled: true` or
+alias `ContextualActivityTypeProviderInterface`.
+
+```bash
+composer update nowo-tech/time-track-bundle
+```
+
+### Activity types per person
+
+**Implement `Subject\ContextualActivityTypeProviderInterface` before you turn `entries.require_activity_type` on for
+Bearer clients** (the desktop app, the browser extension). The client API checks the Bearer token itself and sets no
+security token, so a 2.1 `ActivityTypeProviderInterface` that reads the person from `Security`, the token storage, the
+session or the request stack finds none there: `GET activity-types` answers `[]`, every `activityTypeKey` is
+`activity_type_unknown`, and with `require_activity_type` an interactive stop can never succeed from a client.
+
+```php
+use Nowo\TimeTrackBundle\Subject\ActivityTypeList;
+use Nowo\TimeTrackBundle\Subject\ContextualActivityTypeProviderInterface;
+use Nowo\TimeTrackBundle\Subject\TimeSubjectContext;
+
+final readonly class OrganizationActivityTypes implements ContextualActivityTypeProviderInterface
+{
+    public function activityTypesFor(string $scopeKey, TimeSubjectContext $context): ActivityTypeList
+    {
+        $user = $context->actor->user(); // your user (null when only an id is known: look it up by $context->actor->id)
+        // … the types of that person's organization
+    }
+}
+```
+
+```yaml
+services:
+    Nowo\TimeTrackBundle\Subject\ContextualActivityTypeProviderInterface: '@App\TimeTrack\OrganizationActivityTypes'
+```
+
+- The person is the token's on the client API, the signed-in one on the web, the owner of the time on writes. A call
+  without a person gets no type. Keep the 2.1 alias or drop it: the contextual one wins when both are set.
+- One class may implement both interfaces with `activityTypesFor(string $scopeKey, ?TimeSubjectContext $context = null)`.
+- Host code that calls `AllocationGuard::activityType()` or `ActivityTypeCatalog::listFor()` itself (both internal)
+  passes the owner (`$owner`) or a `TimeSubjectContext`, or calls `listForPerson()`.
+
+### Desktop identity scope
+
+Opt-in (`client_api.identity_scope.enabled`, default `false`). Before you turn it on:
+
+1. Let the person hold `identity:read` in your `ClientScopeVisibilityInterface` (an active account, your own instance
+   switch): the bundle grants it only where your visibility says so.
+2. Alias `Client\ClientEffectiveScopesInterface` to a service that answers, on every request of a time token, which of
+   the approved scopes the person may still hold (the web's checks, read-only, cheap). Without one every approved scope
+   stays effective (2.17) and a member who loses time tracking gets `403 module_forbidden`, not identity.
+3. Ship clients that treat `403 insufficient_scope` on a time-data route as "hide Time", not as a sign-out; `GET
+   me/capabilities` with `modules.time: true` and a token lacking `timer:read` means "approve again".
+
+What changes with it on: a viewer's desktop gets `["identity:read"]` in the `time` family; `GET me` / `me/capabilities`
+answer the effective `scopes`; for desktop tokens `GET me.features` follow the scopes; `grantableScopes.time` lists
+`identity:read`. Members' lists, the browser extension and `POST login` are unchanged. Turning it off again revokes
+nothing: identity-only tokens then answer `403 module_forbidden` on `GET me` and `403 insufficient_scope` elsewhere until
+they expire.
+
+**Fail-closed rules** (where the contract leaves a choice open, the bundle grants less):
+
+1. `identity:read` is granted only when the client is known to be `desktop`: `grantableFamilies()`,
+   `grantRefusal()` and `visibleScopesOf()` called without a `ClientType` never grant it.
+2. With the default `AllowAllClientScopeVisibility` the scope counts as visible: hide it in your own
+   `ClientScopeVisibilityInterface` wherever your instance switch is off.
+3. A failing `ClientEffectiveScopesInterface` leaves the request no time-data scope: a desktop token keeps
+   `["identity:read"]`, an extension token `[]`.
+4. `GET me.features` follow the scopes for desktop tokens only.
+5. Turning the option off revokes nothing: identity-only tokens answer `403 module_forbidden` on `GET me` and
+   `403 insufficient_scope` elsewhere until they expire.
+6. A member who lost time tracking between Approve and the token fetch gets an identity-only token.
+7. A viewer who becomes a member keeps `["identity:read"]` until they approve again: the port can only narrow the
+   approved scopes, never widen them.
+
+Code that builds the services itself: `ClientApiGuard`, `DeviceAuthorizationService` and
+`TimeTrackClientApiController` take an optional last argument `IdentityScopePolicy $identityScopes`;
+`DeviceScopeFamilyRegistry` an optional `bool $identityScope`; `CheckAllocationCommand` an optional `string
+$userClass`. `ClientScope::all()` has one more case (`identity:read`): code that lists it for people should skip it while
+the option is off.
 
 ## To 2.17.2
 

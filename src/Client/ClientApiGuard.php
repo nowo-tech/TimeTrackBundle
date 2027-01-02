@@ -15,6 +15,7 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Security\Core\User\UserInterface;
 
+use function in_array;
 use function is_string;
 use function sprintf;
 use function str_starts_with;
@@ -34,6 +35,12 @@ use function trim;
  * Since 2.4.0 (Beacon spec 262 block B), with a host {@see ClientCapabilitiesProviderInterface}, a last check asks
  * whether the person may still use the token's module (scope family) in the request's context: refused, the request
  * answers `403 module_forbidden` (`module` = the family) and the token stays valid.
+ *
+ * Since 2.18.0 (Beacon #797), with `client_api.identity_scope.enabled`, the scope check of a `time` token reads its
+ * **effective** scopes ({@see IdentityScopePolicy::effectiveScopes()}: approved ∩ allowed now, or `identity:read`
+ * alone), still before the module check, so a token without the route's scope answers `403 insufficient_scope`, never
+ * `module_forbidden`. The identity routes ({@see self::authenticateIdentity()}) skip the module check for a token whose
+ * effective list is `["identity:read"]`.
  */
 final readonly class ClientApiGuard
 {
@@ -43,6 +50,8 @@ final readonly class ClientApiGuard
 
     private UpdateCredentialStateInterface $updateCredentialState;
 
+    private IdentityScopePolicy $identityScopes;
+
     /**
      * Receives the collaborators of the checks.
      *
@@ -50,6 +59,7 @@ final readonly class ClientApiGuard
      * @param ClientCapabilitiesResolver|null $capabilities Since 2.4.0: the module check (null = off, every family usable)
      * @param DesktopUpdateCredentials|null $updateCredentials Since 2.12.0: the desktop update credentials of {@see self::authenticateUpdater()} (null = refused)
      * @param UpdateCredentialStateInterface|null $updateCredentialState Since 2.12.0: the host check of an update credential (null = {@see AllowAllUpdateCredentialState})
+     * @param IdentityScopePolicy|null $identityScopes Since 2.18.0: the effective scopes and the identity scope (null = off)
      */
     public function __construct(
         private ClientAuthService $authService,
@@ -63,7 +73,9 @@ final readonly class ClientApiGuard
         ?ClientCapabilitiesResolver $capabilities = null,
         private ?DesktopUpdateCredentials $updateCredentials = null,
         ?UpdateCredentialStateInterface $updateCredentialState = null,
+        ?IdentityScopePolicy $identityScopes = null,
     ) {
+        $this->identityScopes        = $identityScopes ?? new IdentityScopePolicy();
         $this->contexts              = $contexts ?? new ClientContextResolver();
         $this->capabilities          = $capabilities ?? new ClientCapabilitiesResolver();
         $this->updateCredentialState = $updateCredentialState ?? new AllowAllUpdateCredentialState();
@@ -96,13 +108,21 @@ final readonly class ClientApiGuard
             $scope?->value,
             $this->contextHeader($request),
         );
-        if ($check->token instanceof ClientToken && $check->user instanceof UserInterface) {
-            $request->attributes->set(CurrentClientContext::ATTRIBUTE, $check->contextKey);
 
-            return new ClientApiPrincipal($check->user, $check->token, $check->contextKey);
-        }
+        return $this->principalOrError($request, $check);
+    }
 
-        return $this->errorResponse($request, $check);
+    /**
+     * Since 2.18.0 (Beacon #797): authenticates a request of an **identity route** of the time API (`GET me`, `POST
+     * device/exchange`): the checks of {@see self::authenticate()} without a required scope, except that the module check
+     * is skipped for a `time` token whose effective list is `["identity:read"]` (only while
+     * `client_api.identity_scope.enabled` is true). Every other token keeps the module check, as before.
+     */
+    public function authenticateIdentity(Request $request): ClientApiPrincipal|Response
+    {
+        $check = $this->run(self::bearerToken($request), $request->getClientIp(), DeviceScopeFamily::TIME, null, $this->contextHeader($request), true, true);
+
+        return $this->principalOrError($request, $check);
     }
 
     /**
@@ -113,10 +133,20 @@ final readonly class ClientApiGuard
     public function authenticateAnyFamily(Request $request): ClientApiPrincipal|Response
     {
         $check = $this->run(self::bearerToken($request), $request->getClientIp(), null, null, $this->contextHeader($request), false);
+
+        return $this->principalOrError($request, $check);
+    }
+
+    /**
+     * The principal of a passed check (the context set as the {@see CurrentClientContext::ATTRIBUTE} request attribute),
+     * or the error response.
+     */
+    private function principalOrError(Request $request, ClientTokenCheck $check): ClientApiPrincipal|Response
+    {
         if ($check->token instanceof ClientToken && $check->user instanceof UserInterface) {
             $request->attributes->set(CurrentClientContext::ATTRIBUTE, $check->contextKey);
 
-            return new ClientApiPrincipal($check->user, $check->token, $check->contextKey);
+            return new ClientApiPrincipal($check->user, $check->token, $check->contextKey, $check->scopes);
         }
 
         return $this->errorResponse($request, $check);
@@ -217,9 +247,9 @@ final readonly class ClientApiGuard
 
     /**
      * Since 2.4.0: the token checks; `$scopeFamily` null accepts a token of any registered family, `$moduleCheck` asks the
-     * capabilities provider last.
+     * capabilities provider last. Since 2.18.0 `$identityRoute` skips it for an identity-only `time` token.
      */
-    private function run(?string $plainToken, ?string $clientIp, ?string $scopeFamily, ?string $scope, ?string $requestedContext, bool $moduleCheck): ClientTokenCheck
+    private function run(?string $plainToken, ?string $clientIp, ?string $scopeFamily, ?string $scope, ?string $requestedContext, bool $moduleCheck, bool $identityRoute = false): ClientTokenCheck
     {
         $retry = $this->hitIp($clientIp, false);
         if ($retry > 0) {
@@ -277,7 +307,10 @@ final readonly class ClientApiGuard
             return ClientTokenCheck::refused('insufficient_scope', 0, $scope ?? $scopeFamily, $token);
         }
 
-        if ($scope !== null && !$token->hasScopeValue($scope)) {
+        // Since 2.18.0 (Beacon #797, C-6): the effective scopes of this request (the stored ones while the identity scope
+        // is off, or for another family), checked before the context and the module.
+        $effective = $this->identityScopes->effectiveScopes($token, $user);
+        if ($scope !== null && !in_array($scope, $effective, true)) {
             $this->auditor->denied('insufficient_scope', $token, $clientIp);
 
             return ClientTokenCheck::refused('insufficient_scope', 0, $scope, $token);
@@ -291,6 +324,8 @@ final readonly class ClientApiGuard
         }
 
         // Since 2.4.0 (Beacon spec 262): the person may still use the module, in this context (the token stays valid).
+        // Since 2.18.0 (Beacon #797): an identity route takes an identity-only token without the module check.
+        $moduleCheck = $moduleCheck && (!$identityRoute || !$this->identityScopes->isIdentityOnly($effective));
         if ($moduleCheck && $this->capabilities->isEnforced() && !$this->capabilities->canUseInRequest($user, $scopeFamily, $contextKey)) {
             $this->auditor->denied(ClientCapabilitiesResolver::MODULE_FORBIDDEN, $token, $clientIp);
 
@@ -305,7 +340,7 @@ final readonly class ClientApiGuard
             $this->authService->slideExpiry($token);
         }
 
-        return ClientTokenCheck::passed($token, $user, $contextKey);
+        return ClientTokenCheck::passed($token, $user, $contextKey, $effective);
     }
 
     /**

@@ -221,6 +221,11 @@ final readonly class TimeTrackPages
     public function deviceConfirmPage(DeviceAuthorization $authorization, FormView $approveForm, FormView $denyForm, ?array $visibleScopes = null): ShowPage
     {
         $scopes = $visibleScopes === null ? $authorization->getScopeValues() : array_values(array_filter($authorization->getScopeValues(), static fn (string $scope): bool => in_array($scope, $visibleScopes, true)));
+        // Since 2.18.0 (Beacon #797): a desktop that may only learn who the person is gets `identity:read` in place of
+        // the time scopes it asked for (DeviceAuthorizationService::visibleScopesOf()).
+        if ($visibleScopes === [ClientScope::IdentityRead->value]) {
+            $scopes = $visibleScopes;
+        }
 
         return new ShowPage(
             new PageHeader(
@@ -241,6 +246,8 @@ final readonly class TimeTrackPages
                 new DetailItem(self::label('device.scopes'), implode(', ', $this->scopeLabels($authorization, $scopes))),
                 // Since 1.26 (audit PM-L9): the most sensitive scope is spelled out (since 2.16.0 only when visible).
                 ...($authorization->getScopeFamily() === DeviceScopeFamily::TIME && in_array(ClientScope::MonitoringWrite->value, $scopes, true) ? [new DetailItem(self::label('device.scope_monitoring_write'), self::label('device.scope_monitoring_write_help'))] : []),
+                // Since 2.18.0 (Beacon #797): the identity scope in plain words.
+                ...($authorization->getScopeFamily() === DeviceScopeFamily::TIME && in_array(ClientScope::IdentityRead->value, $scopes, true) ? [new DetailItem(self::label('device.scope_identity_read'), self::label('device.scope_identity_read_help'))] : []),
                 new DetailItem(self::label('device.requested_at'), $authorization->getCreatedAt()->format('Y-m-d H:i')),
                 new DetailItem(self::label('device.requested_from'), $authorization->getIpPrefix() ?? '—'),
                 new DetailItem(self::label('device.expires'), $authorization->getExpiresAt()->format('Y-m-d H:i')),

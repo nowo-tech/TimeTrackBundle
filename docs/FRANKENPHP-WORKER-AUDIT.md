@@ -10,6 +10,7 @@
 
 ## Table of contents
 
+- [Re-audit 2.18 (identity scope, activity types per person)](#re-audit-218-identity-scope-activity-types-per-person)
 - [Re-audit 2.17 (season in GET me, host application spec 324)](#re-audit-217-season-in-get-me-host-application-spec-324)
 - [Re-audit 2.4 (client capabilities, host application spec 262)](#re-audit-24-client-capabilities-host-application-spec-262)
 - [Re-audit 2.2 (device-flow scope families, the desktop client BD-2)](#re-audit-22-device-flow-scope-families-the-desktop-client-bd-2)
@@ -40,6 +41,22 @@
   - [W-03 — Route loader keeps a `$loaded` flag (Info)](#w-03--route-loader-keeps-a-loaded-flag-info)
 - [Usage recommendations in worker mode](#usage-recommendations-in-worker-mode)
 - [Re-audit triggers](#re-audit-triggers)
+
+## Re-audit 2.18 (identity scope, activity types per person)
+
+- `IdentityScopePolicy` and `AllowAllClientEffectiveScopes` are `final readonly` with only collaborators and the
+  `client_api.identity_scope.enabled` literal. The effective scopes are computed on every request from the token and
+  the host port, and carried by the request's own `ClientTokenCheck` / `ClientApiPrincipal` (created per call), never
+  kept in a service, a static or a memo. `DeviceScopeFamilyRegistry` only gained the build-time `$identityScope` flag.
+- `ActivityTypeCatalog` gained no property: the person travels as an argument (`TimeSubjectContext`,
+  `listForPerson()`), never through a context service, so no request or user state can leak between requests of a
+  kept kernel. `CheckAllocationCommand` caches the types per run in a local variable only.
+- The host `ClientEffectiveScopesInterface` and `ContextualActivityTypeProviderInterface` services must keep no
+  per-user state in their properties (documented on both ports).
+- Tests: `ActivityTypeContextClientApiTest::testWorkerModeTwoPeopleTakingTurnsGetTheirOwnTypes` (kernel kept,
+  requests straight through `http_kernel` without the services resetter, two people for 10 rounds);
+  `DesktopIdentityTokenTest` (a member and a viewer on one kernel; role changes seen on the next request with the same
+  token).
 
 ## Re-audit 2.17 (season in GET me, host application spec 324)
 

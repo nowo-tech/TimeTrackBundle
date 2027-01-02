@@ -121,7 +121,7 @@ final readonly class TimeEntryOperations implements TimeEntryOperationsInterface
             $guard->assertSubject($user, $entry->getScopeKey(), $patch->subject, $entry->hasTask());
         }
         if ($patch->changesActivityTypeOf($entry->getActivityTypeKey()) && $patch->activityTypeKey !== null) {
-            $guard->activityType($entry->getScopeKey(), $patch->activityTypeKey);
+            $guard->activityType($entry->getScopeKey(), $patch->activityTypeKey, null, $user);
         }
 
         try {

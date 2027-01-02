@@ -11,10 +11,12 @@ use Nowo\TimeTrackBundle\Entity\TimeEntry;
 use Nowo\TimeTrackBundle\Subject\ActivityType;
 use Nowo\TimeTrackBundle\Subject\ActivityTypeCatalog;
 use Nowo\TimeTrackBundle\Subject\ActivityTypeList;
+use Nowo\TimeTrackBundle\Subject\ContextualActivityTypeProviderInterface;
 use Nowo\TimeTrackBundle\Subject\TimeSubjectRef;
 use Nowo\TimeTrackBundle\Subject\TimeSubjectRegistry;
 use Nowo\TimeTrackBundle\Timesheet\PeriodLockGuard;
 use Nowo\TimeTrackBundle\Timesheet\ScopeKeys;
+use Nowo\TimeTrackBundle\ValueObject\TimeTrackUserRef;
 use SortDirection;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
@@ -41,6 +43,9 @@ use function sprintf;
  * scope read. Also counts the allocated entries that sit in a locked or submitted period (Q-TS-15: back-filling them is
  * allowed, approvers may want to know). Exits non-zero on findings so a host can run it in CI or after its migration.
  * Writes nothing.
+ *
+ * Since 2.18.0, with a {@see ContextualActivityTypeProviderInterface}, the activity types
+ * of a row are those its owner sees (a reference by the owner's id and `user_class`), read once per owner and scope.
  */
 #[AsCommand(
     name: 'nowo:time-track:entries:check-allocation',
@@ -60,12 +65,14 @@ final class CheckAllocationCommand extends Command
     /**
      * @param EntityManagerInterface $entityManager The bundle's entity manager (private or `database.entity_manager`)
      * @param PeriodLockGuard|null $lockGuard Counts allocated entries in locked or submitted periods (null = timesheets off)
+     * @param string $userClass Since 2.18.0: `user_class`, the class of the owner references a contextual activity type provider gets
      */
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly TimeSubjectRegistry $subjects,
         private readonly ActivityTypeCatalog $activityTypes,
         private readonly ?PeriodLockGuard $lockGuard = null,
+        private readonly string $userClass = '',
     ) {
         parent::__construct();
     }
@@ -194,8 +201,12 @@ final class CheckAllocationCommand extends Command
             if (!ActivityType::isKey($key)) {
                 $codes[] = self::MALFORMED_KEY;
             } else {
-                $types[$scope ?? ''] ??= $this->activityTypes->listFor($scope);
-                $found = $types[$scope ?? '']->find($key);
+                $owner = is_scalar($row['userId']) ? (string) $row['userId'] : '';
+                $cache = $this->activityTypes->isContextual() ? $owner . "\n" . ($scope ?? '') : ($scope ?? '');
+                $types[$cache] ??= $this->activityTypes->isContextual() && $owner !== '' && $this->userClass !== ''
+                    ? $this->activityTypes->listForPerson(TimeTrackUserRef::ofId($this->userClass, $owner), $scope)
+                    : $this->activityTypes->listFor($scope);
+                $found = $types[$cache]->find($key);
                 if (!$found instanceof ActivityType) {
                     $codes[] = self::UNKNOWN_KEY;
                 } elseif (!$found->active) {

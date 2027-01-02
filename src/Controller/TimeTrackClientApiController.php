@@ -32,6 +32,7 @@ use Nowo\TimeTrackBundle\Client\ConfigClientApiSettingsProvider;
 use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentials;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamily;
 use Nowo\TimeTrackBundle\Client\DeviceSessionCascade;
+use Nowo\TimeTrackBundle\Client\IdentityScopePolicy;
 use Nowo\TimeTrackBundle\Client\IdleCheckSettingsResolver;
 use Nowo\TimeTrackBundle\DependencyInjection\Configuration;
 use Nowo\TimeTrackBundle\Dto\ClampedTime;
@@ -85,6 +86,7 @@ use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Core\User\UserInterface;
 use Symfony\Contracts\Translation\TranslatorInterface;
 
+use function array_key_exists;
 use function array_map;
 use function array_replace;
 use function date_default_timezone_get;
@@ -194,6 +196,7 @@ final readonly class TimeTrackClientApiController
      * @param DesktopUpdateCredentials|null $updateCredentials Since 2.12.0: the desktop update credential of a desktop `login` and `POST updates/desktop/credential/revoke` (null = off)
      * @param ClientSeasonPresenter|null $season Since 2.17.0: `me.season` and `me.features.season` from `client_api.season.provider` (null = off: no keys)
      * @param string $defaultLocale Since 2.17.0: `%kernel.default_locale%`, the last fallback of the season locale
+     * @param IdentityScopePolicy|null $identityScopes Since 2.18.0 (Beacon #797): the effective scopes of `me` and `me/capabilities` and the features they gate (null = off)
      */
     // @phpstan-ignore constructor.unusedParameter, constructor.unusedParameter
     public function __construct(
@@ -229,6 +232,7 @@ final readonly class TimeTrackClientApiController
         private ?DesktopUpdateCredentials $updateCredentials = null,
         private ?ClientSeasonPresenter $season = null,
         private string $defaultLocale = 'en',
+        private ?IdentityScopePolicy $identityScopes = null,
     ) {
         $this->clock             = $clock ?? new NativeClock();
         $this->logger            = $logger ?? new NullLogger();
@@ -365,11 +369,22 @@ final readonly class TimeTrackClientApiController
      * `contexts` and `context` only with a `client_api.context.policy` (no keys otherwise), and (2.17.0, Beacon spec 324)
      * `features.season` and `season` only with a `client_api.season.provider` (no keys otherwise; `season` only while the
      * host has a valid one: {@see ClientSeasonPresenter}).
+     *
+     * Since 2.18.0 (Beacon #797, C-2 / C-4), with `client_api.identity_scope.enabled`: an identity route (an identity-only
+     * desktop token passes without the module check), `scopes` is the request's effective list, and for a desktop token
+     * each time feature is false unless the effective list holds its scope (`workday` ← `workday:read`, `balance` ←
+     * `balance:read`, `timesheets` ← `timesheet:read`, `meetings` ← `meetings:read`, `monitoring` ← `monitoring:write`,
+     * `manual_entries` ← `entries:write`, `calendar_suggestions` ← `suggestions:read`, the timer ones ← `timer:write`);
+     * with no time-data scope at all every time feature is false, `subjects` is empty, `timesheet` and `meetings` are null,
+     * there is no `monitoring` key and the links are null.
      */
     #[Route('/api/time-track/me', name: 'nowo_time_track_api_me', methods: ['GET', 'OPTIONS'])]
     public function me(Request $request): Response
     {
-        $principal = $this->authorize($request, null);
+        if ($request->isMethod('OPTIONS')) {
+            return $this->responseFactory->empty(Response::HTTP_NO_CONTENT, $request);
+        }
+        $principal = $this->guard->authenticateIdentity($request);
         if ($principal instanceof Response) {
             return $principal;
         }
@@ -380,7 +395,7 @@ final readonly class TimeTrackClientApiController
             'userId'       => UserIdResolver::getId($user),
             'identifier'   => $user->getUserIdentifier(),
             'displayName'  => $this->profileProvider->getDisplayName($user),
-            'scopes'       => ClientScope::values($principal->token->getScopes()),
+            'scopes'       => $principal->scopeValues(),
             'workingHours' => $workingHours,
             'locale'       => $this->userLocale($user),
             'daysOff'      => $this->daysOff($user, $workingHours['timezone'] ?? null),
@@ -437,6 +452,12 @@ final readonly class TimeTrackClientApiController
         if ($seasonEnabled) {
             $features['season'] = true;
         }
+        // Since 2.18.0 (Beacon #797, C-4): a desktop token's features follow its effective scopes.
+        $scoped = $this->identityScopes?->isEnabled() === true && $principal->token->getClientType() === ClientType::Desktop;
+        if ($scoped) {
+            $features = self::scopedFeatures($features, $principal->scopeValues());
+            $meetings = $features['meetings'] ? $meetings : null;
+        }
 
         $body['features'] = $features;
         $body['limits']   = [
@@ -444,14 +465,14 @@ final readonly class TimeTrackClientApiController
             'idle_check' => $idleCheck->limitsToArray(),
         ];
         // Since 1.13: the current period of the current scope (null without timesheets).
-        $body['timesheet'] = $this->workingTime?->timesheetSummary($user, $principal);
+        $body['timesheet'] = $scoped && !$features['timesheets'] ? null : $this->workingTime?->timesheetSummary($user, $principal);
         // Since 1.14: meeting sync state (null when off) and the host's Calendars page for the Connect button.
         $body['meetings'] = $meetings;
-        if ($monitoring !== null) {
+        if ($monitoring !== null && $features['monitoring']) {
             $body['monitoring'] = $monitoring;
         }
         $body['links'] = [
-            'calendars' => $this->meetings?->calendarsLink(),
+            'calendars' => $scoped && !$features['meetings'] ? null : $this->meetings?->calendarsLink(),
             // Since 1.19 (spec 198): the host's working-time page, only while the workday API is on for the user.
             'workingTime' => $features['workday'] ? $this->workingTime?->workingTimeLink() : null,
         ];
@@ -500,9 +521,10 @@ final readonly class TimeTrackClientApiController
         $resolver     = $this->capabilities ?? new ClientCapabilitiesResolver();
         $capabilities = $resolver->capabilitiesOf($principal->user, $principal->token->getScopeFamily(), $principal->contextKey);
         $body         = [
-            'userId'          => UserIdResolver::getId($principal->user),
-            'scopeFamily'     => $principal->token->getScopeFamily(),
-            'scopes'          => $principal->token->getScopeValues(),
+            'userId'      => UserIdResolver::getId($principal->user),
+            'scopeFamily' => $principal->token->getScopeFamily(),
+            // Since 2.18.0 (Beacon #797, C-3): the effective scopes of this request.
+            'scopes'          => $principal->scopeValues(),
             'context'         => $capabilities['context'],
             'modules'         => $capabilities['modules'],
             'grantableScopes' => (object) $capabilities['grantableScopes'],
@@ -983,6 +1005,38 @@ final readonly class TimeTrackClientApiController
     private function isArgumentless(ReflectionMethod $method): bool
     {
         return $method->isPublic() && !$method->isStatic() && $method->getNumberOfRequiredParameters() === 0;
+    }
+
+    /**
+     * Since 2.18.0 (Beacon #797, C-4): the `me` features of a desktop token, each false unless the effective scopes hold
+     * its scope; with no time-data scope every time feature is false and `subjects` is empty.
+     *
+     * @param array<string, mixed> $features
+     * @param list<string> $scopes The effective scopes
+     *
+     * @return array<string, mixed>
+     */
+    private static function scopedFeatures(array $features, array $scopes): array
+    {
+        $has   = static fn (ClientScope $scope): bool => in_array($scope->value, $scopes, true);
+        $timer = $has(ClientScope::TimerWrite);
+        foreach (['start_backdate', 'stop_backdate', 'idle_reassign', 'idle_check'] as $key) {
+            $features[$key] = $timer && $features[$key] === true;
+        }
+        // `leave` (only with a leave provider) mirrors `workday`; a key the body does not carry is never added.
+        foreach (['workday' => ClientScope::WorkdayRead, 'leave' => ClientScope::WorkdayRead, 'timesheets' => ClientScope::TimesheetRead, 'balance' => ClientScope::BalanceRead, 'calendar_suggestions' => ClientScope::SuggestionsRead, 'manual_entries' => ClientScope::EntriesWrite, 'meetings' => ClientScope::MeetingsRead, 'monitoring' => ClientScope::MonitoringWrite] as $key => $scope) {
+            if (array_key_exists($key, $features)) {
+                $features[$key] = $has($scope) && $features[$key] === true;
+            }
+        }
+        if (!ClientScope::holdsDataValue($scopes)) {
+            foreach (['task_effort', 'activityTypes', 'requireAllocation', 'requireActivityType'] as $key) {
+                $features[$key] = false;
+            }
+            $features['subjects'] = [];
+        }
+
+        return $features;
     }
 
     /**

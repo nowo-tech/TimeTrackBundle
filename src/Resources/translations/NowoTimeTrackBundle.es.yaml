@@ -72,6 +72,8 @@ device:
   scopes: "Permisos"
   scope_monitoring_write: "Monitorización de actividad (monitoring:write)"
   scope_monitoring_write_help: "Permite a este dispositivo enviar las capturas difuminadas, el tiempo por aplicación y el nivel de actividad que indique la política de monitorización de tu organización, solo mientras corre tu propio temporizador. Aprueba solo si has leído el aviso de monitorización."
+  scope_identity_read: "Saber quién eres (nombre, correo electrónico, idioma)"
+  scope_identity_read_help: "Permite a este dispositivo mostrar quién ha iniciado sesión. No abre ninguno de tus datos de tiempo: ni el temporizador, ni los registros, ni las hojas de horas, ni la jornada."
   requested_at: "Solicitado el"
   requested_from: "Solicitado desde (red)"
   expires: "Caduca"

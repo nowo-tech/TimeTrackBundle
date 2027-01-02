@@ -117,15 +117,17 @@ final readonly class AllocationGuard
      * The activity type a write sets, checked in the entry's scope.
      *
      * @param ActivityTypeList|null $types The scope's types when the caller already read them
+     * @param object|null $owner Since 2.18.0: the owner of the time, passed to a {@see ContextualActivityTypeProviderInterface} (null = no person: such a provider is not asked and the key is unknown)
      *
      * @throws TimeAllocationException `activity_type_unknown` or `activity_type_inactive`
      */
-    public function activityType(?string $scopeKey, string $key, ?ActivityTypeList $types = null): ActivityType
+    public function activityType(?string $scopeKey, string $key, ?ActivityTypeList $types = null, ?object $owner = null): ActivityType
     {
         if (!$this->activityTypes->isEnabled()) {
             throw new TimeAllocationException(TimeAllocationException::ACTIVITY_TYPE_UNKNOWN);
         }
-        $type = ($types ?? $this->activityTypes->listFor($scopeKey))->find($key);
+        $types ??= $owner !== null ? $this->activityTypes->listForPerson($owner, $scopeKey) : $this->activityTypes->listFor($scopeKey);
+        $type = $types->find($key);
         if (!$type instanceof ActivityType) {
             throw new TimeAllocationException(TimeAllocationException::ACTIVITY_TYPE_UNKNOWN);
         }
@@ -149,7 +151,7 @@ final readonly class AllocationGuard
         if ($allocation->subject instanceof TimeSubjectRef) {
             $this->assertSubject($owner, $scopeKey, $allocation->subject, $allocation->taskId !== null);
         }
-        $type = $allocation->activityTypeKey === null ? null : $this->activityType($scopeKey, $allocation->activityTypeKey);
+        $type = $allocation->activityTypeKey === null ? null : $this->activityType($scopeKey, $allocation->activityTypeKey, null, $owner);
         if ($interactive) {
             $this->assertRequirements($allocation->taskId !== null, $allocation->subject, $allocation->activityTypeKey);
         }

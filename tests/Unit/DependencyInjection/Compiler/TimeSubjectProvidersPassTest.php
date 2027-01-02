@@ -10,6 +10,7 @@ use App\TimeTrack\HostOtherClientSubjectProvider;
 use LogicException;
 use Nowo\TimeTrackBundle\DependencyInjection\Compiler\TimeSubjectProvidersPass;
 use Nowo\TimeTrackBundle\Subject\ActivityTypeProviderInterface;
+use Nowo\TimeTrackBundle\Subject\ContextualActivityTypeProviderInterface;
 use Nowo\TimeTrackBundle\Subject\EmptySubjectProviders;
 use Nowo\TimeTrackBundle\Subject\ScopeTimeSubjectProvider;
 use Nowo\TimeTrackBundle\Subject\TimeSubjectRegistry;
@@ -43,6 +44,24 @@ final class TimeSubjectProvidersPassTest extends TestCase
 
         self::assertSame(ActivityTypeProviderInterface::class, (string) $container->getAlias(TimeSubjectProvidersPass::ACTIVITY_TYPES_SLOT));
         self::assertFalse($container->getAlias(TimeSubjectProvidersPass::ACTIVITY_TYPES_SLOT)->isPublic());
+    }
+
+    /** Since 2.18.0 (Beacon #810): the contextual alias takes the slot, also when the 2.1 alias is set too. */
+    public function testTheContextualAliasWinsTheSlot(): void
+    {
+        $container = new ContainerBuilder();
+        $container->register('app.activity_types', stdClass::class);
+        $container->setAlias(ActivityTypeProviderInterface::class, 'app.activity_types');
+        $container->setAlias(ContextualActivityTypeProviderInterface::class, 'app.activity_types');
+
+        (new TimeSubjectProvidersPass())->process($container);
+
+        self::assertSame(ContextualActivityTypeProviderInterface::class, (string) $container->getAlias(TimeSubjectProvidersPass::ACTIVITY_TYPES_SLOT));
+
+        $alone = new ContainerBuilder();
+        $alone->register(ContextualActivityTypeProviderInterface::class, stdClass::class);
+        (new TimeSubjectProvidersPass())->process($alone);
+        self::assertSame(ContextualActivityTypeProviderInterface::class, (string) $alone->getAlias(TimeSubjectProvidersPass::ACTIVITY_TYPES_SLOT));
     }
 
     public function testAnActivityDefinitionAlsoFillsTheSlot(): void

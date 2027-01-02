@@ -269,7 +269,7 @@ final class TimeTrackManageController extends AbstractController
             return [];
         }
         $choices = [];
-        foreach ($guard->activityTypes()->listFor($this->timerService->scopeKeyOfTimer($user, $timer))->active() as $type) {
+        foreach ($guard->activityTypes()->listForPerson($user, $this->timerService->scopeKeyOfTimer($user, $timer))->active() as $type) {
             $choices[$type->label . ' (' . $type->key . ')'] = $type->key;
         }
 

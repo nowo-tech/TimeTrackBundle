@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+  - [Added (2.18.0, unreleased)](#added-2180-unreleased)
+  - [Fixed (2.18.0, unreleased)](#fixed-2180-unreleased)
+  - [Tests (2.18.0, unreleased)](#tests-2180-unreleased)
+  - [Documentation (2.18.0, unreleased)](#documentation-2180-unreleased)
 - [[2.17.2] - 2026-12-31](#2172---2026-12-31)
   - [Fixed](#fixed)
   - [Documentation](#documentation)
@@ -372,6 +376,66 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [Documentation](#documentation-13)
 
 ## [Unreleased]
+
+### Added (2.18.0, unreleased)
+
+- **Desktop identity token** (Beacon #797, D-20270101-26; contract `desktop-identity-token-contract.md` §9.1), off
+  unless the new `client_api.identity_scope.enabled` is true:
+  - `Enum\ClientScope::IdentityRead` (`identity:read`): never a default, never granted by a password login
+    (`ClientScope::grantableByPassword()` drops it, and a login left with nothing else is refused), granted to `desktop`
+    clients only. On a token with time-data scopes it is implied, never listed (members' lists are unchanged).
+  - The device flow grants the `time` family to a desktop whose person may not track time (the capabilities provider
+    refuses `time`) when the host's `ClientScopeVisibilityInterface` lets them hold `identity:read`: the token then holds
+    `["identity:read"]` alone, also when the device did not ask for it. `DeviceAuthorizationService::grantableFamilies()`,
+    `grantRefusal()` and `visibleScopesOf()` take an optional `?ClientType $clientType` (no client type = no identity
+    grant); the approval page shows "Know who you are (name, e-mail, language)".
+  - New host port `Client\ClientEffectiveScopesInterface::effectiveScopes(string $userId, string $clientType, array
+    $approvedScopes): array`, asked on every request of a `time` token (default `AllowAllClientEffectiveScopes`): the
+    request's scopes are *approved ∩ your answer*, and a desktop token with no time-data scope left keeps
+    `["identity:read"]`, never an empty list. A failing port fails closed (identity only, one warning with the exception
+    class).
+  - `ClientApiGuard` checks the route's scope against the effective list, before the context and the module check, so
+    every time-data route answers `403 insufficient_scope` (with `WWW-Authenticate: Bearer error="insufficient_scope",
+    scope="…"`) to an identity token, never `module_forbidden`. The new `ClientApiGuard::authenticateIdentity()` serves
+    the identity routes `GET me` and `POST device/exchange`: it skips the module check for an identity-only token only.
+    `GET me/capabilities`, `POST device/code` with a Bearer, `POST logout` and the updater already took any valid token.
+  - `GET me` and `GET me/capabilities` answer the effective `scopes`; for a desktop token each `me` feature is false
+    unless the effective list holds its scope, and with no time-data scope every time feature is false, `subjects` is
+    empty, `timesheet` and `meetings` are null, there is no `monitoring` key and the links are null. `links` of
+    `me/capabilities` is kept; `grantableScopes.time` lists `identity:read` while the option is on.
+- **Activity types per person** (Beacon #810): the optional `Subject\ContextualActivityTypeProviderInterface::activityTypesFor(string
+  $scopeKey, TimeSubjectContext $context)`. Alias it instead of `ActivityTypeProviderInterface` (it wins when both are
+  aliased) and the bundle passes the person of the call: the Bearer token's person on the client API (`GET
+  activity-types`, the `activityTypeKey` checks of `timer/start`, `switch`, `stop`, `allocate` and `POST entries`, the
+  labels of reads), the signed-in person on the web routes, the owner of the time on every write (also
+  `TimeEntryOperationsInterface` corrections) and the row's owner in `nowo:time-track:entries:check-allocation`. A call
+  without a person gets no type (deny by default). A provider of the 2.1 interface is asked as before.
+  `ActivityTypeCatalog::listForPerson()` and the optional `$owner` of `AllocationGuard::activityType()` carry it.
+
+### Fixed (2.18.0, unreleased)
+
+- **`GET activity-types` answered an empty list over a Bearer token** while the same person's web session listed the
+  types, so the Desktop timer dialog could not meet `entries.require_activity_type` (Beacon #810). The bundle asked the
+  activity type provider without the person, and the client API sets no security token (it checks the Bearer token
+  itself), so a provider that reads the person from the security token found none. Hosts implement
+  `ContextualActivityTypeProviderInterface` (see UPGRADING).
+
+### Tests (2.18.0, unreleased)
+
+- Unit `IdentityScopePolicyTest` (off by default, desktop only, grant rule, approved ∩ allowed, never empty, fail
+  closed), `ActivityTypeCatalogTest` (person passed, no person = not asked, 2.1 fallback); functional
+  `DesktopIdentityTokenTest` (viewer identity token on every identity route, every published time-data route walked for
+  `403 insufficient_scope`, scope before module, member unchanged, member → viewer and viewer → member without a new
+  sign-in, failing port, hidden scope, extension and password login never get it), `DesktopIdentityTokenOffTest`
+  (default off: nothing changes, port never asked), `ActivityTypeContextClientApiTest` (a Bearer token sees the same
+  types as the web session of the person; `timer/allocate` and an interactive stop checked for the token's person) and
+  `ActivityTypeLegacyProviderClientApiTest` (the 2.1 fallback and the root cause of the empty list).
+
+### Documentation (2.18.0, unreleased)
+
+- UPGRADING "Unreleased", CONFIGURATION "Desktop identity scope (2.18)", USAGE "Identity-only desktop tokens (2.18)"
+  and "Activity types per person (2.18)", CLIENT-API "Changes in 2.18"; tables of contents list every `###` heading
+  (REQ-DOCS-005).
 
 ## [2.17.2] - 2026-12-31
 

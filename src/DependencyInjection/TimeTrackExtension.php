@@ -28,6 +28,7 @@ use Nowo\TimeTrackBundle\Calendar\GoogleCalendarEventSource;
 use Nowo\TimeTrackBundle\Calendar\GoogleCalendarOAuthClient;
 use Nowo\TimeTrackBundle\Calendar\MicrosoftCalendarEventSource;
 use Nowo\TimeTrackBundle\Calendar\MicrosoftCalendarOAuthClient;
+use Nowo\TimeTrackBundle\Client\AllowAllClientEffectiveScopes;
 use Nowo\TimeTrackBundle\Client\AllowAllClientScopeVisibility;
 use Nowo\TimeTrackBundle\Client\AllowAllUpdateCredentialState;
 use Nowo\TimeTrackBundle\Client\AlwaysActiveClientCredentialState;
@@ -41,6 +42,7 @@ use Nowo\TimeTrackBundle\Client\ClientCapabilitiesResolver;
 use Nowo\TimeTrackBundle\Client\ClientContextResolver;
 use Nowo\TimeTrackBundle\Client\ClientCredentialStateInterface;
 use Nowo\TimeTrackBundle\Client\ClientDistributionProviderInterface;
+use Nowo\TimeTrackBundle\Client\ClientEffectiveScopesInterface;
 use Nowo\TimeTrackBundle\Client\ClientFamilyTokenAuthenticator;
 use Nowo\TimeTrackBundle\Client\ClientIdempotencyStore;
 use Nowo\TimeTrackBundle\Client\ClientLoginRateLimiter;
@@ -62,6 +64,7 @@ use Nowo\TimeTrackBundle\Client\DesktopUpdateCredentials;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyProviderInterface;
 use Nowo\TimeTrackBundle\Client\DeviceScopeFamilyRegistry;
 use Nowo\TimeTrackBundle\Client\DeviceSessionCascade;
+use Nowo\TimeTrackBundle\Client\IdentityScopePolicy;
 use Nowo\TimeTrackBundle\Client\IdleCheckSettingsResolver;
 use Nowo\TimeTrackBundle\Client\NullClientUserProfileProvider;
 use Nowo\TimeTrackBundle\Client\OpaqueClientCredentialIssuer;
@@ -412,6 +415,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
                 '$subjects'      => new Reference(TimeSubjectRegistry::class),
                 '$activityTypes' => new Reference(ActivityTypeCatalog::class),
                 '$lockGuard'     => new Reference(PeriodLockGuard::class, ContainerInterface::NULL_ON_INVALID_REFERENCE),
+                '$userClass'     => '%nowo_time_track.user_class%',
             ])
             ->addTag('console.command'));
         // Since 2.1.0: the bounded totals port (Beacon spec 256) on the same service; since 2.2.0 the connected devices port.
@@ -1596,7 +1600,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
      */
     private function registerClientApi(ContainerBuilder $container, array $config): void
     {
-        /** @var array{routes: array{include: list<string>}, allowed_origins: list<string>, allow_tauri_webview_origins: bool|null, allow_metadata: bool, settings_provider: string|null, credential_state: string|null, credential_issuer: string|null, task_access_checker: string|null, profile_provider: string|null, backdate: array{max_seconds: int, clock_skew_seconds: int}, idle: array{allow_reassign: bool}, idle_check: array{enabled: bool, threshold_minutes: int, answer_timeout_minutes: int, user_can_disable: bool, provider: string|null}, task_url: array{origin: string|null}, rate_limit: array{cache_pool: string, per_token: int, per_ip: int, device_per_ip: int, window_seconds: int}, audit: array{denial_interval_seconds: int}, device_flow: array{enabled: bool, default_page: bool, verification_uri: string|null, code_ttl: int, interval: int, lookup_limit: int, lookup_window_seconds: int, max_pending_per_prefix: int, max_pending: int, exchange: array{enabled: bool, client_types: list<string>, rate_limit: int, rate_limit_window_seconds: int, replay_window_seconds: int}, scope_families: array<string, array{label: string, scopes: array<string, string>, exchange?: string, exchange_scopes?: list<string>}>}, prefix: string, user_checker: array{enabled: bool, service: string|null, firewall: string|null, revoke_tokens: bool, required: bool}, context: array{policy: string|null, header: string, required: bool}, capabilities: array{provider: string|null, notifications_provider: string|null}, corrections: array{enabled: bool}, update_credential: array{enabled: bool, state: string|null, max_per_user: int, ttl: int, rate_limit: array{per_credential: int, per_ip: int, window_seconds: int}}, season: array{provider: string|null, allowed_origins: list<string>}} $api */
+        /** @var array{routes: array{include: list<string>}, allowed_origins: list<string>, allow_tauri_webview_origins: bool|null, allow_metadata: bool, settings_provider: string|null, credential_state: string|null, credential_issuer: string|null, task_access_checker: string|null, profile_provider: string|null, backdate: array{max_seconds: int, clock_skew_seconds: int}, idle: array{allow_reassign: bool}, idle_check: array{enabled: bool, threshold_minutes: int, answer_timeout_minutes: int, user_can_disable: bool, provider: string|null}, task_url: array{origin: string|null}, rate_limit: array{cache_pool: string, per_token: int, per_ip: int, device_per_ip: int, window_seconds: int}, audit: array{denial_interval_seconds: int}, device_flow: array{enabled: bool, default_page: bool, verification_uri: string|null, code_ttl: int, interval: int, lookup_limit: int, lookup_window_seconds: int, max_pending_per_prefix: int, max_pending: int, exchange: array{enabled: bool, client_types: list<string>, rate_limit: int, rate_limit_window_seconds: int, replay_window_seconds: int}, scope_families: array<string, array{label: string, scopes: array<string, string>, exchange?: string, exchange_scopes?: list<string>}>}, prefix: string, user_checker: array{enabled: bool, service: string|null, firewall: string|null, revoke_tokens: bool, required: bool}, context: array{policy: string|null, header: string, required: bool}, identity_scope: array{enabled: bool}, capabilities: array{provider: string|null, notifications_provider: string|null}, corrections: array{enabled: bool}, update_credential: array{enabled: bool, state: string|null, max_per_user: int, ttl: int, rate_limit: array{per_credential: int, per_ip: int, window_seconds: int}}, season: array{provider: string|null, allowed_origins: list<string>}} $api */
         $api = $config['client_api'];
         /** @var array{provider: string|null, extension: array<string, string|null>, desktop: array<string, string|null>, min_supported_version: array{provider: string|null, extension: string|null, desktop: string|null, web: string|null}} $distribution */
         $distribution = $config['client_distribution'];
@@ -1724,6 +1728,22 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
         $container->setDefinition(AllowAllClientScopeVisibility::class, new Definition(AllowAllClientScopeVisibility::class));
         $container->setAlias(ClientScopeVisibilityInterface::class, AllowAllClientScopeVisibility::class);
 
+        // Since 2.18.0 (Beacon #797): the identity:read scope and the effective scopes of time tokens (off by default);
+        // hosts override the ClientEffectiveScopesInterface alias.
+        $identityScope = $api['identity_scope']['enabled'];
+        $container->setDefinition(AllowAllClientEffectiveScopes::class, new Definition(AllowAllClientEffectiveScopes::class));
+        $container->setAlias(ClientEffectiveScopesInterface::class, AllowAllClientEffectiveScopes::class);
+        $container->setDefinition(IdentityScopePolicy::class, (new Definition(IdentityScopePolicy::class))
+            ->setArguments([
+                '$enabled'         => $identityScope,
+                '$visibility'      => new Reference(ClientScopeVisibilityInterface::class),
+                '$effectiveScopes' => new Reference(ClientEffectiveScopesInterface::class),
+                '$logger'          => $loggerRef,
+            ])
+            ->addTag('monolog.logger', ['channel' => 'time_track']));
+        $container->getDefinition(DeviceScopeFamilyRegistry::class)->setArgument('$identityScope', $identityScope);
+        $container->getDefinition(ClientApiGuard::class)->setArgument('$identityScopes', new Reference(IdentityScopePolicy::class));
+
         $container->setDefinition(DeviceAuthorizationService::class, (new Definition(DeviceAuthorizationService::class))
             ->setAutowired(true)
             ->setPublic(true)
@@ -1741,6 +1761,7 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
                 '$capabilities'        => new Reference(ClientCapabilitiesResolver::class),
                 '$tokens'              => new Reference(ClientTokenRepositoryInterface::class),
                 '$scopeVisibility'     => new Reference(ClientScopeVisibilityInterface::class),
+                '$identityScopes'      => new Reference(IdentityScopePolicy::class),
             ])
             ->addTag('monolog.logger', ['channel' => 'time_track']));
 
@@ -1818,7 +1839,8 @@ final class TimeTrackExtension extends Extension implements PrependExtensionInte
             ->setArgument('$contexts', new Reference(ClientContextResolver::class))
             ->setArgument('$capabilities', new Reference(ClientCapabilitiesResolver::class))
             ->setArgument('$season', new Reference(ClientSeasonPresenter::class))
-            ->setArgument('$defaultLocale', '%kernel.default_locale%');
+            ->setArgument('$defaultLocale', '%kernel.default_locale%')
+            ->setArgument('$identityScopes', new Reference(IdentityScopePolicy::class));
         $container->getDefinition(TimeTrackClientDeviceController::class)
             ->setArgument('$verificationUri', $device['verification_uri'])
             ->setArgument('$verificationRoute', $device['default_page'] ? $routes['device_verify']['name'] : null)
